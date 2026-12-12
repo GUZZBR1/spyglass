@@ -33,7 +33,9 @@ const sha = async (value: string) =>
   [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)))].map((b) => b.toString(16).padStart(2, "0")).join("");
 const bearer = (request: Request) => request.headers.get("authorization")?.replace(/^Bearer /, "") ?? "";
 const body = async <T>(request: Request): Promise<T> => {
-  try { return (await request.json()) as T; } catch { throw new Fail(400, "bad_json", "Body must be JSON."); }
+  const value = await request.json().catch(() => null);
+  if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Fail(400, "bad_json", "Body must be a JSON object.");
+  return value as T;
 };
 
 async function rateLimit(env: Env, key: string, max: number) {
@@ -58,12 +60,12 @@ function plan(input: { files?: FileSpec[]; objects?: string[]; format?: string; 
   const files = input.files ?? [];
   if (!Array.isArray(files) || !files.length || files.length > LIMITS.files) throw new Fail(400, "bad_files", `Send 1 to ${LIMITS.files} files.`);
   for (const f of files) {
-    if (typeof f.name !== "string" || !/^[^/\\\x00-\x1f]{1,200}$/.test(f.name) || f.name.startsWith(".") || !MEDIA.test(f.name)) throw new Fail(400, "bad_files", `Unsupported file name: ${f.name}`);
+    if (typeof f?.name !== "string" || !/^[^/\\\x00-\x1f]{1,200}$/.test(f.name) || f.name.startsWith(".") || !MEDIA.test(f.name)) throw new Fail(400, "bad_files", `Unsupported file name: ${f?.name}`);
     if (!Number.isInteger(f.size) || f.size <= 0 || f.size > LIMITS.fileBytes) throw new Fail(400, "file_too_large", `${f.name}: at most ${LIMITS.fileBytes} bytes.`);
   }
   if (new Set(files.map((f) => f.name)).size !== files.length) throw new Fail(400, "bad_files", "File names must be unique.");
   if (files.reduce((sum, f) => sum + f.size, 0) > LIMITS.jobBytes) throw new Fail(400, "job_too_large", `At most ${LIMITS.jobBytes} bytes per job.`);
-  const objects = (input.objects ?? []).map((o) => String(o).trim()).filter(Boolean);
+  const objects = (Array.isArray(input.objects) ? input.objects : []).map((o) => String(o).trim()).filter(Boolean);
   if (!objects.length || objects.length > LIMITS.concepts || new Set(objects).size !== objects.length || objects.some((o) => o.length > 100 || /[\x00-\x1f]/.test(o)))
     throw new Fail(400, "bad_objects", `Give 1 to ${LIMITS.concepts} distinct concepts.`);
   const format = input.format ?? "coco";
@@ -185,6 +187,9 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
   const method = request.method;
   const ip = request.headers.get("cf-connecting-ip") ?? "local";
   let match: RegExpMatchArray | null;
+
+  if (path === "/" && method === "GET") return Response.json({ service: "Spyglass API", version: "v1", docs: "https://spyglass-roan.vercel.app/docs.md", skill: "https://spyglass-roan.vercel.app/skill.md" });
+  if (path === "/robots.txt") return new Response("User-agent: *\nDisallow: /\n");
 
   // Device login: the CLI gets a code, the person approves it in the browser with their invite code.
   if (path === "/v1/auth/device" && method === "POST") {
@@ -440,6 +445,7 @@ export default {
     try {
       return await route(request, env, ctx);
     } catch (error) {
+      if (error instanceof URIError) error = new Fail(400, "bad_path", "Malformed URL.");
       if (error instanceof Fail) return Response.json({ error: { code: error.code, message: error.message } }, { status: error.status });
       console.error(error instanceof Error ? error.stack : error);
       return Response.json({ error: { code: "internal", message: "Internal error." } }, { status: 500 });

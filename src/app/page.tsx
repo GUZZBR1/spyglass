@@ -3,12 +3,20 @@ import { CASE, DATA, type Evidence } from "@/components/evidence";
 import { EvidenceStage } from "@/components/evidence-stage";
 import { FlowScene, type Step } from "@/components/flow-scene";
 import { FrameDemo } from "@/components/frame-demo";
+import { CopyButton } from "@/components/copy-button";
 import { HeroScene } from "@/components/hero-scene";
 import { Opening } from "@/components/opening";
 
 // Public on purpose: it is in the page's mail link.
 const CONTACT = process.env.NEXT_PUBLIC_CONTACT_EMAIL;
 const MAILTO = `mailto:${CONTACT}?subject=${encodeURIComponent("Spyglass beta access")}&body=${encodeURIComponent("Name:\nOrganization:\nWhat do you want to annotate?\n")}`;
+
+const AGENT_PROMPT = "Read https://spyglass-roan.vercel.app/skill.md and help me set up Spyglass.";
+const LD = {
+  "@context": "https://schema.org", "@type": "SoftwareApplication", name: "Spyglass", url: "https://spyglass-roan.vercel.app",
+  applicationCategory: "DeveloperApplication", operatingSystem: "Linux, macOS, Windows",
+  description: "Turn images and video into labeled computer vision datasets by naming what to find. Private beta.",
+};
 
 const STEPS: { step: Step; title: string; text: string }[] = [
   { step: "record", title: "Bring hours of video", text: "Raw footage goes in as it is, long and repetitive." },
@@ -50,6 +58,7 @@ function Group({ title, note, items }: { title: string; note: string; items: Evi
 export default function Home() {
   return (
     <>
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(LD) }} />
       <Opening />
       <main id="top">
         <section className="hero">
@@ -87,10 +96,18 @@ export default function Home() {
         <section className="wrap cli" id="cli">
           <h2>Built for your agent</h2>
           <p>One command from video to dataset. Available to invited teams.</p>
+          <p className="agent">
+            <code>{AGENT_PROMPT}</code>
+            <CopyButton text={AGENT_PROMPT} />
+          </p>
           <pre>
             <code>{`$ spyglass annotate ./video.mp4 --objects "hand,screwdriver" \\
     --frames 200 --format yolo-seg --max-credits 200`}</code>
           </pre>
+          <p>
+            <a href="/docs.md">Documentation</a> · <a href="/skill.md">Agent skill</a> · <a href="/llms.txt">llms.txt</a> ·{" "}
+            <a href="https://github.com/santleme/spyglass">Source</a>
+          </p>
         </section>
 
         <section className="wrap curate">

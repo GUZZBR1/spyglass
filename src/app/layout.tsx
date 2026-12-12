@@ -8,14 +8,18 @@ const body = Inter({ variable: "--font-inter", subsets: ["latin"] });
 const mono = IBM_Plex_Mono({ variable: "--font-plex", subsets: ["latin"], weight: "400" });
 
 export const metadata: Metadata = {
-  title: "Spyglass",
-  description: "Turn hours of video into labeled datasets.",
+  metadataBase: new URL("https://spyglass-roan.vercel.app"),
+  title: "Spyglass: computer vision for AI agents",
+  description: "Turn images and video into labeled datasets by naming what to find. Boxes and masks in COCO and YOLO, from the command line. Private beta.",
+  alternates: { canonical: "/", types: { "text/markdown": "/index.md" } },
+  openGraph: { title: "Spyglass: let your agent see more", description: "Name the objects, get a labeled dataset. Built for AI agents.", url: "/", siteName: "Spyglass", type: "website" },
 };
 
 export const viewport: Viewport = { themeColor: "#263fa9" };
 
 // Runs before first paint, so the page never flashes ahead of the opening.
-const intro = `try{if(!sessionStorage.getItem("spyglass-opening")&&!matchMedia("(prefers-reduced-motion: reduce)").matches)document.documentElement.dataset.intro="1"}catch(e){}`;
+// Automated browsers (agents) skip it.
+const intro = `try{if(!navigator.webdriver&&!sessionStorage.getItem("spyglass-opening")&&!matchMedia("(prefers-reduced-motion: reduce)").matches)document.documentElement.dataset.intro="1"}catch(e){}`;
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (

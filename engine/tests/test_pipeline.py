@@ -83,3 +83,11 @@ def test_model_failure_on_every_frame_is_an_error(images, tmp_path):
 
     with pytest.raises(RuntimeError, match="every frame failed"):
         annotate([images], ["hand"], tmp_path / "out", broken)
+
+
+def test_playlist_disguised_as_video_is_refused(tmp_path):
+    from spyglass_engine import frames
+
+    (tmp_path / "evil.mp4").write_text("#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\n/etc/hostname\n#EXT-X-ENDLIST\n")
+    with pytest.raises(frames.InputError):
+        frames.probe_video(tmp_path / "evil.mp4")

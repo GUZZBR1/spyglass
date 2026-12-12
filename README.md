@@ -14,6 +14,9 @@ npm install && npm run dev     # landing page on http://localhost:3000; see .env
 npm run lint && npm run build
 ```
 
+What agents read is in `public/`: `llms.txt`, `skill.md` (same as `cli/SKILL.md`), `docs.md`, `index.md`,
+`robots.txt` and `sitemap.xml`.
+
 Each folder has its own README. The CLI package served by the site is `public/spyglass-cli.tgz`;
 rebuild it after changing the CLI:
 

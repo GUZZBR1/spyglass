@@ -15,6 +15,10 @@ MAX_VIDEO_BYTES = 2 * 1024**3
 MAX_VIDEO_SECONDS = 2 * 3600
 
 
+# Containers only: playlist formats would let an uploaded file make ffmpeg read other files.
+CONTAINERS = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi"
+
+
 class InputError(ValueError):
     pass
 
@@ -53,7 +57,7 @@ def probe_video(path):
     if path.stat().st_size > MAX_VIDEO_BYTES:
         raise InputError(f"video larger than {MAX_VIDEO_BYTES} bytes")
     result = subprocess.run(
-        ["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-select_streams", "v:0",
+        ["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", CONTAINERS, "-select_streams", "v:0",
          "-show_entries", "stream=width,height:format=duration", "-of", "json", str(path.resolve())],
         capture_output=True, text=True, timeout=60)
     try:
@@ -77,7 +81,7 @@ def sample_times(duration, max_frames, interval=None):
 
 def extract(video, seconds, target):
     result = subprocess.run(
-        ["ffmpeg", "-v", "error", "-protocol_whitelist", "file", "-ss", str(seconds), "-i", str(video.resolve()),
+        ["ffmpeg", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", CONTAINERS, "-ss", str(seconds), "-i", str(video.resolve()),
          "-frames:v", "1", "-q:v", "2", "-y", str(target)],
         capture_output=True, text=True, timeout=120)
     return result.returncode == 0 and target.exists()

@@ -184,3 +184,11 @@ test("cancelling a queued job is charged: the GPU was already called", async () 
   assert.equal((await cancel(token, job.id)).data.used, 1);
   assert.equal(await balance(token), 2);
 });
+
+test("malformed requests are refused, not crashed on", async () => {
+  const { token } = await account("junk", 3);
+  const post = (body) => call("/v1/estimates", { method: "POST", token, body });
+  for (const body of ["null", "[]", "nope", JSON.stringify({ files: [null], objects: ["a"] }), JSON.stringify({ files: [{ name: "a.jpg", size: 1 }], objects: "cat" })])
+    assert.equal((await post(body)).status, 400, body);
+  assert.equal((await call("/")).status, 200);
+});

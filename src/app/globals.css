@@ -142,3 +142,7 @@
 
 .cli pre { margin-top: 24px; padding: 24px; overflow-x: auto; background: #111; color: #fff; font-size: 14px; line-height: 1.7; }
 .mail { justify-self: start; align-self: center; padding: 18px 28px; background: #111; color: #fff; text-decoration: none; }
+.cli > p { margin-top: 16px; }
+.cli .agent { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; overflow-wrap: anywhere; }
+.cli .agent button { padding: 10px 16px; background: #111; color: #fff; cursor: pointer; }
+.cli a { text-decoration: underline; }

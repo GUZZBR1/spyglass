@@ -1,0 +1,18 @@
+# Spyglass
+
+> Computer vision for AI agents: turn images and videos into annotated datasets (boxes and masks) by naming
+> what to find. Private beta, by invitation, no payments. Model: SAM 3.
+
+Processing is done on Spyglass servers through the `spyglass` command line tool. Ask the user before uploading
+their files or spending credits. Annotations are model output and are not human reviewed.
+
+## Docs
+
+- [Agent skill](https://spyglass-roan.vercel.app/skill.md): how an agent should set up and use Spyglass
+- [Documentation](https://spyglass-roan.vercel.app/docs.md): install, commands, limits, formats, privacy, HTTP API
+- [Home page as markdown](https://spyglass-roan.vercel.app/index.md): what Spyglass is and how to get access
+
+## Code
+
+- [Source](https://github.com/santleme/spyglass)
+- [CLI package](https://spyglass-roan.vercel.app/spyglass-cli.tgz)

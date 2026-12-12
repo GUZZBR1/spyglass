@@ -5,6 +5,8 @@ description: Turn images or videos into annotated computer vision datasets (boxe
 
 # Spyglass
 
+Install (Node.js 20+): `npm install -g https://spyglass-roan.vercel.app/spyglass-cli.tgz`. Docs: https://spyglass-roan.vercel.app/docs.md
+
 1. Check access: `spyglass whoami --json`. Exit 3 means not logged in: ask the user for their invite link and run
    `spyglass join "<link>"`. Without a link they cannot use Spyglass; do not invent one.
 2. Agree on the object names (short noun phrases) and format: `coco`, `yolo` (boxes) or `yolo-seg` (polygons).
