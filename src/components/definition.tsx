@@ -50,7 +50,7 @@ export function Definition({ id, children }: { id: string; children: ReactNode }
           <b>1.</b> A small telescope, held in the hand, for seeing what is far away.
         </span>
         <span className="sense">
-          <b>2.</b> A tool that goes through hours of video, keeps the frames that matter and helps label them.
+          <b>2.</b> A tool that goes through hours of video, samples frames and labels what you name.
         </span>
         <span className="usage">“Point the spyglass at the footage.”</span>
       </span>
