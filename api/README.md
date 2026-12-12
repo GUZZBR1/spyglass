@@ -8,8 +8,7 @@ Deployed at https://spyglass-api.reforma-ai-lucas-coimbra.workers.dev. Invites a
 ```bash
 npm ci
 printf 'ADMIN_SECRET=%s\nRUNNER_SECRET=%s\nRUNNER_URL=http://127.0.0.1:8788/\n' "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" > .dev.vars
-npx wrangler d1 execute spyglass --local --file schema.sql
-npm run dev -- --port 8787
+npm run dev -- --port 8787   # first creates or upgrades the local database
 ```
 
 The `.dev.vars` file is local-only and ignored by Git. To run the integration tests instead of starting the dev
@@ -28,7 +27,9 @@ deployed API or GPU service. `npm run typecheck` checks the Worker types.
 Beta accounts: `POST /v1/admin/invites {email, credits, ref}` returns an invite link; it needs
 `Authorization: Bearer $ADMIN_SECRET`. Retrying the same active `ref`, email and credit amount returns the same invite link and does not grant credits
 twice. Once a newer invite replaces it, retrying the old `ref` returns `409` and never revives the revoked link;
-reusing a `ref` with different details also returns `409`. 1 credit =
+reusing a `ref` with different details also returns `409`. Links are signed with `INVITE_SECRET`, or with
+`ADMIN_SECRET` when it is not set. If the key changed, or the ref is from before links were reproducible, a retry
+returns `409`; use a new ref with 0 credits to send a new link. 1 credit =
 1 image. Device-code polling is limited to 60 requests per client IP per minute by default (configurable with
 `DEVICE_POLL_RATE_LIMIT`). Result-file downloads have a separate 5,000-request per-user/minute limit
 (configurable with `RESULT_FILE_RATE_LIMIT`) so large datasets

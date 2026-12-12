@@ -4,6 +4,7 @@ export interface Env {
   DB: D1Database;
   FILES: R2Bucket;
   ADMIN_SECRET: string;
+  INVITE_SECRET?: string;
   RUNNER_SECRET: string;
   RUNNER_URL: string;
   DAILY_UNIT_CAP: string;
@@ -163,8 +164,8 @@ async function createInvite(env: Env, origin: string, input: { email: string; cr
     throw new Fail(400, "bad_invite", "Need a valid email, integer credits and a 1-200 character unique ref.");
 
   // A keyed derivation lets retries reproduce the original private link without storing its bearer secret.
-  // Keep ADMIN_SECRET stable: rotating it changes codes reproduced by retries and replaces that user's active invite.
-  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(env.ADMIN_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  // INVITE_SECRET keeps links reproducible when the admin password changes; without it, the password is the key.
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(env.INVITE_SECRET || env.ADMIN_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const material = new TextEncoder().encode(`${email}\n${input.ref}`);
   const invite = `inv_${[...new Uint8Array(await crypto.subtle.sign("HMAC", key, material))].map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 32)}`;
   const inviteHash = await sha(invite);
@@ -173,22 +174,30 @@ async function createInvite(env: Env, origin: string, input: { email: string; cr
     .bind(input.ref).first<{ id: string; email: string; invite_hash: string | null; invite_ref: string | null; amount: number }>();
   if (prior && (prior.email !== email || prior.amount !== input.credits))
     throw new Fail(409, "invite_ref_conflict", "This ref was already used for a different email or credit amount.");
-  // A deterministic code makes retries convenient, but must never turn an old, replaced link back on.
-  // Before migration 0003, invite_ref is NULL. Accept that legacy retry only if its deterministic code is
-  // still the current stored credential; a ref whose link was replaced will have a different invite_hash.
-  if (prior && prior.invite_ref !== input.ref && (prior.invite_ref !== null || prior.invite_hash !== inviteHash))
+  // A retry succeeds only if the code it rebuilds is the one that still works. It never turns an old link back on.
+  if (prior && prior.invite_hash !== inviteHash) {
+    const replace = "To send a new link without granting again, use a new ref with 0 credits.";
+    if (prior.invite_ref === input.ref)
+      throw new Fail(409, "invite_unreproducible", `This link cannot be rebuilt because the signing secret changed. The link already sent still works. ${replace}`);
+    if (prior.invite_ref === null)
+      throw new Fail(409, "invite_legacy", `This ref is from an older version and its link cannot be shown again. ${replace}`);
     throw new Fail(409, "invite_revoked", "This invite was replaced and cannot be reissued. Create a new invite with a new ref.");
+  }
 
-  await env.DB.prepare("INSERT INTO users (id, email, invite_hash, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(email) DO NOTHING")
-    .bind(id("usr"), email, inviteHash, now()).run();
+  await env.DB.prepare("INSERT INTO users (id, email, created_at) VALUES (?, ?, ?) ON CONFLICT(email) DO NOTHING")
+    .bind(id("usr"), email, now()).run();
   const owner = (await env.DB.prepare("SELECT id FROM users WHERE email = ?").bind(email).first<{ id: string }>())!;
-  await env.DB.prepare("INSERT OR IGNORE INTO ledger (user_id, kind, amount, ref, at) VALUES (?, 'adjustment', ?, ?, ?)").bind(owner.id, input.credits, input.ref, now()).run();
+  // One transaction: the link becomes active only together with its grant, and only the first time the ref is used.
+  await env.DB.batch([
+    env.DB.prepare("UPDATE users SET invite_hash = ?, invite_ref = ? WHERE id = ? AND NOT EXISTS (SELECT 1 FROM ledger WHERE ref = ? AND kind = 'adjustment')")
+      .bind(inviteHash, input.ref, owner.id, input.ref),
+    env.DB.prepare("INSERT OR IGNORE INTO ledger (user_id, kind, amount, ref, at) VALUES (?, 'adjustment', ?, ?, ?)").bind(owner.id, input.credits, input.ref, now()),
+  ]);
   // Check again after INSERT OR IGNORE to catch concurrent calls that raced with different payloads.
   const granted = await env.DB.prepare("SELECT user_id, amount FROM ledger WHERE ref = ? AND kind = 'adjustment'")
     .bind(input.ref).first<{ user_id: string; amount: number }>();
   if (!granted || granted.user_id !== owner.id || granted.amount !== input.credits)
     throw new Fail(409, "invite_ref_conflict", "This ref was already used for a different email or credit amount.");
-  if (!prior) await env.DB.prepare("UPDATE users SET invite_hash = ?, invite_ref = ? WHERE id = ?").bind(inviteHash, input.ref, owner.id).run();
   const credits = await balance(env, owner.id);
   // The code sits after "#", so it is never sent to the server or written to its logs.
   const link = `${origin}/join#${invite}`;

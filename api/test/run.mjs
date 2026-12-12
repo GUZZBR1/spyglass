@@ -48,21 +48,8 @@ process.once("SIGINT", onSigint);
 process.once("SIGTERM", onSigterm);
 
 try {
-  const schema = spawnSync("npx", ["wrangler", "d1", "execute", "spyglass", "--local", "--file", "schema.sql"], {
-    cwd: root, stdio: "inherit", shell: process.platform === "win32",
-  });
-  if (schema.status !== 0) throw new Error(`Could not initialize local D1 (exit ${schema.status}).`);
-  const columns = spawnSync("npx", ["wrangler", "d1", "execute", "spyglass", "--local", "--command", "PRAGMA table_info(users)", "--json"], {
-    cwd: root, encoding: "utf8", shell: process.platform === "win32",
-  });
-  if (columns.status !== 0) throw new Error(`Could not inspect the local users table (exit ${columns.status}).`);
-  const table = JSON.parse(columns.stdout);
-  if (!table[0]?.results?.some((column) => column.name === "invite_ref")) {
-    const migration = spawnSync("npx", ["wrangler", "d1", "execute", "spyglass", "--local", "--file", "migrations/0003_invite_revocation.sql"], {
-      cwd: root, stdio: "inherit", shell: process.platform === "win32",
-    });
-    if (migration.status !== 0) throw new Error(`Could not apply the local invite-revocation migration (exit ${migration.status}).`);
-  }
+  const database = spawnSync(process.execPath, ["scripts/db-local.mjs"], { cwd: root, stdio: "inherit" });
+  if (database.status !== 0) throw new Error(`Could not prepare local D1 (exit ${database.status}).`);
 
   worker = spawn(process.execPath, [
     join(root, "node_modules/wrangler/bin/wrangler.js"), "dev", "--ip", "127.0.0.1", "--port", "8787", "--env-file", varsPath,

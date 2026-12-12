@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 // Runs against `wrangler dev` with a runner URL that this test controls (see api/README.md).
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -269,4 +270,42 @@ test("device-code polling is bounded per client IP", async () => {
   }
   const limited = await call("/v1/auth/token", { method: "POST", json: { device_code: device.device_code }, headers: { "cf-connecting-ip": ip } });
   assert.equal(limited.status, 429);
+});
+
+// Reaches into the local database, to set up states the API itself never leaves behind.
+const sql = (command) => {
+  const run = spawnSync("npx", ["wrangler", "d1", "execute", "spyglass", "--local", "--command", command], { cwd: new URL("..", import.meta.url), encoding: "utf8", shell: process.platform === "win32" });
+  assert.equal(run.status, 0, run.stderr);
+};
+const issue = (email, ref, credits) => call("/v1/admin/invites", { method: "POST", token: vars.ADMIN_SECRET, json: { email, credits, ref } });
+const opens = async (link) => (await call("/v1/auth/invite", { method: "POST", json: { invite: link.split("#")[1] }, headers: { "cf-connecting-ip": `open${Math.random()}` } })).status;
+
+test("a failed activation keeps neither the grant nor the link, and the same ref then works", async () => {
+  const email = `atomic-${run}@example.com`, ref = `atomic-b-${run}`;
+  const first = (await issue(email, `atomic-a-${run}`, 5)).data;
+  sql(`CREATE TRIGGER fail_invite BEFORE UPDATE ON users WHEN NEW.invite_ref = '${ref}' BEGIN SELECT RAISE(ABORT, 'boom'); END`);
+  try {
+    assert.equal((await issue(email, ref, 10)).status, 500);
+  } finally {
+    sql("DROP TRIGGER fail_invite");
+  }
+  assert.equal(await opens(first.link), 200);
+  const retry = await issue(email, ref, 10);
+  assert.equal(retry.status, 200);
+  assert.equal(retry.data.balance, 15);
+  assert.equal(await opens(retry.data.link), 200);
+});
+
+test("a link that cannot be rebuilt is reported, not replaced or called revoked", async () => {
+  for (const [kind, column, code] of [["rotated", "", "invite_unreproducible"], ["legacy", ", invite_ref = NULL", "invite_legacy"]]) {
+    const email = `${kind}-${run}@example.com`, ref = `${kind}-${run}`;
+    await issue(email, ref, 4);
+    sql(`UPDATE users SET invite_hash = 'issued-elsewhere'${column} WHERE email = '${email}'`);
+    const retry = await issue(email, ref, 4);
+    assert.equal(retry.status, 409);
+    assert.equal(retry.data.error.code, code);
+    const replacement = await issue(email, `${ref}-new`, 0);
+    assert.equal(replacement.data.balance, 4);
+    assert.equal(await opens(replacement.data.link), 200);
+  }
 });
