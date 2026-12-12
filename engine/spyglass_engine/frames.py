@@ -53,12 +53,12 @@ def check_image(path):
 
 
 def probe_video(path):
-    """Duration in seconds; raises if this is not a readable video within limits."""
+    """(duration in seconds, frames per second); raises if this is not a readable video within limits."""
     if path.stat().st_size > MAX_VIDEO_BYTES:
         raise InputError(f"video larger than {MAX_VIDEO_BYTES} bytes")
     result = subprocess.run(
         ["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", CONTAINERS, "-select_streams", "v:0",
-         "-show_entries", "stream=width,height:format=duration", "-of", "json", str(path.resolve())],
+         "-show_entries", "stream=width,height,avg_frame_rate:format=duration", "-of", "json", str(path.resolve())],
         capture_output=True, text=True, timeout=60)
     try:
         data = json.loads(result.stdout)
@@ -69,7 +69,12 @@ def probe_video(path):
         raise InputError(f"video duration {duration:.0f}s outside 0-{MAX_VIDEO_SECONDS}s")
     if max(stream["width"], stream["height"]) > MAX_SIDE:
         raise InputError(f"video side above {MAX_SIDE}px")
-    return duration
+    try:
+        numerator, denominator = map(int, stream["avg_frame_rate"].split("/"))
+        fps = numerator / denominator
+    except (KeyError, ValueError, ZeroDivisionError):
+        fps = 0
+    return duration, fps if 0 < fps <= 1000 else 30.0
 
 
 def sample_times(duration, max_frames, interval=None):
@@ -120,9 +125,12 @@ def select(paths, max_frames, interval=None, dedup=None):
                 frames.append((source, source.name, source_index, None))
                 continue
             last = None
-            for i, seconds in enumerate(sample_times(probe_video(source), min(per_video, max_frames - len(frames)), interval)):
+            duration, fps = probe_video(source)
+            # Never ask for more frames than the video has: the extra ones would be copies, and be charged.
+            wanted = min(per_video, max_frames - len(frames), max(1, int(duration * fps + 1e-6)))
+            for i, seconds in enumerate(sample_times(duration, wanted, interval)):
                 target = Path(workdir.name) / f"{source_index:05d}_{i:06d}.jpg"
-                if not extract(source, seconds, target):
+                if not extract(source, round(max(0, seconds - 1 / fps), 3), target):
                     failures.append({"source": source.name, "timestamp": seconds, "error": "frame extraction failed"})
                     continue
                 if dedup is not None:

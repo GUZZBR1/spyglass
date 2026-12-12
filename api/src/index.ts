@@ -284,6 +284,8 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     if (kind === "outputs" && method === "PUT") {
       if (!safePath(name)) throw new Fail(400, "bad_path", "Unsafe output path.");
       await env.FILES.put(`${jobId}/out/${name}`, request.body);
+      // Delivering results is progress, so a large job is not mistaken for a stuck one.
+      await env.DB.prepare("UPDATE jobs SET updated_at = ? WHERE id = ?").bind(now(), jobId).run();
       return Response.json({ ok: true });
     }
     if (kind === "done" && method === "POST") {

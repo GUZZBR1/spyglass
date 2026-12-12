@@ -30,7 +30,8 @@ Web pages such as YouTube are not supported.
 
 Options for `estimate` and `annotate`: `--format coco|yolo|yolo-seg` (default coco), `--frames N` (most images
 from videos, default 100), `--interval SECONDS`, `--dedup DIFFERENCE`. An interval too short for
-`--frames` is widened so the whole video is covered. `annotate` also takes `--output DIR`
+`--frames` is widened so the whole video is covered. A video never yields more
+images than it has frames. `annotate` also takes `--output DIR`
 (default `./dataset`, must be empty) and `--no-wait`.
 
 `--json` prints one JSON object on stdout; progress goes to stderr.

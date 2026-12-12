@@ -100,3 +100,17 @@ def test_interval_covers_the_whole_video_and_stays_inside_it():
     assert len(capped) == 100 and capped[-1] > 3500
     assert sample_times(10, 100, interval=30) == [5.0]
     assert sample_times(10, 100, interval=4) == [2.0, 6.0]
+
+
+def test_asking_for_more_frames_than_exist_gives_each_frame_once(tmp_path):
+    import hashlib
+
+    from spyglass_engine import frames
+
+    video = tmp_path / "short.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=64x64:rate=10", "-t", "2",
+                    "-pix_fmt", "yuv420p", str(video)], check=True)
+    selected, failures, _, workdir = frames.select([video], 100)
+    with workdir:
+        assert len(selected) == 20 and not failures
+        assert len({hashlib.sha256(path.read_bytes()).hexdigest() for path, *_ in selected}) == 20
