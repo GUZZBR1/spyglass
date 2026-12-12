@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, before, test } from "node:test";
@@ -61,6 +61,19 @@ test("download leaves an unrelated legacy .partial path untouched", async () => 
   assert.equal(result.code, 0, result.stderr);
   assert.deepEqual(await readFile(join(output, "images/000000.jpg")), payload);
   assert.equal(await readFile(join(legacyPartial, "keep.txt"), "utf8"), "user data");
+});
+
+test("published dataset root uses normal directory permissions under the process umask", async (t) => {
+  if (process.platform === "win32") return t.skip("POSIX permission bits are not supported on Windows.");
+  const previousUmask = process.umask(0o002);
+  const output = join(scratch, "shared-dataset");
+  try {
+    const result = await runDownload(output);
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal((await stat(output)).mode & 0o777, 0o775);
+  } finally {
+    process.umask(previousUmask);
+  }
 });
 
 test("failed download removes its unique staging directory", async () => {

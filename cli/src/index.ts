@@ -156,6 +156,8 @@ async function download(jobId: string, output: string) {
     const failed = settled.find((result) => result.status === "rejected");
     if (failed?.status === "rejected") throw failed.reason;
     await rmdir(root).catch(() => {}); // only succeeds on an empty destination, checked above
+    // Keep the tree private while downloading, then publish the root with normal mkdir/umask permissions.
+    await chmod(staging, 0o777 & ~process.umask());
     await rename(staging, root);
     return root;
   } catch (error) {

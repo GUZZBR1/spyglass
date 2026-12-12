@@ -1,11 +1,15 @@
 // Runs against `wrangler dev` with a runner URL that this test controls (see api/README.md).
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { after, before, test } from "node:test";
 
 const API = "http://127.0.0.1:8787";
-const vars = Object.fromEntries(readFileSync(new URL("../.dev.vars", import.meta.url), "utf8").trim().split("\n").map((l) => l.split(/=(.*)/s).slice(0, 2)));
+const vars = {
+  ADMIN_SECRET: process.env.TEST_ADMIN_SECRET,
+  DEVICE_POLL_RATE_LIMIT: process.env.TEST_DEVICE_POLL_RATE_LIMIT,
+  RESULT_FILE_RATE_LIMIT: process.env.TEST_RESULT_FILE_RATE_LIMIT,
+};
+assert.ok(vars.ADMIN_SECRET, "TEST_ADMIN_SECRET must be set by test/run.mjs");
 const run = Date.now();
 let runner, lastJob, runnerStatus = 202;
 
@@ -188,6 +192,26 @@ test("approving a request grants once and returns a usable message", async () =>
     json: { email: `Guest-${run}@example.com`, credits: 31, ref: `beta-${run}` } });
   assert.equal(conflict.status, 409);
   assert.equal(conflict.data.error.code, "invite_ref_conflict");
+});
+
+test("reissuing a replaced invite cannot revive the revoked link", async () => {
+  const email = `rotate-${run}@example.com`;
+  const issue = (ref, credits) => call("/v1/admin/invites", {
+    method: "POST", token: vars.ADMIN_SECRET, json: { email, credits, ref },
+  });
+  const original = await issue(`rotate-old-${run}`, 7);
+  assert.equal(original.status, 200);
+  const oldCode = original.data.link.split("#")[1];
+  const replacement = await issue(`rotate-new-${run}`, 9);
+  assert.equal(replacement.status, 200);
+  const newCode = replacement.data.link.split("#")[1];
+  assert.notEqual(newCode, oldCode);
+  assert.equal((await call("/v1/auth/invite", { method: "POST", json: { invite: oldCode } })).status, 401);
+  const oldRetry = await issue(`rotate-old-${run}`, 7);
+  assert.equal(oldRetry.status, 409);
+  assert.equal(oldRetry.data.error.code, "invite_revoked");
+  assert.equal((await call("/v1/auth/invite", { method: "POST", json: { invite: oldCode } })).status, 401);
+  assert.equal((await call("/v1/auth/invite", { method: "POST", json: { invite: newCode } })).status, 200);
 });
 
 test("the admin page needs the password and a double click grants once", async () => {

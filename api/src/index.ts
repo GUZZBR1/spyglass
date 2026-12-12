@@ -169,10 +169,15 @@ async function createInvite(env: Env, origin: string, input: { email: string; cr
   const invite = `inv_${[...new Uint8Array(await crypto.subtle.sign("HMAC", key, material))].map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 32)}`;
   const inviteHash = await sha(invite);
 
-  const prior = await env.DB.prepare("SELECT u.email, l.amount FROM ledger l JOIN users u ON u.id = l.user_id WHERE l.ref = ? AND l.kind = 'adjustment'")
-    .bind(input.ref).first<{ email: string; amount: number }>();
+  const prior = await env.DB.prepare("SELECT u.id, u.email, u.invite_hash, u.invite_ref, l.amount FROM ledger l JOIN users u ON u.id = l.user_id WHERE l.ref = ? AND l.kind = 'adjustment'")
+    .bind(input.ref).first<{ id: string; email: string; invite_hash: string | null; invite_ref: string | null; amount: number }>();
   if (prior && (prior.email !== email || prior.amount !== input.credits))
     throw new Fail(409, "invite_ref_conflict", "This ref was already used for a different email or credit amount.");
+  // A deterministic code makes retries convenient, but must never turn an old, replaced link back on.
+  // Before migration 0003, invite_ref is NULL. Accept that legacy retry only if its deterministic code is
+  // still the current stored credential; a ref whose link was replaced will have a different invite_hash.
+  if (prior && prior.invite_ref !== input.ref && (prior.invite_ref !== null || prior.invite_hash !== inviteHash))
+    throw new Fail(409, "invite_revoked", "This invite was replaced and cannot be reissued. Create a new invite with a new ref.");
 
   await env.DB.prepare("INSERT INTO users (id, email, invite_hash, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(email) DO NOTHING")
     .bind(id("usr"), email, inviteHash, now()).run();
@@ -183,7 +188,7 @@ async function createInvite(env: Env, origin: string, input: { email: string; cr
     .bind(input.ref).first<{ user_id: string; amount: number }>();
   if (!granted || granted.user_id !== owner.id || granted.amount !== input.credits)
     throw new Fail(409, "invite_ref_conflict", "This ref was already used for a different email or credit amount.");
-  await env.DB.prepare("UPDATE users SET invite_hash = ? WHERE id = ?").bind(inviteHash, owner.id).run();
+  if (!prior) await env.DB.prepare("UPDATE users SET invite_hash = ?, invite_ref = ? WHERE id = ?").bind(inviteHash, input.ref, owner.id).run();
   const credits = await balance(env, owner.id);
   // The code sits after "#", so it is never sent to the server or written to its logs.
   const link = `${origin}/join#${invite}`;

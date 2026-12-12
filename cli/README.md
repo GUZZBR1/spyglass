@@ -27,5 +27,6 @@ npm run typecheck
 npm test                 # builds and runs CLI tests against a local mock API
 ```
 
-The download uses a fresh temporary sibling directory and only renames it into place when all files arrive; it
-does not reuse or remove an existing `<output>.partial` path.
+The download uses a fresh private sibling directory and only renames it into place when all files arrive; on
+POSIX, the published dataset root gets normal directory permissions (`0777` filtered through the process umask).
+It does not reuse or remove an existing `<output>.partial` path.
