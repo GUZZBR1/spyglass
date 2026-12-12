@@ -14,7 +14,7 @@ export const CASE: Evidence[] = [
   {
     figure: "10×",
     text: "faster labeling of surgical video reported by Surgical Data Science Collective, with 2.3M frames processed in one month.",
-    source: "Lightly case study (vendor)",
+    source: "Lightly case study",
     url: "https://www.lightly.ai/case-studies/sdsc",
   },
 ];

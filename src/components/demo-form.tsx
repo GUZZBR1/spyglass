@@ -1,0 +1,113 @@
+"use client";
+
+import { type FormEvent, type ReactNode, useState } from "react";
+import { LabelScene } from "./label-scene";
+
+const FIELDS: { name: "name" | "email" | "organization"; label: string; type: string; autoComplete: string; max: number }[] = [
+  { name: "name", label: "Name", type: "text", autoComplete: "name", max: 100 },
+  { name: "email", label: "Work email", type: "email", autoComplete: "email", max: 200 },
+  { name: "organization", label: "Organization", type: "text", autoComplete: "organization", max: 150 },
+];
+
+const RECORDS = ["Surgery", "Robotics", "Drones", "Security cameras", "Something else"];
+const NEEDS = ["Boxes", "Masks", "Keypoints", "Not sure yet"];
+const EMAIL = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/; // Same rule as the server action.
+
+const complete = (name: string, value: string) => (name === "email" ? EMAIL.test(value.trim()) : Boolean(value.trim()));
+
+/** There is no server behind the form: sending opens the visitor's own email, already written. */
+export function DemoForm({ contact, children }: { contact: string; children: ReactNode }) {
+  const [opened, setOpened] = useState(false);
+  const [filled, setFilled] = useState<Record<string, boolean>>({});
+  const [length, setLength] = useState(0);
+  const done = FIELDS.filter((field) => filled[field.name]).length;
+
+  const track = (event: FormEvent<HTMLFormElement>) => {
+    const { name, value } = event.target as HTMLInputElement;
+    if (name === "message") setLength(value.length);
+    else setFilled((old) => ({ ...old, [name]: complete(name, value) }));
+  };
+
+  const send = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const read = (key: string) => String(form.get(key) ?? "").trim();
+    const body = [
+      `Name: ${read("name")}`,
+      `Work email: ${read("email")}`,
+      `Organization: ${read("organization")}`,
+      `Records: ${read("record") || "-"}`,
+      `Needs labeled: ${form.getAll("need").join(", ") || "-"}`,
+      "",
+      read("message"),
+    ].join("\n");
+    window.location.href = `mailto:${contact}?subject=${encodeURIComponent("Spyglass beta access")}&body=${encodeURIComponent(body)}`;
+    setOpened(true);
+  };
+
+  const art = (
+    <div className="demo-art">
+      {children}
+      <LabelScene done={done} />
+      <p className="demo-progress" aria-live="polite">
+        {done === FIELDS.length ? "Frame labeled. Ready for review." : `${done} of ${FIELDS.length} labeled. Fill in the form to label the frame.`}
+      </p>
+    </div>
+  );
+
+  return (
+    <>
+      {art}
+      <form onSubmit={send} onInput={track} className="demo-form">
+      <fieldset>
+        <legend>What do you record?</legend>
+        {RECORDS.map((option) => (
+          <label key={option} className="chip">
+            <input type="radio" name="record" value={option} />
+            <span>{option}</span>
+          </label>
+        ))}
+      </fieldset>
+      <fieldset>
+        <legend>What do you need labeled?</legend>
+        {NEEDS.map((option) => (
+          <label key={option} className="chip">
+            <input type="checkbox" name="need" value={option} />
+            <span>{option}</span>
+          </label>
+        ))}
+      </fieldset>
+      {FIELDS.map((field) => (
+        <label key={field.name} className={`field-${field.name}`}>
+          <span>
+            {field.label}
+            {filled[field.name] && <b aria-hidden="true"> ✓</b>}
+          </span>
+          <input
+            name={field.name}
+            type={field.type}
+            autoComplete={field.autoComplete}
+            maxLength={field.max}
+            pattern={field.name === "email" ? "[^\\s@<>]+@[^\\s@<>]+\\.[^\\s@<>]+" : undefined}
+            required
+          />
+        </label>
+      ))}
+      <label>
+        <span className="counted">
+          Anything else we should know? (optional)
+          <output aria-hidden="true">{length}/1500</output>
+        </span>
+        <textarea name="message" rows={3} maxLength={1500} />
+      </label>
+      <small>This opens your email app with your answers filled in. Nothing is sent until you send it. Do not include patient information.</small>
+      {opened && (
+        <p className="demo-done" role="status">
+          Check your email app and press send. If nothing opened, write to {contact || "us"}.
+        </p>
+      )}
+      <button type="submit">Request access →</button>
+      </form>
+    </>
+  );
+}

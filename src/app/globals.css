@@ -27,6 +27,18 @@
   header nav { display: flex; align-items: center; gap: 32px; font-size: 16px; }
   header nav > a:not(.button) { text-decoration: underline; }
 
+  .define { position: relative; z-index: 20; display: inline-block; }
+  .entry { position: absolute; top: 100%; left: 0; display: grid; gap: 8px; width: min(340px, 100vw - 48px); padding: 20px; background: #fefefe; color: #060606; border: 2px solid #060606; box-shadow: 6px 6px 0 #1b2a6b; font: 400 16px/22px var(--font-inter), system-ui, sans-serif; text-align: left; opacity: 0; visibility: hidden; transform: translateY(6px); transition: opacity 0.15s, transform 0.15s, visibility 0.15s; }
+  .define:hover .entry, .define:focus-within .entry { opacity: 1; visibility: visible; transform: none; }
+  footer .entry { top: auto; bottom: 100%; }
+  .headword { font: 500 28px/32px var(--font-funnel), sans-serif; color: var(--blue); }
+  .phonetic { font: italic 14px/20px var(--font-plex), monospace; color: var(--grey); }
+  .sense { padding-top: 8px; border-top: 1px solid var(--line); }
+  .usage { font-style: italic; color: var(--grey); }
+  .beta { display: grid; justify-items: center; gap: 12px; padding: 24px; background: #060606; color: #fefefe; text-align: center; }
+  .beta img { width: min(468px, 100%); height: auto; image-rendering: pixelated; border: 3px ridge #ffd600; }
+  .beta p { max-width: 560px; font: 400 16px/22px var(--font-plex), monospace; }
+  .badge { display: inline-block; margin-top: 16px; padding: 4px 10px; border: 3px outset #ffd600; background: #060606; color: #ffd600; font: 14px/18px var(--font-plex), monospace; }
   .flow { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 39px; padding-top: 56px; }
   .flow canvas { display: block; width: 100%; height: 216px; }
   .flow h2 { margin-top: 16px; font-size: 36px; line-height: 42px; font-weight: 400; }
@@ -41,7 +53,7 @@
   .curation h3 { font-size: 40px; line-height: 48px; }
   .curation dl { width: 100%; font-size: 16px; line-height: 22px; }
   .curation dl div { display: flex; justify-content: space-between; padding-block: 8px; border-bottom: 1px solid var(--line); }
-  .curation button, .bench button { height: 56px; padding: 0 24px; background: var(--blue); color: #fff; font-size: 16px; cursor: pointer; }
+  .curation button { height: 56px; padding: 0 24px; background: var(--blue); color: #fff; font-size: 16px; cursor: pointer; }
   .kicker { font-size: 16px; line-height: 22px; color: var(--grey); }
   .band { background: #f1f3f9; padding-block: 96px; }
   .bench { display: grid; grid-template-columns: 393px minmax(0, 1fr); gap: 64px; align-items: start; }
@@ -51,19 +63,14 @@
   .bench-side dt { color: var(--grey); }
   .bench-side dd { font-family: var(--font-plex), monospace; text-align: right; }
   .bench-side > a { color: var(--blue); font-size: 16px; text-decoration: underline; }
-  .controls { display: flex; width: 100%; align-items: center; gap: 20px; padding-top: 16px; border-top: 1px solid #c3cbe6; }
-  .controls output { min-width: 4ch; font: 16px/22px var(--font-plex), monospace; }
-  .controls input { flex: 1; min-width: 0; height: 44px; appearance: none; background: transparent; cursor: pointer; }
-  .controls input::-webkit-slider-runnable-track { height: 4px; background: #95a0d0; }
-  .controls input::-webkit-slider-thumb { appearance: none; width: 16px; height: 24px; margin-top: -10px; background: var(--blue); }
-  .controls input::-moz-range-track { height: 4px; background: #95a0d0; }
-  .controls input::-moz-range-thumb { width: 16px; height: 24px; border: 0; border-radius: 0; background: var(--blue); }
-  .bench-side details { font-size: 16px; line-height: 24px; }
-  .bench-side summary { color: var(--blue); cursor: pointer; }
-  .bench-side details p { margin-top: 8px; color: var(--grey); }
+  /* Pinned while the page scrolls the race, where the whole board fits on screen. */
+  @media (min-width: 1025px) and (min-height: 720px) and (prefers-reduced-motion: no-preference) {
+    .race { height: 240vh; padding-block: 0; }
+    .race .bench { position: sticky; top: 0; height: 100vh; align-content: center; }
+  }
   .board { font-size: 16px; line-height: 22px; }
   .board-head { display: flex; justify-content: space-between; padding-bottom: 12px; border-bottom: 1px solid #c3cbe6; color: var(--grey); }
-  .board li { display: grid; grid-template-columns: 24px 112px minmax(0, 1fr) 112px; grid-template-areas: "rank name lane score"; gap: 12px; align-items: center; min-height: 56px; }
+  .board li { display: grid; grid-template-columns: 24px 112px minmax(0, 1fr) 128px; grid-template-areas: "rank name lane score"; gap: 12px; align-items: center; min-height: 56px; }
   .rank { grid-area: rank; color: var(--grey); font-family: var(--font-plex), monospace; }
   .name { grid-area: name; }
   .board li b { grid-area: score; font: 400 16px/22px var(--font-plex), monospace; text-align: right; white-space: nowrap; }
@@ -75,8 +82,6 @@
   .ours .runner { color: var(--blue); border-color: var(--blue); }
   .runner svg { display: block; width: 34px; height: 34px; transition: transform 0.12s steps(2); }
   .ours .runner svg { width: 40px; height: 40px; }
-  .runner.moving { animation: bob 0.45s steps(2) infinite; }
-  @keyframes bob { 50% { transform: translateY(-3px); } }
   .burst { position: absolute; bottom: 10px; left: calc(var(--at) * (100% - 36px) + 14px); width: 5px; height: 5px; color: #5a70bd; background: currentColor; animation: burst 0.6s ease-out forwards; }
   @keyframes burst {
     from { box-shadow: 0 0, 0 0, 0 0, 0 0, 0 0, 0 0; }
@@ -98,20 +103,57 @@
   .group li p { font-size: 18px; line-height: 26px; }
 
   .hero a.hero-cta { display: inline-flex; align-items: center; height: 56px; margin-top: 32px; padding: 0 24px; border: 1px solid #8795d0; background: #1e3180; font-size: 16px; }
-  .demo { background: var(--blue); color: #fefefe; padding-block: 96px; }
+  .demo { background: var(--blue); color: #fefefe; padding-top: 96px; }
   .demo .wrap { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 624px); gap: 48px; align-items: start; }
   .demo h2 + p { margin-top: 16px; }
-  footer { border-top: 1px solid #5169bd; }
-  footer { background: var(--blue); color: #fefefe; padding-top: 64px; }
-  footer .wrap { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; padding-bottom: 48px; }
-  footer p { font-size: 16px; line-height: 22px; }
-  .statusbar { display: flex; flex-wrap: wrap; gap: 16px; padding: 8px max(24px, (100% - 1248px) / 2); border-top: 1px solid #5169bd; font: 16px/28px var(--font-plex), monospace; }
+  .demo-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; font-size: 16px; line-height: 22px; }
+  .demo-form > * { grid-column: 1 / -1; }
+  .demo-form label:not(.chip) { display: grid; gap: 6px; align-content: start; }
+  .demo-form > .field-name, .demo-form > .field-email { grid-column: span 1; }
+  .demo-form fieldset { display: flex; flex-wrap: wrap; gap: 8px; }
+  .demo-form legend { margin-bottom: 8px; }
+  .chip { position: relative; cursor: pointer; }
+  .demo-form .chip input { position: absolute; inset: 0; min-height: 0; opacity: 0; cursor: pointer; }
+  .chip span { display: flex; align-items: center; min-height: 44px; padding: 0 16px; border: 1px solid #8795d0; transition: background 0.12s, color 0.12s; }
+  .chip:hover span { background: #1e3180; }
+  .chip input:checked + span { background: #fefefe; color: var(--blue); }
+  .chip input:checked + span::before { content: "■"; margin-right: 8px; font-size: 10px; }
+  .chip input:focus-visible + span { outline: 2px solid #fff; outline-offset: 2px; }
+  .counted { display: flex; justify-content: space-between; gap: 16px; }
+  .counted output { font-family: var(--font-plex), monospace; color: #b4bee4; }
+  .label-scene { display: block; width: 100%; aspect-ratio: 120 / 76; margin-top: 32px; border: 1px solid #8795d0; font-family: var(--font-plex), monospace; }
+  .demo-progress { margin-top: 12px; font: 16px/24px var(--font-plex), monospace; color: #dfe4f7; }
+  .demo-form input, .demo-form textarea { width: 100%; min-height: 56px; padding: 12px 16px; border: 1px solid #8795d0; border-radius: 0; background: #1e3180; color: #fff; font: inherit; }
+  .demo-form input:focus-visible, .demo-form textarea:focus-visible, .demo-form button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  .demo-form [aria-invalid="true"] { border-color: #fff; border-width: 2px; }
+  .demo-form em, .demo-error { font-style: normal; font-weight: 500; }
+  .demo-form small { font-size: 14px; line-height: 20px; color: #dfe4f7; }
+  .demo-form button { justify-self: start; height: 56px; padding: 0 24px; background: #fefefe; color: var(--blue); cursor: pointer; }
+  .demo-form button:disabled { cursor: wait; opacity: 0.7; }
+  .demo-form .trap { position: absolute; left: -9999px; }
+  .demo-done { padding: 16px; border: 1px solid #8795d0; }
+  .shore-scene { display: block; width: 100%; height: 260px; margin-top: 24px; }
+  footer { background: #fefefe; color: #060606; }
+  .footer-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) 1fr 1fr minmax(0, 1.5fr); gap: 40px 32px; padding-block: 56px 64px; font-size: 16px; line-height: 22px; }
+  .footer-grid .logo { color: var(--blue); }
+  .footer-grid p { max-width: 260px; margin-top: 12px; color: var(--grey); }
+  .footer-grid h2 { font: 500 16px/22px var(--font-inter), sans-serif; }
+  .footer-grid ul { display: grid; gap: 14px; margin-top: 22px; }
+  .footer-grid li a { color: var(--blue); text-decoration: underline; }
+  .statusbar { display: flex; justify-content: space-between; gap: 16px; padding: 8px max(24px, (100% - 1248px) / 2); background: var(--blue); color: #fefefe; font: 16px/28px var(--font-plex), monospace; }
+  .statusbar nav { display: flex; flex-wrap: wrap; column-gap: 16px; }
+  .statusbar a:not(.session) { text-decoration: underline; }
+  .statusbar .session { padding-inline: 8px; background: #fefefe; color: var(--blue); }
+  .clock { white-space: nowrap; }
 
   @media (max-width: 1024px) {
     .flow { grid-template-columns: 1fr; gap: 48px; }
     .group { grid-template-columns: 1fr; gap: 24px; }
     .curation, .bench { grid-template-columns: minmax(0, 1fr); }
     .demo .wrap { grid-template-columns: 1fr; gap: 32px; }
+    .demo-form > .field-name, .demo-form > .field-email { grid-column: 1 / -1; }
+    .footer-grid { grid-template-columns: 1fr 1fr; }
+    .footer-grid > div, .footer-grid .sources { grid-column: 1 / -1; }
   }
   @media (max-width: 760px) {
     body { font-size: 16px; line-height: 24px; }
@@ -121,7 +163,11 @@
     .logo svg { width: 30px; height: 20px; }
     .button { height: 44px; padding-inline: 14px; }
     header nav > a:not(.button) { display: none; }
-    .demo { padding-block: 64px; }
+    .demo { padding-top: 64px; }
+    .shore-scene { height: 220px; }
+    .clock { display: none; }
+    .statusbar { padding-inline: 12px; font-size: 13px; }
+    .statusbar nav { column-gap: 8px; }
     .hero a.hero-cta { margin-top: 24px; }
     .flow h2 { font-size: 28px; line-height: 34px; }
     h1 { font-size: 40px; line-height: 44px; }
@@ -136,13 +182,13 @@
   @media (prefers-reduced-motion: reduce) {
     html { scroll-behavior: auto; }
     .stage { display: none; }
-    .runner.moving, .burst { animation: none; }
+    .burst { display: none; }
   }
 }
 
-.cli pre { margin-top: 24px; padding: 24px; overflow-x: auto; background: #111; color: #fff; font-size: 14px; line-height: 1.7; }
-.mail { justify-self: start; align-self: center; padding: 18px 28px; background: #111; color: #fff; text-decoration: none; }
-.cli > p { margin-top: 16px; }
+.cli { padding-top: 112px; }
+.cli p { margin-top: 16px; color: var(--grey); }
+.cli pre { font-family: var(--font-plex), monospace; white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 24px; padding: 24px; overflow-x: auto; background: #111; color: #fff; font-size: 14px; line-height: 1.7; }
 .cli .agent { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; overflow-wrap: anywhere; }
 .cli .agent button { padding: 10px 16px; background: #111; color: #fff; cursor: pointer; }
-.cli a { text-decoration: underline; }
+.cli a { color: var(--blue); text-decoration: underline; }

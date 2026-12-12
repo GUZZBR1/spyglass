@@ -1,4 +1,7 @@
 import { Benchmark } from "@/components/benchmark";
+import { BetaBanner } from "@/components/beta-banner";
+import { Definition } from "@/components/definition";
+import { DemoForm } from "@/components/demo-form";
 import { CASE, DATA, type Evidence } from "@/components/evidence";
 import { EvidenceStage } from "@/components/evidence-stage";
 import { FlowScene, type Step } from "@/components/flow-scene";
@@ -6,10 +9,11 @@ import { FrameDemo } from "@/components/frame-demo";
 import { CopyButton } from "@/components/copy-button";
 import { HeroScene } from "@/components/hero-scene";
 import { Opening } from "@/components/opening";
+import { ShoreScene } from "@/components/shore-scene";
+import { SiteFooter } from "@/components/site-footer";
 
-// Public on purpose: it is in the page's mail link.
-const CONTACT = process.env.NEXT_PUBLIC_CONTACT_EMAIL;
-const MAILTO = `mailto:${CONTACT}?subject=${encodeURIComponent("Spyglass beta access")}&body=${encodeURIComponent("Name:\nOrganization:\nWhat do you want to annotate?\n")}`;
+// Public on purpose: it is in the mail link the form opens.
+const CONTACT = process.env.NEXT_PUBLIC_CONTACT_EMAIL ?? "";
 
 const AGENT_PROMPT = "Read https://spyglass-roan.vercel.app/skill.md and help me set up Spyglass.";
 const LD = {
@@ -65,9 +69,12 @@ export default function Home() {
           <HeroScene />
           <div className="wrap">
             <header>
-              <Logo />
+              <Definition id="define-top">
+                <Logo />
+              </Definition>
               <nav>
                 <a href="#how">How it works</a>
+                <a href="#cli">CLI</a>
                 <a href="#benchmark">Benchmark</a>
                 <a href="#evidence">Evidence</a>
                 <a className="button" href="#demo">
@@ -82,6 +89,8 @@ export default function Home() {
             </a>
           </div>
         </section>
+
+        <BetaBanner />
 
         <section className="wrap flow" id="how">
           {STEPS.map((item) => (
@@ -120,36 +129,22 @@ export default function Home() {
 
         <section className="wrap evidence" id="evidence">
           <h2>Why it matters</h2>
-          <p>Third-party research and cases. These are not Spyglass results.</p>
+          <p>What other teams and researchers have reported about video data work.</p>
           <EvidenceStage />
-          <Group title="Preparing data" note="Survey of 709 visual AI professionals, commissioned by Voxel51." items={DATA} />
-          <Group title="Frame selection in practice" note="Surgical video, reported by the tool's vendor." items={CASE} />
+          <Group title="Preparing data" note="From a Voxel51 survey of 709 visual AI professionals." items={DATA} />
+          <Group title="Frame selection in practice" note="A surgical video project, as reported by Lightly." items={CASE} />
         </section>
         <section className="demo" id="demo">
           <div className="wrap">
-            <div>
+            <DemoForm contact={CONTACT}>
               <h2>Join the private beta</h2>
-              <p>Access is by invitation. Tell us what you need labeled and we will reply with a link and credits.</p>
-            </div>
-            <a className="mail" href={MAILTO}>
-              Email us for access →
-            </a>
+              <p>Access is by invitation. Tell us what you record and what you need labeled, and we will reply with a link and credits.</p>
+            </DemoForm>
           </div>
+          <ShoreScene />
         </section>
       </main>
-      <footer>
-        <div className="wrap">
-          <Logo />
-          <p>Video curation and labeling for computer vision.</p>
-        </div>
-        <nav className="statusbar" aria-label="Shortcuts">
-          <a href="#top">[spyglass]</a>
-          <a href="#how">0:how</a>
-          <a href="#benchmark">bench</a>
-          <a href="#evidence">1:evidence</a>
-          <a href="#demo">2:access</a>
-        </nav>
-      </footer>
+      <SiteFooter logo={<Logo />} />
     </>
   );
 }
