@@ -134,26 +134,36 @@ async function download(jobId: string, output: string) {
   const existing = await readdir(root).catch(() => []);
   if (existing.length) throw new CliError(`Output directory is not empty: ${root}`, 2, "output_not_empty", jobId);
   const { files } = await json<{ files: string[] }>(`/v1/jobs/${jobId}/result`);
-  // Write beside the destination and move at the end, so an interrupted download can simply be run again.
-  const staging = `${root}.partial`;
-  await rm(staging, { recursive: true, force: true });
-  // A dataset is thousands of small files: fetch several at a time.
-  let next = 0, finished = 0;
-  const worker = async () => {
-    while (next < files.length) {
-      const name = files[next++];
-      const target = resolve(staging, name);
-      if (!target.startsWith(staging + sep)) throw new CliError("The server sent an unsafe path.", 1, "unsafe_path", jobId);
-      await mkdir(dirname(target), { recursive: true });
-      const response = await request(`/v1/jobs/${jobId}/result/${encodeURIComponent(name)}`);
-      await writeFile(target, Buffer.from(await response.arrayBuffer()));
-      if (++finished % 50 === 0 || finished === files.length) note(`downloaded ${finished}/${files.length}`);
-    }
-  };
-  await Promise.all(Array.from({ length: 8 }, worker));
-  await rmdir(root).catch(() => {}); // only succeeds on an empty directory, checked above
-  await rename(staging, root);
-  return root;
+  // Use a unique sibling directory: never remove a pre-existing `<output>.partial` belonging to the user.
+  const parent = dirname(root);
+  await mkdir(parent, { recursive: true });
+  const staging = await mkdtemp(join(parent, `.${basename(root)}.partial-`));
+  try {
+    // A dataset is thousands of small files: fetch several at a time.
+    let next = 0, finished = 0;
+    const worker = async () => {
+      while (next < files.length) {
+        const name = files[next++];
+        const target = resolve(staging, name);
+        if (!target.startsWith(staging + sep)) throw new CliError("The server sent an unsafe path.", 1, "unsafe_path", jobId);
+        await mkdir(dirname(target), { recursive: true });
+        const response = await request(`/v1/jobs/${jobId}/result/${encodeURIComponent(name)}`);
+        await writeFile(target, Buffer.from(await response.arrayBuffer()));
+        if (++finished % 50 === 0 || finished === files.length) note(`downloaded ${finished}/${files.length}`);
+      }
+    };
+    const settled = await Promise.allSettled(Array.from({ length: 8 }, worker));
+    const failed = settled.find((result) => result.status === "rejected");
+    if (failed?.status === "rejected") throw failed.reason;
+    await rmdir(root).catch(() => {}); // only succeeds on an empty destination, checked above
+    // Keep the tree private while downloading, then publish the root with normal mkdir/umask permissions.
+    await chmod(staging, 0o777 & ~process.umask());
+    await rename(staging, root);
+    return root;
+  } catch (error) {
+    await rm(staging, { recursive: true, force: true });
+    throw error;
+  }
 }
 
 async function follow(jobId: string, minutes = 45) {

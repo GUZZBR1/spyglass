@@ -1,11 +1,17 @@
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 // Runs against `wrangler dev` with a runner URL that this test controls (see api/README.md).
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { after, before, test } from "node:test";
 
 const API = "http://127.0.0.1:8787";
-const vars = Object.fromEntries(readFileSync(new URL("../.dev.vars", import.meta.url), "utf8").trim().split("\n").map((l) => l.split(/=(.*)/s).slice(0, 2)));
+const vars = {
+  ADMIN_SECRET: process.env.TEST_ADMIN_SECRET,
+  DEVICE_POLL_RATE_LIMIT: process.env.TEST_DEVICE_POLL_RATE_LIMIT,
+  RESULT_FILE_RATE_LIMIT: process.env.TEST_RESULT_FILE_RATE_LIMIT,
+};
+assert.ok(vars.ADMIN_SECRET, "TEST_ADMIN_SECRET must be set by test/run.mjs");
 const run = Date.now();
 let runner, lastJob, runnerStatus = 202;
 
@@ -32,10 +38,11 @@ async function account(name, credits) {
   const { data } = await call("/v1/admin/invites", { method: "POST", token: vars.ADMIN_SECRET, json: { email, credits: credits ?? 0, ref: email } });
   const invite = data.link.split("#")[1];
   const { data: device } = await call("/v1/auth/device", { method: "POST", headers: { "cf-connecting-ip": name + run } });
-  assert.equal((await call("/v1/auth/token", { method: "POST", json: { device_code: device.device_code } })).status, 202);
-  await call("/activate", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", "cf-connecting-ip": name + run }, body: new URLSearchParams({ code: device.user_code, invite }).toString() });
-  const { data: login } = await call("/v1/auth/token", { method: "POST", json: { device_code: device.device_code } });
-  assert.equal((await call("/v1/auth/token", { method: "POST", json: { device_code: device.device_code } })).status, 400, "a device code works once");
+  const clientIp = `${name}-${run}`;
+  assert.equal((await call("/v1/auth/token", { method: "POST", json: { device_code: device.device_code }, headers: { "cf-connecting-ip": clientIp } })).status, 202);
+  await call("/activate", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", "cf-connecting-ip": clientIp }, body: new URLSearchParams({ code: device.user_code, invite }).toString() });
+  const { data: login } = await call("/v1/auth/token", { method: "POST", json: { device_code: device.device_code }, headers: { "cf-connecting-ip": clientIp } });
+  assert.equal((await call("/v1/auth/token", { method: "POST", json: { device_code: device.device_code }, headers: { "cf-connecting-ip": clientIp } })).status, 400, "a device code works once");
   return { token: login.token, email };
 }
 
@@ -149,18 +156,64 @@ test("large files go up in parts and arrive whole", async () => {
   for (let part = 1; part <= 2; part++)
     parts.push((await call(`${target}?upload_id=${encodeURIComponent(multi.upload_id)}&part=${part}`, { method: "PUT", token, body: whole.subarray((part - 1) * multi.part_size, part * multi.part_size) })).data);
   assert.equal((await call(`${target}?upload_id=${encodeURIComponent(multi.upload_id)}`, { method: "POST", token, json: { parts } })).status, 200);
+  const replay = await call(`${target}?upload_id=${encodeURIComponent(multi.upload_id)}&part=1`, { method: "PUT", token,
+    headers: { "content-length": String(multi.part_size) }, body: whole.subarray(0, multi.part_size) });
+  assert.equal(replay.data.error.code, "upload_not_found");
   assert.equal((await start(token, job.id)).data.state, "queued");
   const received = await fetch(`${API}/internal/jobs/${job.id}/inputs/v.mp4`, { headers: { authorization: `Bearer ${lastJob.secret}` } });
   assert.equal((await received.arrayBuffer()).byteLength, size);
   await cancel(token, job.id);
 });
 
+test("cancelling an incomplete multipart upload runs cleanup", async () => {
+  const { token } = await account("multipart-cancel", 3);
+  const { data: job } = await create(token, "multipart-cancel", { files: [{ name: "video.mp4", size: 50 * 1024 ** 2 + 1 }], frames: 1 });
+  const target = `/v1/jobs/${job.id}/files/video.mp4`;
+  const started = await call(target, { method: "POST", token, json: {} });
+  assert.equal(started.status, 200);
+  assert.ok(started.data.upload_id);
+  const cancelled = await cancel(token, job.id);
+  assert.equal(cancelled.status, 200);
+  assert.equal(cancelled.data.state, "cancelled");
+});
+
 test("approving a request grants once and returns a usable message", async () => {
   const invite = () => call("/v1/admin/invites", { method: "POST", token: vars.ADMIN_SECRET, json: { email: `Guest-${run}@example.com`, credits: 30, ref: `beta-${run}` } });
-  assert.equal((await invite()).data.balance, 30);
+  const malformedRef = await call("/v1/admin/invites", { method: "POST", token: vars.ADMIN_SECRET,
+    json: { email: `Bad-${run}@example.com`, credits: 1, ref: `bad\nref-${run}` } });
+  assert.equal(malformedRef.status, 400);
+  const first = (await invite()).data;
+  assert.equal(first.balance, 30);
   const again = (await invite()).data;
   assert.equal(again.balance, 30);
+  assert.equal(again.link, first.link, "a retry must preserve the original working invite link");
+  const exchange = await call("/v1/auth/invite", { method: "POST", json: { invite: first.link.split("#")[1] } });
+  assert.equal(exchange.status, 200, "the retried link must still authorize an account");
   assert.match(again.message, /\/join#inv_/);
+  const conflict = await call("/v1/admin/invites", { method: "POST", token: vars.ADMIN_SECRET,
+    json: { email: `Guest-${run}@example.com`, credits: 31, ref: `beta-${run}` } });
+  assert.equal(conflict.status, 409);
+  assert.equal(conflict.data.error.code, "invite_ref_conflict");
+});
+
+test("reissuing a replaced invite cannot revive the revoked link", async () => {
+  const email = `rotate-${run}@example.com`;
+  const issue = (ref, credits) => call("/v1/admin/invites", {
+    method: "POST", token: vars.ADMIN_SECRET, json: { email, credits, ref },
+  });
+  const original = await issue(`rotate-old-${run}`, 7);
+  assert.equal(original.status, 200);
+  const oldCode = original.data.link.split("#")[1];
+  const replacement = await issue(`rotate-new-${run}`, 9);
+  assert.equal(replacement.status, 200);
+  const newCode = replacement.data.link.split("#")[1];
+  assert.notEqual(newCode, oldCode);
+  assert.equal((await call("/v1/auth/invite", { method: "POST", json: { invite: oldCode } })).status, 401);
+  const oldRetry = await issue(`rotate-old-${run}`, 7);
+  assert.equal(oldRetry.status, 409);
+  assert.equal(oldRetry.data.error.code, "invite_revoked");
+  assert.equal((await call("/v1/auth/invite", { method: "POST", json: { invite: oldCode } })).status, 401);
+  assert.equal((await call("/v1/auth/invite", { method: "POST", json: { invite: newCode } })).status, 200);
 });
 
 test("the admin page needs the password and a double click grants once", async () => {
@@ -193,9 +246,67 @@ test("malformed requests are refused, not crashed on", async () => {
   assert.equal((await call("/")).status, 200);
 });
 
-test("result files are not rate limited", async () => {
+test("result-file probes are rate limited even when the job does not exist", async () => {
   const { token } = await account("many", 1);
-  const statuses = new Set();
-  for (let i = 0; i < 620; i++) statuses.add((await call("/v1/jobs/job_none/result/a", { token })).status);
-  assert.deepEqual([...statuses], [404]);
+  const limit = Number(vars.RESULT_FILE_RATE_LIMIT ?? 5000);
+  for (let i = 0; i < limit; i++)
+    assert.equal((await call("/v1/jobs/job_none/result/a", { token })).status, 404);
+  const limited = await call("/v1/jobs/job_none/result/a", { token });
+  assert.equal(limited.status, 429);
+  assert.equal(limited.data.error.code, "rate_limited");
+});
+
+test("scheduled cleanup runs the tracked-upload and rate-limit janitors", async () => {
+  const response = await fetch(`${API}/cdn-cgi/local/scheduled`);
+  assert.equal(response.status, 200);
+});
+
+test("device-code polling is bounded per client IP", async () => {
+  const ip = `poll-${run}`;
+  const { data: device } = await call("/v1/auth/device", { method: "POST", headers: { "cf-connecting-ip": ip } });
+  const limit = Number(vars.DEVICE_POLL_RATE_LIMIT ?? 60);
+  for (let i = 0; i < limit; i++) {
+    const pending = await call("/v1/auth/token", { method: "POST", json: { device_code: device.device_code }, headers: { "cf-connecting-ip": ip } });
+    assert.equal(pending.status, 202);
+  }
+  const limited = await call("/v1/auth/token", { method: "POST", json: { device_code: device.device_code }, headers: { "cf-connecting-ip": ip } });
+  assert.equal(limited.status, 429);
+});
+
+// Reaches into the local database, to set up states the API itself never leaves behind.
+const sql = (command) => {
+  const run = spawnSync(process.execPath, [fileURLToPath(new URL("../node_modules/wrangler/bin/wrangler.js", import.meta.url)), "d1", "execute", "spyglass", "--local", "--command", command], { cwd: fileURLToPath(new URL("..", import.meta.url)), encoding: "utf8" });
+  assert.equal(run.status, 0, run.stderr);
+};
+const issue = (email, ref, credits) => call("/v1/admin/invites", { method: "POST", token: vars.ADMIN_SECRET, json: { email, credits, ref } });
+const opens = async (link) => (await call("/v1/auth/invite", { method: "POST", json: { invite: link.split("#")[1] }, headers: { "cf-connecting-ip": `open${Math.random()}` } })).status;
+
+test("a failed activation keeps neither the grant nor the link, and the same ref then works", async () => {
+  const email = `atomic-${run}@example.com`, ref = `atomic-b-${run}`;
+  const first = (await issue(email, `atomic-a-${run}`, 5)).data;
+  sql(`CREATE TRIGGER fail_invite BEFORE UPDATE ON users WHEN NEW.invite_ref = '${ref}' BEGIN SELECT RAISE(ABORT, 'boom'); END`);
+  try {
+    assert.equal((await issue(email, ref, 10)).status, 500);
+  } finally {
+    sql("DROP TRIGGER fail_invite");
+  }
+  assert.equal(await opens(first.link), 200);
+  const retry = await issue(email, ref, 10);
+  assert.equal(retry.status, 200);
+  assert.equal(retry.data.balance, 15);
+  assert.equal(await opens(retry.data.link), 200);
+});
+
+test("a link that cannot be rebuilt is reported, not replaced or called revoked", async () => {
+  for (const [kind, column, code] of [["rotated", "", "invite_unreproducible"], ["legacy", ", invite_ref = NULL", "invite_legacy"]]) {
+    const email = `${kind}-${run}@example.com`, ref = `${kind}-${run}`;
+    await issue(email, ref, 4);
+    sql(`UPDATE users SET invite_hash = 'issued-elsewhere'${column} WHERE email = '${email}'`);
+    const retry = await issue(email, ref, 4);
+    assert.equal(retry.status, 409);
+    assert.equal(retry.data.error.code, code);
+    const replacement = await issue(email, `${ref}-new`, 0);
+    assert.equal(replacement.data.balance, 4);
+    assert.equal(await opens(replacement.data.link), 200);
+  }
 });

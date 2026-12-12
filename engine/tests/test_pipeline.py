@@ -85,6 +85,17 @@ def test_model_failure_on_every_frame_is_an_error(images, tmp_path):
         annotate([images], ["hand"], tmp_path / "out", broken)
 
 
+def test_preselected_frames_are_reused_without_decoding_twice(images, tmp_path, monkeypatch):
+    selection = frames.select([images], 2)
+
+    def unexpected_select(*_args, **_kwargs):
+        raise AssertionError("pipeline should use the supplied selection")
+
+    monkeypatch.setattr(frames, "select", unexpected_select)
+    report = annotate([images], ["hand"], tmp_path / "out", fake, selection=selection)
+    assert report["images"] == 2
+
+
 def test_playlist_disguised_as_video_is_refused(tmp_path):
     from spyglass_engine import frames
 

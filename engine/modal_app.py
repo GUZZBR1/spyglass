@@ -74,10 +74,19 @@ def main(input: str, objects: str, output: str, format: str = "coco", max_images
 
     if not 0 < max_images <= MAX_IMAGES:
         raise SystemExit(f"--max-images must be between 1 and {MAX_IMAGES}")
+    if format not in ("coco", "yolo", "yolo-seg"):
+        raise SystemExit("--format must be coco, yolo or yolo-seg")
     concepts = clean_concepts(objects.split(","))
+    target = Path(output)
+    if target.exists() and any(target.iterdir()):
+        raise SystemExit(f"output directory is not empty: {target}")
     started = time.monotonic()
-    report = annotate([input], concepts, output, Remote(Engine(), [input], concepts, max_images),
-                      format, max_frames=max_images)
+    selection = frames.select([input], max_images)
+    try:
+        predictor = Remote(Engine(), selection[0], concepts)
+        report = annotate([input], concepts, output, predictor, format, max_frames=max_images, selection=selection)
+    finally:
+        selection[3].cleanup()
     report["seconds_total_with_remote"] = round(time.monotonic() - started, 2)
     print(json.dumps(report, indent=2))
 
@@ -85,18 +94,15 @@ def main(input: str, objects: str, output: str, format: str = "coco", max_images
 class Remote:
     """Sends the selected frames to the GPU in batches, then answers the pipeline from the results."""
 
-    def __init__(self, engine, inputs, concepts, max_images):
+    def __init__(self, engine, selected, concepts):
         from PIL import Image, ImageOps
 
-        from spyglass_engine import frames
-
-        selected, _, _, workdir = frames.select(inputs, max_images)
         payloads = []
-        with workdir:
-            for path, *_ in selected:
-                buffer = io.BytesIO()
-                ImageOps.exif_transpose(Image.open(path)).convert("RGB").save(buffer, "PNG")
-                payloads.append(buffer.getvalue())
+        for path, *_ in selected:
+            buffer = io.BytesIO()
+            with Image.open(path) as image:
+                ImageOps.exif_transpose(image).convert("RGB").save(buffer, "PNG")
+            payloads.append(buffer.getvalue())
         self.results, self.info = {}, {}
         for start in range(0, len(payloads), BATCH):
             batch = payloads[start:start + BATCH]

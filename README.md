@@ -14,6 +14,11 @@ npm install && npm run dev     # landing page on http://localhost:3000; see .env
 npm run lint && npm run build
 ```
 
+Local verification is split by component: `npm run test:api` starts a local Wrangler/D1 integration fixture,
+`npm run test:cli` builds and tests the CLI, and `npm run test:engine` runs the CPU-only Python tests (requires
+its development dependencies and ffmpeg). `npm run typecheck:api` and `npm run typecheck:cli` check the two
+TypeScript packages. CI runs these checks independently alongside the landing-page lint and production build.
+
 The site deploys by itself: Vercel builds every commit on `main` as production, and other branches as previews.
 The API (`wrangler deploy`) and the GPU service (`modal deploy`) are still deployed by hand.
 

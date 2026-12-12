@@ -13,15 +13,19 @@ uv venv --python 3.12 .venv && source .venv/bin/activate
 uv pip install -r requirements-dev.txt --extra-index-url https://download.pytorch.org/whl/cpu --index-strategy unsafe-best-match
 uv pip install --no-deps git+https://github.com/facebookresearch/sam3@e5c4f025d249bee7882e25251e6c331f3830d101
 python -m spyglass_engine ./images --objects "hand,screwdriver" --format yolo-seg --output ./out/dataset
-pytest -q tests        # the model is faked in these tests
+pytest -q tests        # the model is faked; ffmpeg is used for video tests
 ```
+
+The API's runner is `RUNNER_SECRET=... python -m spyglass_engine.runner`. `RUNNER_SECRET` must match the
+API's, and `RUNNER_PORT` sets the port (default 8788).
 
 ## Run on Modal (costs money)
 
 `modal_service.py` is the deployed runner (`modal deploy modal_service.py`). `modal_app.py` is a one-off
-experiment script; see its docstring. Guards: one GPU at most, none kept warm,
-30 s idle window, 15 min timeout, no retries, 100 images per run. Set a spending limit in the
-Modal dashboard before the first run.
+experiment script; see its docstring. Both select/extract frames before inference; the experiment script passes
+that same selection to export after GPU inference so video probing and decoding are not repeated.
+Guards: one GPU at most, none kept warm, 30 s idle window, 15 min timeout, no retries, 100 images per run.
+Set a spending limit in the Modal dashboard before the first run.
 
 ## Licence of the model
 

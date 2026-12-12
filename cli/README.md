@@ -18,3 +18,15 @@ A direct link to a video or image works as input; your machine downloads it and 
 YouTube are not supported. Files up to 2 GB per job.
 
 Running the same `annotate` again resumes the same job instead of paying twice.
+
+## Development
+
+```bash
+npm ci
+npm run typecheck
+npm test                 # builds and runs CLI tests against a local mock API
+```
+
+The download uses a fresh private sibling directory and only renames it into place when all files arrive; on
+POSIX, the published dataset root gets normal directory permissions (`0777` filtered through the process umask).
+It does not reuse or remove an existing `<output>.partial` path.
