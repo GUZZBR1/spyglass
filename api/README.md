@@ -35,6 +35,21 @@ returns `409`; use a new ref with 0 credits to send a new link. 1 credit =
 (configurable with `RESULT_FILE_RATE_LIMIT`) so large datasets
 remain fetchable without leaving the endpoint unlimited.
 
+## Settings
+
+| Name | Kind | Required | What it does |
+|---|---|---|---|
+| `ADMIN_SECRET` | secret | yes | Password for `/admin` and the admin API |
+| `RUNNER_SECRET` | secret | yes | Shared with the engine runner, so only the API can start jobs |
+| `RUNNER_URL` | secret | yes | Where the engine runner listens (Modal URL, or `http://127.0.0.1:8788/` locally) |
+| `INVITE_SECRET` | secret | no | Signs invite links. Without it, `ADMIN_SECRET` is used and changing the password breaks retries |
+| `RESEND_API_KEY`, `MAIL_FROM` | secret | no | Both set: invites are emailed. Otherwise the admin copies the link. `MAIL_FROM` needs a domain verified in Resend |
+| `DAILY_UNIT_CAP`, `MONTHLY_UNIT_CAP` | var | yes | Most images per account per day and per 30 days (`wrangler.toml`) |
+| `RESULT_FILE_RATE_LIMIT` | var | no | Result-file requests per user per minute, default 5000 |
+| `DEVICE_POLL_RATE_LIMIT` | var | no | Device-login polls per IP per minute, default 60 |
+
+Locally, secrets go in `.dev.vars`; in production, `wrangler secret put <name>`.
+
 ## Deploy from scratch
 
 1. `wrangler d1 create spyglass`, put the id in `wrangler.toml`, then apply `schema.sql` with `--remote`.

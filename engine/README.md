@@ -16,6 +16,9 @@ python -m spyglass_engine ./images --objects "hand,screwdriver" --format yolo-se
 pytest -q tests        # the model is faked; ffmpeg is used for video tests
 ```
 
+The API's runner is `RUNNER_SECRET=... python -m spyglass_engine.runner`. `RUNNER_SECRET` must match the
+API's, and `RUNNER_PORT` sets the port (default 8788).
+
 ## Run on Modal (costs money)
 
 `modal_service.py` is the deployed runner (`modal deploy modal_service.py`). `modal_app.py` is a one-off
