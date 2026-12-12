@@ -25,10 +25,12 @@ export function DemoForm({ contact, children }: { contact: string; children: Rea
   const ready = useSyncExternalStore(never, () => true, () => false);
   const [filled, setFilled] = useState<Record<string, boolean>>({});
   const [length, setLength] = useState(0);
+  const [request, setRequest] = useState("");
   const done = FIELDS.filter((field) => filled[field.name]).length;
 
   const track = (event: FormEvent<HTMLFormElement>) => {
     const { name, value } = event.target as HTMLInputElement;
+    setOpened(null); // What was prepared no longer matches the form.
     if (name === "message") setLength(value.length);
     else setFilled((old) => ({ ...old, [name]: complete(name, value) }));
   };
@@ -50,13 +52,16 @@ export function DemoForm({ contact, children }: { contact: string; children: Rea
     let url = draft(body);
     let result: "full" | "copied" | "manual" = "full";
     if (url.length > LIMIT) {
-      result = await navigator.clipboard.writeText(body).then(
-        () => "copied" as const,
-        () => "manual" as const,
-      );
-      url = draft(result === "copied" ? "Paste your answers here." : "Paste your message here.");
+      try {
+        await navigator.clipboard.writeText(body); // Also throws where there is no clipboard.
+        result = "copied";
+      } catch {
+        result = "manual";
+      }
+      url = draft("Paste your request here.");
     }
     window.location.href = url;
+    setRequest(body);
     setOpened(result);
   };
 
@@ -119,9 +124,15 @@ export function DemoForm({ contact, children }: { contact: string; children: Rea
       {opened && (
         <p className="demo-done" role="status">
           {opened === "copied" && "Your answers were long, so they were copied. Paste them into the email. "}
-          {opened === "manual" && "Your message was too long for the link. Copy it from the box above into the email. "}
+          {opened === "manual" && "Your request was too long for the link. Copy all of the text below into the email. "}
           Check your email app and press send. If nothing opened, write to {contact}.
         </p>
+      )}
+      {opened === "manual" && (
+        <label>
+          <span>Your full request</span>
+          <textarea readOnly rows={8} value={request} onFocus={(event) => event.currentTarget.select()} />
+        </label>
       )}
       {contact ? (
         <button type="submit" disabled={!ready}>
