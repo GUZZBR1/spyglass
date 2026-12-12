@@ -27,9 +27,9 @@ const STEPS: { step: Step; title: string; text: string }[] = [
   { step: "review", title: "Get a labeled dataset", text: "SAM 3 proposes boxes and masks. Review them before you train." },
 ];
 
-function Logo() {
+function Logo({ describedBy }: { describedBy: string }) {
   return (
-    <a className="logo" href="#top">
+    <a className="logo" href="#top" aria-describedby={describedBy}>
       <svg viewBox="0 0 30 20" width="42" height="28" aria-hidden="true">
         <path fill="currentColor" d="M10.5 0h9v9h-9zM21 0h9v9h-9zM0 10.5h9v9H0zM10.5 10.5h9v9h-9z" />
       </svg>
@@ -49,7 +49,7 @@ export default function Home() {
           <div className="wrap">
             <header>
               <Definition id="define-top">
-                <Logo />
+                <Logo describedBy="define-top" />
               </Definition>
               <nav>
                 <a href="#how">How it works</a>
@@ -118,7 +118,7 @@ export default function Home() {
           <ShoreScene />
         </section>
       </main>
-      <SiteFooter logo={<Logo />} />
+      <SiteFooter logo={<Logo describedBy="define-footer" />} />
     </>
   );
 }

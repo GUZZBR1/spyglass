@@ -94,7 +94,9 @@
   .why + .demo { padding-top: 32px; }
   .why-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 560px); gap: 64px; align-items: start; }
   .why h2 { font-size: 16px; line-height: 22px; font-weight: 500; color: #dfe4f7; }
-  .why figure { display: flex; flex-direction: column; justify-content: space-between; gap: 24px; min-height: 360px; margin-top: 24px; animation: rise 0.4s steps(5); }
+  .findings { display: grid; margin-top: 24px; }
+  .why figure { grid-area: 1 / 1; display: flex; flex-direction: column; justify-content: space-between; gap: 24px; visibility: hidden; }
+  .why figure.current { visibility: visible; animation: rise 0.4s steps(5); }
   .why blockquote { font: 400 40px/48px var(--font-funnel), sans-serif; }
   .why blockquote strong { display: block; font-size: 96px; line-height: 1; font-weight: 500; }
   .why figcaption { display: flex; align-items: flex-end; gap: 16px; }
@@ -176,7 +178,6 @@
     header nav > a:not(.button) { display: none; }
     .demo { padding-top: 64px; }
     .why { padding-block: 64px; }
-    .why figure { min-height: 340px; }
     .why blockquote { font-size: 26px; line-height: 34px; }
     .why blockquote strong { font-size: 72px; }
     .marks { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px 16px; }
@@ -194,7 +195,7 @@
   @media (prefers-reduced-motion: reduce) {
     html { scroll-behavior: auto; }
     .burst { display: none; }
-    .why figure, .why.seen .marks li, .marks a svg { animation: none !important; }
+    .why figure.current, .why.seen .marks li, .marks a svg { animation: none !important; }
   }
 }
 

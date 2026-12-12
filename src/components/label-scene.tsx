@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { NAVY, noise, PALE, runScene } from "./pixels";
+import { NAVY, noise, PALE, reducedMotion, runScene } from "./pixels";
 
 /** A harbour frame that gets labelled, one object for each required field filled in. */
 export function LabelScene({ done }: { done: number }) {
@@ -71,7 +71,7 @@ export function LabelScene({ done }: { done: number }) {
       ctx.textBaseline = "middle";
       boxes.forEach((box, i) => {
         if (i >= done) return;
-        const grow = Math.min(1, (now - since.current[i]) / 350);
+        const grow = reducedMotion() ? 1 : Math.min(1, (now - since.current[i]) / 350);
         const [x, y, width, height] = [box.x * u, box.y * sy, box.width * u * grow, box.height * sy * grow];
         ctx.fillStyle = "rgba(255,255,255,0.14)";
         ctx.fillRect(x, y, width, height);

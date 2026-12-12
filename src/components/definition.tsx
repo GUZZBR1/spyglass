@@ -1,9 +1,19 @@
-import type { ReactNode } from "react";
+"use client";
+
+import type { MouseEvent, ReactNode } from "react";
 
 /** Wraps the logo: hovering or focusing it opens a dictionary entry about the name. */
+// Without hover, a tap on the logo opens the entry instead of following the link.
+function tap(event: MouseEvent<HTMLSpanElement>) {
+  const link = (event.target as HTMLElement).closest<HTMLAnchorElement>("a.logo");
+  if (!link || !matchMedia("(hover: none)").matches) return;
+  event.preventDefault();
+  link.focus();
+}
+
 export function Definition({ id, children }: { id: string; children: ReactNode }) {
   return (
-    <span className="define" aria-describedby={id}>
+    <span className="define" onClick={tap} onKeyDown={(event) => event.key === "Escape" && (document.activeElement as HTMLElement).blur()}>
       {children}
       <span className="entry" role="tooltip" id={id}>
         <span className="headword">spy·glass</span>

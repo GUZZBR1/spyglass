@@ -40,10 +40,12 @@ const LINKS = [
 
 export function Why() {
   const [index, setIndex] = useState(0);
-  const [held, setHeld] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [picked, setPicked] = useState(false);
+  const held = hovered || focused || picked;
   const [seen, setSeen] = useState(false);
   const section = useRef<HTMLElement>(null);
-  const item = ITEMS[index];
 
   useEffect(() => {
     const element = section.current;
@@ -63,23 +65,31 @@ export function Why() {
   return (
     <section className={seen ? "why seen" : "why"} id="evidence" ref={section}>
       <div className="wrap why-grid">
-        <div onPointerEnter={() => setHeld(true)} onPointerLeave={() => setHeld(false)} onFocus={() => setHeld(true)} onBlur={() => setHeld(false)}>
+        <div onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}>
           <h2>Why it matters</h2>
-          <figure key={index}>
-            <blockquote>
-              <strong>{item.figure}</strong> {item.text}
-            </blockquote>
-            <figcaption>
-              <PixelIcon rows={LOOKOUT} size={96} />
-              <span>
-                Reported by others
-                <a href={item.url}>{item.source}</a>
-              </span>
-            </figcaption>
-          </figure>
+          {/* All findings share one cell, so the tallest sets the height and nothing below moves. */}
+          <div className="findings">
+            {ITEMS.map((item, i) => (
+              <figure key={item.figure} className={i === index ? "current" : undefined}>
+                <blockquote>
+                  <strong>{item.figure}</strong> {item.text}
+                </blockquote>
+                <figcaption>
+                  <PixelIcon rows={LOOKOUT} size={96} />
+                  <span>
+                    {item.about}
+                    <a href={item.url}>{item.source}</a>
+                  </span>
+                </figcaption>
+              </figure>
+            ))}
+          </div>
           <div className="picker">
             {ITEMS.map((entry, i) => (
-              <button key={entry.figure} type="button" aria-pressed={i === index} aria-label={`Show ${entry.figure}`} onClick={() => setIndex(i)} />
+              <button key={entry.figure} type="button" aria-pressed={i === index} aria-label={`Show ${entry.figure}`} onClick={() => {
+              setIndex(i);
+              setPicked(true);
+            }} />
             ))}
           </div>
         </div>

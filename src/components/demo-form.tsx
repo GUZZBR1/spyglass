@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, type ReactNode, useState } from "react";
+import { type FormEvent, type ReactNode, useState, useSyncExternalStore } from "react";
 import { LabelScene } from "./label-scene";
 
 const FIELDS: { name: "name" | "email" | "organization"; label: string; type: string; autoComplete: string; max: number }[] = [
@@ -16,8 +16,13 @@ const EMAIL = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/; // Same rule as the server act
 const complete = (name: string, value: string) => (name === "email" ? EMAIL.test(value.trim()) : Boolean(value.trim()));
 
 /** There is no server behind the form: sending opens the visitor's own email, already written. */
+const never = () => () => {};
+const LIMIT = 1900; // Some mail handlers drop or cut longer mailto links.
+
 export function DemoForm({ contact, children }: { contact: string; children: ReactNode }) {
-  const [opened, setOpened] = useState(false);
+  const [opened, setOpened] = useState<"full" | "copied" | "manual" | null>(null);
+  // False on the server: before the script runs, submitting would put the answers in the address bar.
+  const ready = useSyncExternalStore(never, () => true, () => false);
   const [filled, setFilled] = useState<Record<string, boolean>>({});
   const [length, setLength] = useState(0);
   const done = FIELDS.filter((field) => filled[field.name]).length;
@@ -28,7 +33,7 @@ export function DemoForm({ contact, children }: { contact: string; children: Rea
     else setFilled((old) => ({ ...old, [name]: complete(name, value) }));
   };
 
-  const send = (event: FormEvent<HTMLFormElement>) => {
+  const send = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const read = (key: string) => String(form.get(key) ?? "").trim();
@@ -41,8 +46,18 @@ export function DemoForm({ contact, children }: { contact: string; children: Rea
       "",
       read("message"),
     ].join("\n");
-    window.location.href = `mailto:${contact}?subject=${encodeURIComponent("Spyglass beta access")}&body=${encodeURIComponent(body)}`;
-    setOpened(true);
+    const draft = (text: string) => `mailto:${contact}?subject=${encodeURIComponent("Spyglass beta access")}&body=${encodeURIComponent(text)}`;
+    let url = draft(body);
+    let result: "full" | "copied" | "manual" = "full";
+    if (url.length > LIMIT) {
+      result = await navigator.clipboard.writeText(body).then(
+        () => "copied" as const,
+        () => "manual" as const,
+      );
+      url = draft(result === "copied" ? "Paste your answers here." : "Paste your message here.");
+    }
+    window.location.href = url;
+    setOpened(result);
   };
 
   const art = (
@@ -103,10 +118,23 @@ export function DemoForm({ contact, children }: { contact: string; children: Rea
       <small>This opens your email app with your answers filled in. Nothing is sent until you send it. Do not include patient information.</small>
       {opened && (
         <p className="demo-done" role="status">
-          Check your email app and press send. If nothing opened, write to {contact || "us"}.
+          {opened === "copied" && "Your answers were long, so they were copied. Paste them into the email. "}
+          {opened === "manual" && "Your message was too long for the link. Copy it from the box above into the email. "}
+          Check your email app and press send. If nothing opened, write to {contact}.
         </p>
       )}
-      <button type="submit">Request access →</button>
+      {contact ? (
+        <button type="submit" disabled={!ready}>
+          Request access →
+        </button>
+      ) : (
+        <p className="demo-done">Access requests are not open right now.</p>
+      )}
+      {contact && (
+        <noscript>
+          <a href={`mailto:${contact}`}>Email {contact} to request access</a>
+        </noscript>
+      )}
       </form>
     </>
   );
