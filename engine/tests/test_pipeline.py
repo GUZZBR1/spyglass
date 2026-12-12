@@ -91,3 +91,12 @@ def test_playlist_disguised_as_video_is_refused(tmp_path):
     (tmp_path / "evil.mp4").write_text("#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\n/etc/hostname\n#EXT-X-ENDLIST\n")
     with pytest.raises(frames.InputError):
         frames.probe_video(tmp_path / "evil.mp4")
+
+
+def test_interval_covers_the_whole_video_and_stays_inside_it():
+    from spyglass_engine.frames import sample_times
+
+    capped = sample_times(3600, 100, interval=1)
+    assert len(capped) == 100 and capped[-1] > 3500
+    assert sample_times(10, 100, interval=30) == [5.0]
+    assert sample_times(10, 100, interval=4) == [2.0, 6.0]

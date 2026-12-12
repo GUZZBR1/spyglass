@@ -79,7 +79,7 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
     else:
         # A single set: splitting near-identical video frames would leak between train and test.
         names = "".join(f"  {i}: {export.json.dumps(c)}\n" for i, c in enumerate(concepts))
-        (output / "data.yaml").write_text(f"path: .\ntrain: images\nval: images\nnames:\n{names}")
+        (output / "data.yaml").write_text(f"train: images\nval: images\nnames:\n{names}")
 
     info = getattr(predict, "info", {})
     export.write_json(output / "manifest.json", {

@@ -81,7 +81,7 @@ export function runScene(
     if (visible) paint(now - start);
     frame = requestAnimationFrame(tick);
   };
-  const resized = () => paint(60_000);
+  const resized = () => paint(62_580);
   if (still) {
     resized();
     window.addEventListener('resize', resized);

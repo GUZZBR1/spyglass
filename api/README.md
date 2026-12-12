@@ -15,8 +15,7 @@ npm run dev -- --port 8787
 
 `npm test` needs `wrangler dev` running and port 8788 free (the test plays the runner).
 
-Beta accounts: `POST /v1/admin/users {email}` returns an invite code; `POST /v1/admin/grants {email, credits, ref}`
-adds credits. Both need `Authorization: Bearer $ADMIN_SECRET`. 1 credit = 1 image.
+Beta accounts: `POST /v1/admin/invites {email, credits, ref}` returns an invite link; it needs `Authorization: Bearer $ADMIN_SECRET`. 1 credit = 1 image.
 
 ## Deploy from scratch
 

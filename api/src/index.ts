@@ -18,6 +18,7 @@ const VIDEO = /\.(mp4|mov|mkv|webm|avi)$/i;
 const MEDIA = /\.(jpe?g|png|webp|bmp|mp4|mov|mkv|webm|avi)$/i;
 const RETENTION = 24 * 3600;
 const STUCK = 45 * 60;
+const QUEUE_LIMIT = 4 * 3600; // jobs run one at a time, so waiting can be long
 
 type FileSpec = { name: string; size: number };
 type Config = { objects: string[]; format: string; frames: number; dedup: number | null; interval: number | null };
@@ -48,7 +49,9 @@ async function user(request: Request, env: Env) {
   const row = await env.DB.prepare("SELECT u.id, u.email FROM tokens t JOIN users u ON u.id = t.user_id WHERE t.hash = ?")
     .bind(await sha(bearer(request))).first<{ id: string; email: string }>();
   if (!row) throw new Fail(401, "not_authenticated", "Run `spyglass login`.");
-  await rateLimit(env, row.id, LIMITS.perMinute);
+  // A dataset is one request per file; those are not limited, or large results could never be fetched.
+  const fetchingResult = request.method === "GET" && /^\/v1\/jobs\/job_\w+\/result\//.test(new URL(request.url).pathname);
+  if (!fetchingResult) await rateLimit(env, row.id, LIMITS.perMinute);
   return row;
 }
 
@@ -103,7 +106,7 @@ const view = (job: Job) => ({
 });
 
 async function reconcile(env: Env, job: Job) {
-  if (["uploading", "queued", "processing"].includes(job.state) && now() - job.updated_at > STUCK) {
+  if (["uploading", "queued", "processing"].includes(job.state) && now() - job.updated_at > (job.state === "queued" ? QUEUE_LIMIT : STUCK)) {
     await finish(env, job, "failed", 0, { error: "Timed out. Nothing was charged." });
     return (await env.DB.prepare("SELECT * FROM jobs WHERE id = ?").bind(job.id).first<Job>())!;
   }
@@ -262,18 +265,7 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     if (!env.ADMIN_SECRET || bearer(request) !== env.ADMIN_SECRET) throw new Fail(401, "not_authenticated", "Admin only.");
     const input = await body<{ email: string; credits: number; ref: string }>(request);
     if (path === "/v1/admin/invites") return Response.json(await createInvite(env, url.origin, input));
-    if (path === "/v1/admin/users") {
-      const invite = id("inv");
-      await env.DB.prepare("INSERT INTO users (id, email, invite_hash, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(email) DO UPDATE SET invite_hash = excluded.invite_hash")
-        .bind(id("usr"), input.email, await sha(invite), now()).run();
-      return Response.json({ email: input.email, invite });
-    }
-    if (path === "/v1/admin/grants") {
-      const owner = await env.DB.prepare("SELECT id FROM users WHERE email = ?").bind(input.email).first<{ id: string }>();
-      if (!owner || !Number.isInteger(input.credits) || !input.ref) throw new Fail(400, "bad_grant", "Need an existing email, integer credits and a unique ref.");
-      await env.DB.prepare("INSERT OR IGNORE INTO ledger (user_id, kind, amount, ref, at) VALUES (?, 'adjustment', ?, ?, ?)").bind(owner.id, input.credits, input.ref, now()).run();
-      return Response.json({ balance: await balance(env, owner.id) });
-    }
+    throw new Fail(404, "not_found", "Unknown endpoint.");
   }
 
   // Runner callbacks, authorized by a per-job secret.
@@ -331,24 +323,27 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     const at = now();
     const spentSince = "(SELECT COALESCE(SUM(CASE WHEN state IN ('completed','failed','cancelled') THEN used ELSE reserved END), 0) FROM jobs WHERE created_at > ?)";
     // One statement decides: balance, global caps and concurrency cannot be raced past.
-    const reserved = await env.DB.prepare(
+    const reserve = env.DB.prepare(
       `INSERT INTO ledger (user_id, kind, amount, units, ref, at) SELECT ?1, 'reservation', -?2, ?2, ?3, ?4
        WHERE (SELECT COALESCE(SUM(amount), 0) FROM ledger WHERE user_id = ?1) >= ?2
        AND ${spentSince.replace("?", "?5")} + ?2 <= ?6 AND ${spentSince.replace("?", "?7")} + ?2 <= ?8
        AND (SELECT COUNT(*) FROM ledger r WHERE r.user_id = ?1 AND r.kind = 'reservation' AND NOT EXISTS (SELECT 1 FROM ledger c WHERE c.ref = r.ref AND c.kind = 'capture')) < ?9`)
-      .bind(me.id, units, jobId, at, at - 86400, Number(env.DAILY_UNIT_CAP), at - 30 * 86400, Number(env.MONTHLY_UNIT_CAP), LIMITS.activeJobs).run();
+      .bind(me.id, units, jobId, at, at - 86400, Number(env.DAILY_UNIT_CAP), at - 30 * 86400, Number(env.MONTHLY_UNIT_CAP), LIMITS.activeJobs);
+    // Both or neither: a batch is one transaction. A repeated key fails the insert and rolls the reservation back.
+    const insert = env.DB.prepare(
+      "INSERT INTO jobs (id, user_id, request_key, state, config, files, reserved, created_at, updated_at) SELECT ?1, ?2, ?3, 'uploading', ?4, ?5, ?6, ?7, ?7 WHERE EXISTS (SELECT 1 FROM ledger WHERE ref = ?1 AND kind = 'reservation')")
+      .bind(jobId, me.id, key, JSON.stringify(config), JSON.stringify(files), units, at);
+    let reserved: D1Result;
+    try {
+      [reserved] = await env.DB.batch([reserve, insert]);
+    } catch (error) {
+      const winner = await env.DB.prepare("SELECT * FROM jobs WHERE user_id = ? AND request_key = ?").bind(me.id, key).first<Job>();
+      if (!winner) throw error;
+      return Response.json(view(winner));
+    }
     if (!reserved.meta.changes) {
       if ((await balance(env, me.id)) < units) throw new Fail(402, "insufficient_credits", `Needs ${units} credits.`);
       throw new Fail(429, "limit_reached", "Too many active jobs, or the service budget is used up for now.");
-    }
-    try {
-      await env.DB.prepare("INSERT INTO jobs (id, user_id, request_key, state, config, files, reserved, created_at, updated_at) VALUES (?, ?, ?, 'uploading', ?, ?, ?, ?, ?)")
-        .bind(jobId, me.id, key, JSON.stringify(config), JSON.stringify(files), units, at, at).run();
-    } catch {
-      // A concurrent request with the same key created the job first: give this reservation back.
-      await env.DB.prepare("DELETE FROM ledger WHERE ref = ? AND kind = 'reservation'").bind(jobId).run();
-      const winner = await env.DB.prepare("SELECT * FROM jobs WHERE user_id = ? AND request_key = ?").bind(me.id, key).first<Job>();
-      return Response.json(view(winner!));
     }
     return Response.json(view((await ownJob(env, me.id, jobId))), { status: 201 });
   }

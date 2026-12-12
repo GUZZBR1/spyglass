@@ -37,13 +37,19 @@ const print = (value: unknown, text: string): void => {
 };
 
 async function request(path: string, init: RequestInit & { duplex?: "half" } = {}, anonymous = false) {
-  const api = await apiUrl();
   const stored = await saved();
+  if (!anonymous && !stored.token && !process.env.SPYGLASS_TOKEN) throw new CliError("Not logged in. Run `spyglass join <invite link>`.", 3, "not_authenticated");
+  const api = await apiUrl();
   // A saved token is only ever sent to the API that issued it.
   const token = process.env.SPYGLASS_TOKEN ?? (stored.api === api ? stored.token : undefined);
   if (!anonymous && !token) throw new CliError("Not logged in. Run `spyglass login`.", 3, "not_authenticated");
-  const response = await fetch(api + path, { ...init, headers: { ...(token && !anonymous ? { authorization: `Bearer ${token}` } : {}), ...init.headers } })
+  let response = await fetch(api + path, { ...init, headers: { ...(token && !anonymous ? { authorization: `Bearer ${token}` } : {}), ...init.headers } })
     .catch(() => { throw new CliError(`Cannot reach ${api}.`, 1, "network"); });
+  for (let attempt = 0; response.status === 429 && (init.method ?? "GET") === "GET" && attempt < 3; attempt++) {
+    note("rate limited, waiting");
+    await new Promise((r) => setTimeout(r, 30_000));
+    response = await fetch(api + path, { ...init, headers: { authorization: `Bearer ${token}` } });
+  }
   if (!response.ok) {
     const problem = (await response.json().catch(() => ({}))) as { error?: { code: string; message: string } };
     const code = problem.error?.code ?? `http_${response.status}`;
@@ -85,7 +91,7 @@ async function collect(input: string) {
   if (/^https?:\/\//i.test(input)) return fetchLink(input);
   const info = await stat(input).catch(() => { throw new CliError(`No such file or directory: ${input}`, 2, "bad_input"); });
   const paths = info.isDirectory()
-    ? (await readdir(input, { withFileTypes: true })).filter((e) => e.isFile() && MEDIA.test(e.name)).map((e) => join(input, e.name)).sort()
+    ? (await readdir(input, { withFileTypes: true })).filter((e) => e.isFile() && !e.name.startsWith(".") && MEDIA.test(e.name)).map((e) => join(input, e.name)).sort()
     : [input];
   if (!paths.length || !paths.every((p) => MEDIA.test(p))) throw new CliError("No supported images or videos (subdirectories are not read).", 2, "bad_input");
   return Promise.all(paths.map(async (path) => ({ path, name: basename(path), size: (await stat(path)).size, mtime: (await stat(path)).mtimeMs, source: resolve(path) })));
@@ -156,7 +162,7 @@ async function follow(jobId: string, minutes = 45) {
 }
 
 program.name("spyglass").description("Annotate images and videos by naming what to find. Processing runs on Spyglass servers.")
-  .version("0.1.0").option("--api <url>", "API address (or SPYGLASS_API)").option("--json", "machine readable output").exitOverride();
+  .version("0.1.1").option("--api <url>", "API address (or SPYGLASS_API)").option("--json", "machine readable output").exitOverride();
 
 program.command("login").description("authorize this device in the browser").action(async () => {
   const api = await apiUrl();
@@ -219,9 +225,17 @@ annotation(program.command("annotate").description("upload, process and download
     const config = settings(files, o);
     // The same command on the same files resumes the same job; it is never billed twice. --output marks a new run.
     const key = createHash("sha256").update(JSON.stringify([config, files.map((f) => [f.source, f.mtime]), resolve(o.output), o.maxCredits])).digest("hex");
-    const create = (suffix = "") => json<Job>("/v1/jobs", { ...config, max_credits: o.maxCredits }, { "idempotency-key": key + suffix });
-    let job = await create();
-    if (job.state === "failed" || job.state === "cancelled") job = await create(randomUUID().slice(0, 8));
+    // Attempts are numbered, so running again finds the latest one instead of starting another each time.
+    let job!: Job;
+    for (let attempt = 0; attempt < 50; attempt++) {
+      job = await json<Job>("/v1/jobs", { ...config, max_credits: o.maxCredits }, { "idempotency-key": attempt ? `${key}-${attempt}` : key });
+      if (job.state === "failed" || job.state === "cancelled") continue;
+      if (job.state !== "completed") break;
+      const gone = await request(`/v1/jobs/${job.id}/result`).then(() => false, (error) => { if (error.code === "expired") return true; throw error; });
+      if (!gone) break;
+      note(`${job.id}: its results were deleted; starting a new job, which uses credits again`);
+    }
+    if (job.state === "failed" || job.state === "cancelled") throw new CliError(job.error ?? `Job ${job.state}.`, 1, `job_${job.state}`, job.id);
     note(`job ${job.id}: up to ${job.reserved} credits reserved`);
     if (job.state === "uploading") {
       for (const [i, file] of files.entries()) {
@@ -230,6 +244,7 @@ annotation(program.command("annotate").description("upload, process and download
       }
       job = await json<Job>(`/v1/jobs/${job.id}/start`, {});
     }
+    if (job.state === "failed") throw new CliError(job.error ?? "Job failed.", 1, "job_failed", job.id);
     if (!o.wait) return print(job, job.id);
     const done = await follow(job.id);
     const output = await download(done.id, o.output);
