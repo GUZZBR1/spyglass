@@ -1,7 +1,6 @@
 import { Benchmark } from "@/components/benchmark";
 import { BetaBanner } from "@/components/beta-banner";
 import { Definition } from "@/components/definition";
-import { DemoForm } from "@/components/demo-form";
 import { FlowScene, type Step } from "@/components/flow-scene";
 import { FrameDemo } from "@/components/frame-demo";
 import { CopyButton } from "@/components/copy-button";
@@ -14,8 +13,10 @@ import { ShoreScene } from "@/components/shore-scene";
 import { SiteFooter } from "@/components/site-footer";
 import { Why } from "@/components/why";
 
-// Public on purpose: it is in the mail link the form opens.
+// Public on purpose: it is in the mail link.
 const CONTACT = process.env.NEXT_PUBLIC_CONTACT_EMAIL ?? "";
+
+const MAILTO = `mailto:${CONTACT}?subject=${encodeURIComponent("Spyglass beta access")}&body=${encodeURIComponent("Name:\nOrganization:\nWhat do you want to annotate?\n")}`;
 
 const AGENT_PROMPT = "Read https://spyglass-roan.vercel.app/skill.md and help me set up Spyglass.";
 const COMMAND = 'spyglass annotate ./video.mp4 --objects "hand" --max-credits 100';
@@ -125,10 +126,15 @@ export default function Home() {
 
         <section className="demo" id="demo">
           <div className="wrap">
-            <DemoForm contact={CONTACT}>
-              <h2>Join the private beta</h2>
-              <p>Access is by invitation. Tell us what you record and what you need labeled, and we will reply with a link and credits.</p>
-            </DemoForm>
+            <h2>Join the private beta</h2>
+            <p>Access is by invitation. Tell us what you record and what you need labeled, and we will reply with a link and credits.</p>
+            {CONTACT ? (
+              <a className="mail" href={MAILTO}>
+                Email us for access →
+              </a>
+            ) : (
+              <p>Access requests are closed for now.</p>
+            )}
           </div>
           <ShoreScene />
         </section>

@@ -146,34 +146,8 @@
   @keyframes rise { from { opacity: 0; transform: translateY(16px); } }
   @keyframes bob { 50% { transform: translateY(-6px); } }
   .demo { background: var(--blue); color: #fefefe; padding-top: 96px; }
-  .demo .wrap { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 624px); gap: 48px; align-items: start; }
+  .demo .wrap { display: grid; gap: 24px; justify-items: start; }
   .demo h2 + p { margin-top: 16px; }
-  .demo-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; font-size: 16px; line-height: 22px; }
-  .demo-form > * { grid-column: 1 / -1; }
-  .demo-form label:not(.chip) { display: grid; gap: 6px; align-content: start; }
-  .demo-form > .field-name, .demo-form > .field-email { grid-column: span 1; }
-  .demo-form fieldset { display: flex; flex-wrap: wrap; gap: 8px; }
-  .demo-form legend { margin-bottom: 8px; }
-  .chip { position: relative; cursor: pointer; }
-  .demo-form .chip input { position: absolute; inset: 0; min-height: 0; opacity: 0; cursor: pointer; }
-  .chip span { display: flex; align-items: center; min-height: 44px; padding: 0 16px; border: 1px solid #8795d0; transition: background 0.12s, color 0.12s; }
-  .chip:hover span { background: #1e3180; }
-  .chip input:checked + span { background: #fefefe; color: var(--blue); }
-  .chip input:checked + span::before { content: "■"; margin-right: 8px; font-size: 10px; }
-  .chip input:focus-visible + span { outline: 2px solid #fff; outline-offset: 2px; }
-  .counted { display: flex; justify-content: space-between; gap: 16px; }
-  .counted output { font-family: var(--font-plex), monospace; color: #b4bee4; }
-  .label-scene { display: block; width: 100%; aspect-ratio: 120 / 76; margin-top: 32px; border: 1px solid #8795d0; font-family: var(--font-plex), monospace; }
-  .demo-progress { margin-top: 12px; font: 16px/24px var(--font-plex), monospace; color: #dfe4f7; }
-  .demo-form input, .demo-form textarea { width: 100%; min-height: 56px; padding: 12px 16px; border: 1px solid #8795d0; border-radius: 0; background: #1e3180; color: #fff; font: inherit; }
-  .demo-form input:focus-visible, .demo-form textarea:focus-visible, .demo-form button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
-  .demo-form [aria-invalid="true"] { border-color: #fff; border-width: 2px; }
-  .demo-form em, .demo-error { font-style: normal; font-weight: 500; }
-  .demo-form small { font-size: 14px; line-height: 20px; color: #dfe4f7; }
-  .demo-form button { justify-self: start; height: 56px; padding: 0 24px; background: #fefefe; color: var(--blue); cursor: pointer; }
-  .demo-form button:disabled { cursor: wait; opacity: 0.7; }
-  .demo-form .trap { position: absolute; left: -9999px; }
-  .demo-done { padding: 16px; border: 1px solid #8795d0; }
   .shore-scene { display: block; width: 100%; height: 260px; margin-top: 24px; }
   footer { background: #fefefe; color: #060606; }
   .footer-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) 1fr 1fr minmax(0, 1.5fr); gap: 40px 32px; padding-block: 56px 64px; font-size: 16px; line-height: 22px; }
@@ -191,10 +165,8 @@
   @media (max-width: 1024px) {
     .flow { grid-template-columns: 1fr; gap: 48px; }
     .curation, .bench { grid-template-columns: minmax(0, 1fr); }
-    .demo .wrap { grid-template-columns: 1fr; gap: 32px; }
     .why-grid { grid-template-columns: minmax(0, 1fr); }
     .output, .cost, .faq { grid-template-columns: minmax(0, 1fr); gap: 32px; }
-    .demo-form > .field-name, .demo-form > .field-email { grid-column: 1 / -1; }
     .footer-grid { grid-template-columns: 1fr 1fr; }
     .footer-grid > div, .footer-grid .sources { grid-column: 1 / -1; }
   }
@@ -238,3 +210,4 @@
 .cli .agent { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; overflow-wrap: anywhere; }
 .cli .agent button { padding: 10px 16px; background: #111; color: #fff; cursor: pointer; }
 .cli a { color: var(--blue); text-decoration: underline; }
+.demo .mail { padding: 18px 28px; background: #fefefe; color: var(--blue); text-decoration: none; }

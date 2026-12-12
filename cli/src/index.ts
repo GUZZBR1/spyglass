@@ -137,14 +137,20 @@ async function download(jobId: string, output: string) {
   // Write beside the destination and move at the end, so an interrupted download can simply be run again.
   const staging = `${root}.partial`;
   await rm(staging, { recursive: true, force: true });
-  for (const [i, name] of files.entries()) {
-    const target = resolve(staging, name);
-    if (!target.startsWith(staging + sep)) throw new CliError("The server sent an unsafe path.", 1, "unsafe_path", jobId);
-    await mkdir(dirname(target), { recursive: true });
-    const response = await request(`/v1/jobs/${jobId}/result/${encodeURIComponent(name)}`);
-    await writeFile(target, Buffer.from(await response.arrayBuffer()));
-    note(`downloaded ${i + 1}/${files.length}`);
-  }
+  // A dataset is thousands of small files: fetch several at a time.
+  let next = 0, finished = 0;
+  const worker = async () => {
+    while (next < files.length) {
+      const name = files[next++];
+      const target = resolve(staging, name);
+      if (!target.startsWith(staging + sep)) throw new CliError("The server sent an unsafe path.", 1, "unsafe_path", jobId);
+      await mkdir(dirname(target), { recursive: true });
+      const response = await request(`/v1/jobs/${jobId}/result/${encodeURIComponent(name)}`);
+      await writeFile(target, Buffer.from(await response.arrayBuffer()));
+      if (++finished % 50 === 0 || finished === files.length) note(`downloaded ${finished}/${files.length}`);
+    }
+  };
+  await Promise.all(Array.from({ length: 8 }, worker));
   await rmdir(root).catch(() => {}); // only succeeds on an empty directory, checked above
   await rename(staging, root);
   return root;
@@ -162,7 +168,7 @@ async function follow(jobId: string, minutes = 45) {
 }
 
 program.name("spyglass").description("Annotate images and videos by naming what to find. Processing runs on Spyglass servers.")
-  .version("0.1.1").option("--api <url>", "API address (or SPYGLASS_API)").option("--json", "machine readable output").exitOverride();
+  .version("0.1.2").option("--api <url>", "API address (or SPYGLASS_API)").option("--json", "machine readable output").exitOverride();
 
 program.command("login").description("authorize this device in the browser").action(async () => {
   const api = await apiUrl();

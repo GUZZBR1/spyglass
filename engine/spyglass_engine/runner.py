@@ -8,8 +8,11 @@ import os
 import shutil
 import tempfile
 import threading
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -20,6 +23,20 @@ def _call(job, method, path, data=None, headers=None):
     request = urllib.request.Request(f"{job['api']}/internal/jobs/{job['id']}/{path}", data=data, method=method,
                                      headers={"Authorization": f"Bearer {job['secret']}", "User-Agent": "spyglass-runner", **(headers or {})})
     return urllib.request.urlopen(request, timeout=300)
+
+
+def _upload(job, output, path):
+    relative = urllib.parse.quote(path.relative_to(output).as_posix())
+    for attempt in range(3):
+        try:
+            return _call(job, "PUT", f"outputs/{relative}", path.read_bytes()).close()
+        except urllib.error.HTTPError as error:
+            if error.code < 500 or attempt == 2:
+                raise
+        except OSError:
+            if attempt == 2:
+                raise
+        time.sleep(2 ** attempt)
 
 
 def run_job(job, predict):
@@ -35,14 +52,17 @@ def run_job(job, predict):
             config = job["config"]
             report = annotate([inputs], config["objects"], output, predict, config["format"],
                               config["frames"], config["interval"], config["dedup"])
-            for path in sorted(p for p in output.rglob("*") if p.is_file()):
-                relative = urllib.parse.quote(path.relative_to(output).as_posix())
-                _call(job, "PUT", f"outputs/{relative}", path.read_bytes()).close()
+            with ThreadPoolExecutor(8) as pool:  # thousands of small files; one at a time takes minutes
+                list(pool.map(lambda path: _upload(job, output, path), sorted(p for p in output.rglob("*") if p.is_file())))
             result = {"report": report}
         except Exception as error:
             print(f"job {job['id']} failed: {type(error).__name__}: {error}")
             result = {"error": f"{type(error).__name__}: processing failed"}
-        _call(job, "POST", "done", json.dumps(result).encode(), {"Content-Type": "application/json"}).close()
+        try:
+            _call(job, "POST", "done", json.dumps(result).encode(), {"Content-Type": "application/json"}).close()
+        except urllib.error.HTTPError as error:
+            if error.code != 409:  # 409: the job was cancelled or timed out meanwhile; nothing to report
+                raise
 
 
 def main():

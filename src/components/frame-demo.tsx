@@ -83,7 +83,7 @@ export function FrameDemo() {
   return (
     <div className="curation">
       <div className="curation-side">
-        <p className="kicker">Illustration</p>
+        <p className="kicker">Illustration · no model runs here</p>
         <h3>Curate a clip</h3>
         <dl aria-live="polite">
           <div><dt>Frames read</dt><dd>{count} / {FRAMES.length}</dd></div>
