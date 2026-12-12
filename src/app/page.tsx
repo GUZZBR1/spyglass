@@ -5,6 +5,9 @@ import { DemoForm } from "@/components/demo-form";
 import { FlowScene, type Step } from "@/components/flow-scene";
 import { FrameDemo } from "@/components/frame-demo";
 import { CopyButton } from "@/components/copy-button";
+import { CostEstimator } from "@/components/cost-estimator";
+import { Faq } from "@/components/faq";
+import { OutputExplorer } from "@/components/output-explorer";
 import { HeroScene } from "@/components/hero-scene";
 import { Opening } from "@/components/opening";
 import { ShoreScene } from "@/components/shore-scene";
@@ -15,6 +18,7 @@ import { Why } from "@/components/why";
 const CONTACT = process.env.NEXT_PUBLIC_CONTACT_EMAIL ?? "";
 
 const AGENT_PROMPT = "Read https://spyglass-roan.vercel.app/skill.md and help me set up Spyglass.";
+const COMMAND = 'spyglass annotate ./video.mp4 --objects "hand" --max-credits 100';
 const LD = {
   "@context": "https://schema.org", "@type": "SoftwareApplication", name: "Spyglass", url: "https://spyglass-roan.vercel.app",
   applicationCategory: "DeveloperApplication", operatingSystem: "Linux, macOS, Windows",
@@ -22,9 +26,9 @@ const LD = {
 };
 
 const STEPS: { step: Step; title: string; text: string }[] = [
-  { step: "record", title: "Bring hours of video", text: "Raw footage goes in as it is, long and repetitive." },
-  { step: "structure", title: "Sample the frames", text: "Frames are taken across the video. Near duplicates can be removed." },
-  { step: "review", title: "Get a labeled dataset", text: "SAM 3 proposes boxes and masks. Review them before you train." },
+  { step: "record", title: "Point it at your footage", text: "Images, a folder or hours of video, as they are." },
+  { step: "structure", title: "Say what to find", text: "Name up to ten things in plain words. Frames are sampled across the whole video." },
+  { step: "review", title: "Check and train", text: "SAM 3 proposes boxes and masks. Review them, then train." },
 ];
 
 function Logo({ describedBy }: { describedBy: string }) {
@@ -61,11 +65,16 @@ export default function Home() {
                 </a>
               </nav>
             </header>
-            <h1>Let your agent see more</h1>
-            <p>Turn hours of video into labeled datasets. Keep the frames that matter and discard the rest.</p>
+            <h1>Name what to find. Get a labeled dataset.</h1>
+            <p>Spyglass turns your images and video into boxes and masks in COCO or YOLO. You run it from a terminal, or your agent does.</p>
+            <div className="command">
+              <code>$ {COMMAND}</code>
+              <CopyButton text={COMMAND} label="Copy" />
+            </div>
             <a className="hero-cta" href="#demo">
               Request access ▷
             </a>
+            <p className="hero-note">Private beta, by invitation. No payments yet.</p>
           </div>
         </section>
 
@@ -81,9 +90,11 @@ export default function Home() {
           ))}
         </section>
 
+        <OutputExplorer />
+
         <section className="wrap cli" id="cli">
-          <h2>Built for your agent</h2>
-          <p>One command from video to dataset. Available to invited teams.</p>
+          <h2>Let your agent do the labeling</h2>
+          <p>Give it this one line. It reads the instructions, sets up the command and asks before spending credits.</p>
           <p className="agent">
             <code>{AGENT_PROMPT}</code>
             <CopyButton text={AGENT_PROMPT} />
@@ -100,13 +111,17 @@ export default function Home() {
 
         <section className="wrap curate">
           <h2>Less footage, better labels</h2>
-          <p>Label the frames that teach a model something new.</p>
+          <p>Video repeats itself. Sample it, drop near duplicates, and spend credits on frames that differ.</p>
           <FrameDemo />
         </section>
+
+        <CostEstimator />
 
         <Benchmark />
 
         <Why />
+
+        <Faq />
 
         <section className="demo" id="demo">
           <div className="wrap">

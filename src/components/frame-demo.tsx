@@ -3,14 +3,14 @@
 import { useEffect, useRef, useState } from "react";
 import { NAVY, noise, PALE, reducedMotion, runScene } from "./pixels";
 
-type Verdict = "keep" | "duplicate" | "blurred";
+type Verdict = "keep" | "duplicate";
 
 /** A hand-written sequence. No model runs: it shows what curating frames means. */
 const FRAMES: { verdict: Verdict; at: number }[] = [
   { verdict: "keep", at: 0 }, { verdict: "duplicate", at: 0 }, { verdict: "duplicate", at: 0 },
-  { verdict: "keep", at: 1 }, { verdict: "blurred", at: 2 }, { verdict: "keep", at: 3 },
+  { verdict: "keep", at: 1 }, { verdict: "duplicate", at: 1 }, { verdict: "keep", at: 3 },
   { verdict: "duplicate", at: 3 }, { verdict: "duplicate", at: 3 }, { verdict: "keep", at: 4 },
-  { verdict: "blurred", at: 5 }, { verdict: "keep", at: 6 }, { verdict: "duplicate", at: 6 },
+  { verdict: "duplicate", at: 4 }, { verdict: "keep", at: 6 }, { verdict: "duplicate", at: 6 },
 ];
 
 function frame(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, index: number, seen: boolean) {
@@ -26,15 +26,7 @@ function frame(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h
   const oy = y + h * 0.7 - unit * 3;
   const cells = [[0, 1], [1, 1], [2, 1], [1, 0], [0, 2], [2, 2]];
   ctx.fillStyle = PALE;
-  const blur = verdict === "blurred" ? unit : 0;
-  for (const [cx, cy] of cells) {
-    ctx.fillRect(ox + cx * unit, oy + cy * unit, unit - 1, unit - 1);
-    if (blur) {
-      ctx.globalAlpha *= 0.4;
-      ctx.fillRect(ox + cx * unit + blur, oy + cy * unit, unit - 1, unit - 1);
-      ctx.globalAlpha = dropped ? 0.28 : 1;
-    }
-  }
+  for (const [cx, cy] of cells) ctx.fillRect(ox + cx * unit, oy + cy * unit, unit - 1, unit - 1);
   ctx.globalAlpha = 1;
   if (seen && verdict === "keep") {
     // Kept frames get a mask over the object, as a segmentation model would propose.
@@ -97,7 +89,6 @@ export function FrameDemo() {
           <div><dt>Frames read</dt><dd>{count} / {FRAMES.length}</dd></div>
           <div><dt>Kept and masked</dt><dd>{total("keep")}</dd></div>
           <div><dt>Near duplicates</dt><dd>{total("duplicate")}</dd></div>
-          <div><dt>Blurred</dt><dd>{total("blurred")}</dd></div>
         </dl>
         <button type="button" onClick={() => setRun((n) => n + 1)}>
           ▷ Run selection
