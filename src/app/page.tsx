@@ -2,8 +2,6 @@ import { Benchmark } from "@/components/benchmark";
 import { BetaBanner } from "@/components/beta-banner";
 import { Definition } from "@/components/definition";
 import { DemoForm } from "@/components/demo-form";
-import { CASE, DATA, type Evidence } from "@/components/evidence";
-import { EvidenceStage } from "@/components/evidence-stage";
 import { FlowScene, type Step } from "@/components/flow-scene";
 import { FrameDemo } from "@/components/frame-demo";
 import { CopyButton } from "@/components/copy-button";
@@ -11,6 +9,7 @@ import { HeroScene } from "@/components/hero-scene";
 import { Opening } from "@/components/opening";
 import { ShoreScene } from "@/components/shore-scene";
 import { SiteFooter } from "@/components/site-footer";
+import { Why } from "@/components/why";
 
 // Public on purpose: it is in the mail link the form opens.
 const CONTACT = process.env.NEXT_PUBLIC_CONTACT_EMAIL ?? "";
@@ -36,26 +35,6 @@ function Logo() {
       </svg>
       spyglass
     </a>
-  );
-}
-
-function Group({ title, note, items }: { title: string; note: string; items: Evidence[] }) {
-  return (
-    <div className="group">
-      <div>
-        <h3>{title}</h3>
-        <p>{note}</p>
-      </div>
-      <ul>
-        {items.map((item) => (
-          <li key={item.figure}>
-            <strong>{item.figure}</strong>
-            <p>{item.text}</p>
-            <a href={item.url}>{item.source}</a>
-          </li>
-        ))}
-      </ul>
-    </div>
   );
 }
 
@@ -127,13 +106,8 @@ export default function Home() {
 
         <Benchmark />
 
-        <section className="wrap evidence" id="evidence">
-          <h2>Why it matters</h2>
-          <p>What other teams and researchers have reported about video data work.</p>
-          <EvidenceStage />
-          <Group title="Preparing data" note="From a Voxel51 survey of 709 visual AI professionals." items={DATA} />
-          <Group title="Frame selection in practice" note="A surgical video project, as reported by Lightly." items={CASE} />
-        </section>
+        <Why />
+
         <section className="demo" id="demo">
           <div className="wrap">
             <DemoForm contact={CONTACT}>
