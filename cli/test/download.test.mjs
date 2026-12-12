@@ -1,0 +1,77 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createServer } from "node:http";
+import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const root = dirname(dirname(fileURLToPath(import.meta.url)));
+let server, api, scratch;
+let failImageDownload = false;
+const payload = Buffer.from("dataset image bytes");
+
+before(async () => {
+  scratch = await mkdtemp(join(tmpdir(), "spyglass-cli-test-"));
+  server = createServer((req, res) => {
+    if (req.headers.authorization !== "Bearer test-token") return res.writeHead(401).end();
+    if (req.url === "/v1/jobs/job_test") return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+      id: "job_test", state: "completed", reserved: 1, used: 1, error: null,
+      report: { images: 1, objects: 1, failures: [] },
+    }));
+    if (req.url === "/v1/jobs/job_test/result") return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ files: ["images/000000.jpg"] }));
+    if (req.url === "/v1/jobs/job_test/result/images%2F000000.jpg") {
+      if (failImageDownload) return res.writeHead(500, { "content-type": "application/json" }).end(JSON.stringify({ error: { code: "upstream", message: "injected failure" } }));
+      return res.writeHead(200).end(payload);
+    }
+    return res.writeHead(404).end(JSON.stringify({ error: { code: "not_found", message: "missing" } }));
+  });
+  await new Promise((resolve, reject) => server.listen(0, "127.0.0.1", (error) => error ? reject(error) : resolve()));
+  api = `http://127.0.0.1:${server.address().port}`;
+});
+
+after(async () => {
+  await new Promise((resolve) => server.close(resolve));
+  await rm(scratch, { recursive: true, force: true });
+});
+
+async function runDownload(output) {
+  return await new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [join(root, "dist/index.js"), "download", "job_test", "--output", output], {
+      cwd: root,
+      env: { ...process.env, SPYGLASS_API: api, SPYGLASS_TOKEN: "test-token" },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "", stderr = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk) => { stdout += chunk; });
+    child.stderr.setEncoding("utf8").on("data", (chunk) => { stderr += chunk; });
+    child.once("error", reject);
+    child.once("close", (code) => resolve({ code, stdout, stderr }));
+  });
+}
+
+test("download leaves an unrelated legacy .partial path untouched", async () => {
+  const output = join(scratch, "dataset");
+  const legacyPartial = `${output}.partial`;
+  await mkdir(legacyPartial);
+  await writeFile(join(legacyPartial, "keep.txt"), "user data");
+
+  const result = await runDownload(output);
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(await readFile(join(output, "images/000000.jpg")), payload);
+  assert.equal(await readFile(join(legacyPartial, "keep.txt"), "utf8"), "user data");
+});
+
+test("failed download removes its unique staging directory", async () => {
+  failImageDownload = true;
+  const output = join(scratch, "failed-dataset");
+  try {
+    const result = await runDownload(output);
+    assert.notEqual(result.code, 0);
+    const leftovers = await readdir(scratch);
+    assert.ok(!leftovers.some((name) => name.startsWith(".failed-dataset.partial-")));
+  } finally {
+    failImageDownload = false;
+  }
+});

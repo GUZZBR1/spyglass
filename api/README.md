@@ -3,26 +3,48 @@
 Cloudflare Worker with D1 (ledger, jobs) and R2 (temporary files).
 Deployed at https://spyglass-api.reforma-ai-lucas-coimbra.workers.dev. Invites are made at `/admin` (password: `ADMIN_SECRET`).
 
-## Local
+## Local development and tests
 
 ```bash
-npm install
-printf 'ADMIN_SECRET=%s\nRUNNER_SECRET=%s\nRUNNER_URL=http://127.0.0.1:8788/\n' $(openssl rand -hex 24) $(openssl rand -hex 24) > .dev.vars
+npm ci
+printf 'ADMIN_SECRET=%s\nRUNNER_SECRET=%s\nRUNNER_URL=http://127.0.0.1:8788/\n' "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" > .dev.vars
 npx wrangler d1 execute spyglass --local --file schema.sql
 npm run dev -- --port 8787
-# in ../engine, with .dev.vars exported:  python -m spyglass_engine.runner
 ```
 
-`npm test` needs `wrangler dev` running and port 8788 free (the test plays the runner).
+The `.dev.vars` file is local-only and ignored by Git. To run the integration tests instead of starting the dev
+server manually:
 
-Beta accounts: `POST /v1/admin/invites {email, credits, ref}` returns an invite link; it needs `Authorization: Bearer $ADMIN_SECRET`. 1 credit = 1 image.
+```bash
+npm test
+```
+
+The test runner provisions local D1, starts Wrangler on port 8787, runs a fake runner on port 8788, and uses
+temporary secrets and low result-download/device-poll rate limits. It temporarily replaces `api/.dev.vars` and restores
+it on exit; do not run two copies concurrently. Ports 8787 and 8788 must be free. Tests use the local D1/R2
+emulator and never call the deployed API or GPU service. `npm run typecheck` checks the Worker types.
+
+Beta accounts: `POST /v1/admin/invites {email, credits, ref}` returns an invite link; it needs
+`Authorization: Bearer $ADMIN_SECRET`. Retrying the same `ref`, email and credit amount returns the same
+invite link and does not grant credits twice; reusing a `ref` with different details returns `409`. 1 credit =
+1 image. Device-code polling is limited to 60 requests per client IP per minute by default (configurable with
+`DEVICE_POLL_RATE_LIMIT`). Result-file downloads have a separate 5,000-request per-user/minute limit
+(configurable with `RESULT_FILE_RATE_LIMIT`) so large datasets
+remain fetchable without leaving the endpoint unlimited.
 
 ## Deploy from scratch
 
-1. `wrangler d1 create spyglass`, put the id in `wrangler.toml`, run the schema with `--remote`.
-2. `wrangler r2 bucket create spyglass-files`, with a lifecycle rule deleting objects after 2 days as a backstop.
+1. `wrangler d1 create spyglass`, put the id in `wrangler.toml`, then apply `schema.sql` with `--remote`.
+   Existing installations must first apply `migrations/0002_multipart_uploads.sql` to the remote D1 database
+   before deploying this Worker: `npx wrangler d1 execute spyglass --remote --file migrations/0002_multipart_uploads.sql`.
+2. `wrangler r2 bucket create spyglass-files`. Configure an object-expiration lifecycle rule (two days is the
+   backstop for finished job files) and separately verify that abandoned/incomplete multipart uploads are
+   cleaned up by the bucket's lifecycle policy. Object expiration does not necessarily abort incomplete
+   multipart uploads; the Worker tracks and aborts uploads on normal cancellation/expiry, but a bucket-level
+   cleanup policy is still needed for crashes between R2 session creation and D1 recording.
 3. `modal secret create spyglass-runner RUNNER_SECRET=...` and `modal deploy modal_service.py` (in `../engine`).
-4. `wrangler secret put ADMIN_SECRET`, `RUNNER_SECRET`, `RUNNER_URL`; `wrangler deploy`.
+4. `wrangler secret put ADMIN_SECRET`, `RUNNER_SECRET`, `RUNNER_URL`; set the ordinary
+   `RESULT_FILE_RATE_LIMIT` variable (default 5000), then `wrangler deploy`.
 
 ## Not done yet
 

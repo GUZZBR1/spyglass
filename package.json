@@ -6,7 +6,12 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test:api": "npm --prefix api test",
+    "test:cli": "npm --prefix cli test",
+    "test:engine": "python -m pytest -q engine/tests",
+    "typecheck:api": "npm --prefix api run typecheck",
+    "typecheck:cli": "npm --prefix cli run typecheck"
   },
   "dependencies": {
     "next": "16.5.1",

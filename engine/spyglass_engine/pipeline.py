@@ -20,7 +20,7 @@ def clean_concepts(concepts):
     return cleaned
 
 
-def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, interval=None, dedup=None):
+def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, interval=None, dedup=None, selection=None):
     """predict(image, concepts) -> detections. Returns the report."""
     started = time.monotonic()
     concepts = clean_concepts(concepts)
@@ -34,7 +34,9 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
     if output.exists() and any(output.iterdir()):
         raise frames.InputError(f"output directory is not empty: {output}")
 
-    selected, failures, duplicates, workdir = frames.select(inputs, max_frames, interval, dedup)
+    # Callers that need to inspect/transform selected frames (e.g. remote inference) can pass
+    # the same selection through, avoiding a second video probe and decode pass.
+    selected, failures, duplicates, workdir = selection or frames.select(inputs, max_frames, interval, dedup)
     with workdir:
         if not selected:
             raise frames.InputError(f"no usable input: {failures}")

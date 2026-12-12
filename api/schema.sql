@@ -9,3 +9,9 @@ CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, req
   error TEXT, report TEXT, callback_hash TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
   UNIQUE (user_id, request_key));
 CREATE TABLE IF NOT EXISTS hits (key TEXT PRIMARY KEY, n INTEGER NOT NULL);
+
+-- R2 multipart upload ids are tracked so cancellation, expiration and completion can clean them up.
+CREATE TABLE IF NOT EXISTS multipart_uploads (
+  upload_id TEXT PRIMARY KEY, job_id TEXT NOT NULL, object_key TEXT NOT NULL, created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS multipart_uploads_job ON multipart_uploads(job_id);

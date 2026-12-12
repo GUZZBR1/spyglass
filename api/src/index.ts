@@ -10,9 +10,11 @@ export interface Env {
   MONTHLY_UNIT_CAP: string;
   RESEND_API_KEY?: string;
   MAIL_FROM?: string; // needs a domain verified in Resend
+  RESULT_FILE_RATE_LIMIT?: string;
+  DEVICE_POLL_RATE_LIMIT?: string;
 }
 
-const LIMITS = { files: 200, fileBytes: 2 * 1024 ** 3, jobBytes: 2 * 1024 ** 3, partBytes: 50 * 1024 ** 2, frames: 500, concepts: 10, activeJobs: 2, perMinute: 600 };
+const LIMITS = { files: 200, fileBytes: 2 * 1024 ** 3, jobBytes: 2 * 1024 ** 3, partBytes: 50 * 1024 ** 2, frames: 500, concepts: 10, activeJobs: 2, perMinute: 600, resultFilesPerMinute: 5000 };
 const FORMATS = ["coco", "yolo", "yolo-seg"];
 const VIDEO = /\.(mp4|mov|mkv|webm|avi)$/i;
 const MEDIA = /\.(jpe?g|png|webp|bmp|mp4|mov|mkv|webm|avi)$/i;
@@ -40,8 +42,9 @@ const body = async <T>(request: Request): Promise<T> => {
 };
 
 async function rateLimit(env: Env, key: string, max: number) {
+  // Prefix the minute so pruning is reliable for every scope (user, IP, or result download).
   const row = await env.DB.prepare("INSERT INTO hits (key, n) VALUES (?, 1) ON CONFLICT(key) DO UPDATE SET n = n + 1 RETURNING n")
-    .bind(`${key}:${Math.floor(now() / 60)}`).first<{ n: number }>();
+    .bind(`${Math.floor(now() / 60)}:${key}`).first<{ n: number }>();
   if (row!.n > max) throw new Fail(429, "rate_limited", "Too many requests. Wait a minute.");
 }
 
@@ -49,9 +52,16 @@ async function user(request: Request, env: Env) {
   const row = await env.DB.prepare("SELECT u.id, u.email FROM tokens t JOIN users u ON u.id = t.user_id WHERE t.hash = ?")
     .bind(await sha(bearer(request))).first<{ id: string; email: string }>();
   if (!row) throw new Fail(401, "not_authenticated", "Run `spyglass login`.");
-  // A dataset is one request per file; those are not limited, or large results could never be fetched.
-  const fetchingResult = request.method === "GET" && /^\/v1\/jobs\/job_\w+\/result\//.test(new URL(request.url).pathname);
-  if (!fetchingResult) await rateLimit(env, row.id, LIMITS.perMinute);
+  // File downloads have a separate, higher budget for valid datasets, but are never unlimited.
+  // Deliberately count even missing and unauthorized-to-this-user paths: probing is work too.
+  const fetchingResultFile = request.method === "GET" && /^\/v1\/jobs\/job_\w+\/result\//.test(new URL(request.url).pathname);
+  if (fetchingResultFile) {
+    const configured = Number(env.RESULT_FILE_RATE_LIMIT);
+    const limit = Number.isSafeInteger(configured) && configured > 0 ? configured : LIMITS.resultFilesPerMinute;
+    await rateLimit(env, `${row.id}_result_files`, limit);
+  } else {
+    await rateLimit(env, row.id, LIMITS.perMinute);
+  }
   return row;
 }
 
@@ -119,7 +129,23 @@ async function ownJob(env: Env, userId: string, jobId: string) {
   return reconcile(env, job);
 }
 
+async function abortMultipartUploads(env: Env, prefix: string) {
+  // R2 does not return unfinished multipart uploads from list(); keep their ids in D1 and abort by key.
+  const pending = await env.DB.prepare("SELECT upload_id, object_key FROM multipart_uploads WHERE substr(object_key, 1, ?) = ?")
+    .bind(prefix.length, prefix).all<{ upload_id: string; object_key: string }>();
+  for (const upload of pending.results) {
+    try {
+      await env.FILES.resumeMultipartUpload(upload.object_key, upload.upload_id).abort();
+      await env.DB.prepare("DELETE FROM multipart_uploads WHERE upload_id = ?").bind(upload.upload_id).run();
+    } catch (error) {
+      // Leave the record for a later scheduled retry; the bucket lifecycle rule is the final backstop.
+      console.error(`Could not abort multipart upload ${upload.upload_id}:`, error);
+    }
+  }
+}
+
 async function purge(env: Env, prefix: string) {
+  await abortMultipartUploads(env, prefix);
   let cursor: string | undefined;
   do {
     const page = await env.FILES.list({ prefix, cursor });
@@ -127,19 +153,37 @@ async function purge(env: Env, prefix: string) {
     cursor = page.truncated ? page.cursor : undefined;
   } while (cursor);
 }
-
 const safePath = (path: string) => /^[\w.\- ]+(\/[\w.\- ]+)?$/.test(path) && !path.split("/").some((p) => p.startsWith("."));
 
-/** Approve a beta request: account, credits and a link to send. Repeating a ref never grants twice. */
+/** Approve a beta request. The same ref deterministically returns the same private link and grant. */
 async function createInvite(env: Env, origin: string, input: { email: string; credits: number; ref: string }) {
   const email = String(input.email ?? "").trim().toLowerCase();
-  if (!/^[^\s@<>"']+@[^\s@<>"']+\.[^\s@<>"']+$/.test(email) || !Number.isInteger(input.credits) || input.credits < 0 || input.credits > 100000 || !input.ref)
-    throw new Fail(400, "bad_invite", "Need an email, integer credits and a unique ref.");
-  const invite = id("inv");
-  await env.DB.prepare("INSERT INTO users (id, email, invite_hash, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(email) DO UPDATE SET invite_hash = excluded.invite_hash")
-    .bind(id("usr"), email, await sha(invite), now()).run();
+  if (!/^[^\s@<>"']+@[^\s@<>"']+\.[^\s@<>"']+$/.test(email) || !Number.isInteger(input.credits) || input.credits < 0 || input.credits > 100000 ||
+      typeof input.ref !== "string" || !input.ref.trim() || input.ref.length > 200 || /[\x00-\x1f\x7f]/.test(input.ref))
+    throw new Fail(400, "bad_invite", "Need a valid email, integer credits and a 1-200 character unique ref.");
+
+  // A keyed derivation lets retries reproduce the original private link without storing its bearer secret.
+  // Keep ADMIN_SECRET stable: rotating it changes codes reproduced by retries and replaces that user's active invite.
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(env.ADMIN_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const material = new TextEncoder().encode(`${email}\n${input.ref}`);
+  const invite = `inv_${[...new Uint8Array(await crypto.subtle.sign("HMAC", key, material))].map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 32)}`;
+  const inviteHash = await sha(invite);
+
+  const prior = await env.DB.prepare("SELECT u.email, l.amount FROM ledger l JOIN users u ON u.id = l.user_id WHERE l.ref = ? AND l.kind = 'adjustment'")
+    .bind(input.ref).first<{ email: string; amount: number }>();
+  if (prior && (prior.email !== email || prior.amount !== input.credits))
+    throw new Fail(409, "invite_ref_conflict", "This ref was already used for a different email or credit amount.");
+
+  await env.DB.prepare("INSERT INTO users (id, email, invite_hash, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(email) DO NOTHING")
+    .bind(id("usr"), email, inviteHash, now()).run();
   const owner = (await env.DB.prepare("SELECT id FROM users WHERE email = ?").bind(email).first<{ id: string }>())!;
   await env.DB.prepare("INSERT OR IGNORE INTO ledger (user_id, kind, amount, ref, at) VALUES (?, 'adjustment', ?, ?, ?)").bind(owner.id, input.credits, input.ref, now()).run();
+  // Check again after INSERT OR IGNORE to catch concurrent calls that raced with different payloads.
+  const granted = await env.DB.prepare("SELECT user_id, amount FROM ledger WHERE ref = ? AND kind = 'adjustment'")
+    .bind(input.ref).first<{ user_id: string; amount: number }>();
+  if (!granted || granted.user_id !== owner.id || granted.amount !== input.credits)
+    throw new Fail(409, "invite_ref_conflict", "This ref was already used for a different email or credit amount.");
+  await env.DB.prepare("UPDATE users SET invite_hash = ? WHERE id = ?").bind(inviteHash, owner.id).run();
   const credits = await balance(env, owner.id);
   // The code sits after "#", so it is never sent to the server or written to its logs.
   const link = `${origin}/join#${invite}`;
@@ -148,7 +192,7 @@ async function createInvite(env: Env, origin: string, input: { email: string; cr
   if (env.RESEND_API_KEY && env.MAIL_FROM) {
     const sent = await fetch("https://api.resend.com/emails", {
       method: "POST",
-      headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, "content-type": "application/json", "idempotency-key": `invite-${input.ref}-${invite}` },
+      headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, "content-type": "application/json", "idempotency-key": `invite-${inviteHash}` },
       body: JSON.stringify({ from: env.MAIL_FROM, to: email, subject: "Your Spyglass beta access", text: message }),
     }).catch(() => null);
     emailed = Boolean(sent?.ok);
@@ -203,6 +247,10 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     return Response.json({ device_code: device, user_code: code, verification_url: `${url.origin}/activate?code=${code}`, interval: 2, expires_in: 600 });
   }
   if (path === "/v1/auth/token" && method === "POST") {
+    // The CLI polls every two seconds; this leaves room for a full ten-minute login while bounding abuse.
+    const configured = Number(env.DEVICE_POLL_RATE_LIMIT);
+    const limit = Number.isSafeInteger(configured) && configured > 0 ? configured : 60;
+    await rateLimit(env, `device-poll:${ip}`, limit);
     const { device_code } = await body<{ device_code: string }>(request);
     const hash = await sha(String(device_code));
     const row = await env.DB.prepare("SELECT user_id FROM devices WHERE device_hash = ? AND expires_at > ?").bind(hash, now()).first<{ user_id: string | null }>();
@@ -373,19 +421,42 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
         await env.FILES.put(key, request.body);
         return Response.json({ ok: true });
       }
-      if (method === "POST" && !uploadId) return Response.json({ upload_id: (await env.FILES.createMultipartUpload(key)).uploadId, part_size: LIMITS.partBytes, parts });
+      if (method === "POST" && !uploadId) {
+        const multipart = await env.FILES.createMultipartUpload(key);
+        try {
+          await env.DB.prepare("INSERT INTO multipart_uploads (upload_id, job_id, object_key, created_at) VALUES (?, ?, ?, ?)")
+            .bind(multipart.uploadId, jobId, key, now()).run();
+        } catch (error) {
+          await multipart.abort().catch(() => {});
+          throw error;
+        }
+        return Response.json({ upload_id: multipart.uploadId, part_size: LIMITS.partBytes, parts });
+      }
+      if (!uploadId) throw new Fail(400, "missing_upload_id", "Send the upload_id returned when multipart upload began.");
       if (method === "PUT") {
         const part = Number(url.searchParams.get("part"));
         const expected = part === parts ? spec.size - (parts - 1) * LIMITS.partBytes : LIMITS.partBytes;
         if (!Number.isInteger(part) || part < 1 || part > parts || Number(request.headers.get("content-length")) !== expected)
           throw new Fail(400, "size_mismatch", "Unexpected part number or size.");
-        const uploaded = await env.FILES.resumeMultipartUpload(key, uploadId!).uploadPart(part, request.body!);
+        const tracked = await env.DB.prepare("SELECT 1 AS ok FROM multipart_uploads WHERE upload_id = ? AND job_id = ? AND object_key = ?")
+          .bind(uploadId, jobId, key).first();
+        if (!tracked) throw new Fail(404, "upload_not_found", "This multipart upload is no longer active.");
+        const uploaded = await env.FILES.resumeMultipartUpload(key, uploadId).uploadPart(part, request.body!);
         return Response.json({ part, etag: uploaded.etag });
       }
       if (method === "POST") {
-        const done = await body<{ parts: { part: number; etag: string }[] }>(request);
-        await env.FILES.resumeMultipartUpload(key, uploadId!).complete(done.parts.map((p) => ({ partNumber: p.part, etag: p.etag })))
+        const tracked = await env.DB.prepare("SELECT 1 AS ok FROM multipart_uploads WHERE upload_id = ? AND job_id = ? AND object_key = ?")
+          .bind(uploadId, jobId, key).first();
+        if (!tracked) throw new Fail(404, "upload_not_found", "This multipart upload is no longer active.");
+        const done = await body<{ parts?: unknown }>(request);
+        if (!Array.isArray(done.parts) || done.parts.length !== parts || done.parts.some((p, i) =>
+          !p || typeof p !== "object" || (p as { part?: unknown }).part !== i + 1 ||
+          typeof (p as { etag?: unknown }).etag !== "string" || !(p as { etag: string }).etag))
+          throw new Fail(400, "bad_parts", "Provide each uploaded part once, in order, with its ETag.");
+        const completed = (done.parts as { part: number; etag: string }[]).map((p) => ({ partNumber: p.part, etag: p.etag }));
+        await env.FILES.resumeMultipartUpload(key, uploadId).complete(completed)
           .catch(() => { throw new Fail(400, "bad_parts", "Could not assemble the parts."); });
+        await env.DB.prepare("DELETE FROM multipart_uploads WHERE upload_id = ?").bind(uploadId).run();
         return Response.json({ ok: true });
       }
     }
@@ -451,10 +522,16 @@ export default {
   async scheduled(_event, env) {
     const stuck = await env.DB.prepare("SELECT * FROM jobs WHERE state IN ('uploading','queued','processing') AND updated_at < ?").bind(now() - STUCK).all<Job>();
     for (const job of stuck.results) await reconcile(env, job);
+    const stranded = await env.DB.prepare("SELECT DISTINCT m.job_id AS id FROM multipart_uploads m JOIN jobs j ON j.id = m.job_id WHERE j.state IN ('completed','failed','cancelled') OR (j.state IN ('uploading','processing') AND j.updated_at < ?) OR (j.state = 'queued' AND j.updated_at < ?) LIMIT 100")
+      .bind(now() - STUCK, now() - QUEUE_LIMIT).all<{ id: string }>();
+    // Retry aborts without deleting a completed job's retained results just because one abort failed.
+    for (const job of stranded.results) await abortMultipartUploads(env, `${job.id}/`);
     const old = await env.DB.prepare("SELECT id FROM jobs WHERE state IN ('completed','failed','cancelled') AND updated_at < ? AND updated_at > ?")
       .bind(now() - RETENTION, now() - RETENTION - 2 * 86400).all<{ id: string }>();
     for (const job of old.results) await purge(env, `${job.id}/`);
     await env.DB.prepare("DELETE FROM devices WHERE expires_at < ?").bind(now()).run();
-    await env.DB.prepare("DELETE FROM hits WHERE CAST(substr(key, instr(key, ':') + 1) AS INTEGER) > 0 AND rowid < (SELECT MAX(rowid) - 10000 FROM hits)").run();
+    const minute = Math.floor(now() / 60);
+    await env.DB.prepare("DELETE FROM hits WHERE (CAST(substr(key, 1, instr(key, ':') - 1) AS INTEGER) > 0 AND CAST(substr(key, 1, instr(key, ':') - 1) AS INTEGER) < ?) OR (CAST(substr(key, 1, instr(key, ':') - 1) AS INTEGER) = 0 AND rowid < (SELECT MAX(rowid) - 10000 FROM hits))")
+      .bind(minute).run();
   },
 } satisfies ExportedHandler<Env>;

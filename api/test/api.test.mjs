@@ -32,10 +32,11 @@ async function account(name, credits) {
   const { data } = await call("/v1/admin/invites", { method: "POST", token: vars.ADMIN_SECRET, json: { email, credits: credits ?? 0, ref: email } });
   const invite = data.link.split("#")[1];
   const { data: device } = await call("/v1/auth/device", { method: "POST", headers: { "cf-connecting-ip": name + run } });
-  assert.equal((await call("/v1/auth/token", { method: "POST", json: { device_code: device.device_code } })).status, 202);
-  await call("/activate", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", "cf-connecting-ip": name + run }, body: new URLSearchParams({ code: device.user_code, invite }).toString() });
-  const { data: login } = await call("/v1/auth/token", { method: "POST", json: { device_code: device.device_code } });
-  assert.equal((await call("/v1/auth/token", { method: "POST", json: { device_code: device.device_code } })).status, 400, "a device code works once");
+  const clientIp = `${name}-${run}`;
+  assert.equal((await call("/v1/auth/token", { method: "POST", json: { device_code: device.device_code }, headers: { "cf-connecting-ip": clientIp } })).status, 202);
+  await call("/activate", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", "cf-connecting-ip": clientIp }, body: new URLSearchParams({ code: device.user_code, invite }).toString() });
+  const { data: login } = await call("/v1/auth/token", { method: "POST", json: { device_code: device.device_code }, headers: { "cf-connecting-ip": clientIp } });
+  assert.equal((await call("/v1/auth/token", { method: "POST", json: { device_code: device.device_code }, headers: { "cf-connecting-ip": clientIp } })).status, 400, "a device code works once");
   return { token: login.token, email };
 }
 
@@ -149,18 +150,44 @@ test("large files go up in parts and arrive whole", async () => {
   for (let part = 1; part <= 2; part++)
     parts.push((await call(`${target}?upload_id=${encodeURIComponent(multi.upload_id)}&part=${part}`, { method: "PUT", token, body: whole.subarray((part - 1) * multi.part_size, part * multi.part_size) })).data);
   assert.equal((await call(`${target}?upload_id=${encodeURIComponent(multi.upload_id)}`, { method: "POST", token, json: { parts } })).status, 200);
+  const replay = await call(`${target}?upload_id=${encodeURIComponent(multi.upload_id)}&part=1`, { method: "PUT", token,
+    headers: { "content-length": String(multi.part_size) }, body: whole.subarray(0, multi.part_size) });
+  assert.equal(replay.data.error.code, "upload_not_found");
   assert.equal((await start(token, job.id)).data.state, "queued");
   const received = await fetch(`${API}/internal/jobs/${job.id}/inputs/v.mp4`, { headers: { authorization: `Bearer ${lastJob.secret}` } });
   assert.equal((await received.arrayBuffer()).byteLength, size);
   await cancel(token, job.id);
 });
 
+test("cancelling an incomplete multipart upload runs cleanup", async () => {
+  const { token } = await account("multipart-cancel", 3);
+  const { data: job } = await create(token, "multipart-cancel", { files: [{ name: "video.mp4", size: 50 * 1024 ** 2 + 1 }], frames: 1 });
+  const target = `/v1/jobs/${job.id}/files/video.mp4`;
+  const started = await call(target, { method: "POST", token, json: {} });
+  assert.equal(started.status, 200);
+  assert.ok(started.data.upload_id);
+  const cancelled = await cancel(token, job.id);
+  assert.equal(cancelled.status, 200);
+  assert.equal(cancelled.data.state, "cancelled");
+});
+
 test("approving a request grants once and returns a usable message", async () => {
   const invite = () => call("/v1/admin/invites", { method: "POST", token: vars.ADMIN_SECRET, json: { email: `Guest-${run}@example.com`, credits: 30, ref: `beta-${run}` } });
-  assert.equal((await invite()).data.balance, 30);
+  const malformedRef = await call("/v1/admin/invites", { method: "POST", token: vars.ADMIN_SECRET,
+    json: { email: `Bad-${run}@example.com`, credits: 1, ref: `bad\nref-${run}` } });
+  assert.equal(malformedRef.status, 400);
+  const first = (await invite()).data;
+  assert.equal(first.balance, 30);
   const again = (await invite()).data;
   assert.equal(again.balance, 30);
+  assert.equal(again.link, first.link, "a retry must preserve the original working invite link");
+  const exchange = await call("/v1/auth/invite", { method: "POST", json: { invite: first.link.split("#")[1] } });
+  assert.equal(exchange.status, 200, "the retried link must still authorize an account");
   assert.match(again.message, /\/join#inv_/);
+  const conflict = await call("/v1/admin/invites", { method: "POST", token: vars.ADMIN_SECRET,
+    json: { email: `Guest-${run}@example.com`, credits: 31, ref: `beta-${run}` } });
+  assert.equal(conflict.status, 409);
+  assert.equal(conflict.data.error.code, "invite_ref_conflict");
 });
 
 test("the admin page needs the password and a double click grants once", async () => {
@@ -193,9 +220,29 @@ test("malformed requests are refused, not crashed on", async () => {
   assert.equal((await call("/")).status, 200);
 });
 
-test("result files are not rate limited", async () => {
+test("result-file probes are rate limited even when the job does not exist", async () => {
   const { token } = await account("many", 1);
-  const statuses = new Set();
-  for (let i = 0; i < 620; i++) statuses.add((await call("/v1/jobs/job_none/result/a", { token })).status);
-  assert.deepEqual([...statuses], [404]);
+  const limit = Number(vars.RESULT_FILE_RATE_LIMIT ?? 5000);
+  for (let i = 0; i < limit; i++)
+    assert.equal((await call("/v1/jobs/job_none/result/a", { token })).status, 404);
+  const limited = await call("/v1/jobs/job_none/result/a", { token });
+  assert.equal(limited.status, 429);
+  assert.equal(limited.data.error.code, "rate_limited");
+});
+
+test("scheduled cleanup runs the tracked-upload and rate-limit janitors", async () => {
+  const response = await fetch(`${API}/cdn-cgi/local/scheduled`);
+  assert.equal(response.status, 200);
+});
+
+test("device-code polling is bounded per client IP", async () => {
+  const ip = `poll-${run}`;
+  const { data: device } = await call("/v1/auth/device", { method: "POST", headers: { "cf-connecting-ip": ip } });
+  const limit = Number(vars.DEVICE_POLL_RATE_LIMIT ?? 60);
+  for (let i = 0; i < limit; i++) {
+    const pending = await call("/v1/auth/token", { method: "POST", json: { device_code: device.device_code }, headers: { "cf-connecting-ip": ip } });
+    assert.equal(pending.status, 202);
+  }
+  const limited = await call("/v1/auth/token", { method: "POST", json: { device_code: device.device_code }, headers: { "cf-connecting-ip": ip } });
+  assert.equal(limited.status, 429);
 });
