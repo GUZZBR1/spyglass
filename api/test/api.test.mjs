@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 // Runs against `wrangler dev` with a runner URL that this test controls (see api/README.md).
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -274,7 +275,7 @@ test("device-code polling is bounded per client IP", async () => {
 
 // Reaches into the local database, to set up states the API itself never leaves behind.
 const sql = (command) => {
-  const run = spawnSync("npx", ["wrangler", "d1", "execute", "spyglass", "--local", "--command", command], { cwd: new URL("..", import.meta.url), encoding: "utf8", shell: process.platform === "win32" });
+  const run = spawnSync(process.execPath, [fileURLToPath(new URL("../node_modules/wrangler/bin/wrangler.js", import.meta.url)), "d1", "execute", "spyglass", "--local", "--command", command], { cwd: fileURLToPath(new URL("..", import.meta.url)), encoding: "utf8" });
   assert.equal(run.status, 0, run.stderr);
 };
 const issue = (email, ref, credits) => call("/v1/admin/invites", { method: "POST", token: vars.ADMIN_SECRET, json: { email, credits, ref } });
