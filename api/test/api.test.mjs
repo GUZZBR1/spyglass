@@ -1,0 +1,186 @@
+// Runs against `wrangler dev` with a runner URL that this test controls (see api/README.md).
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { after, before, test } from "node:test";
+
+const API = "http://127.0.0.1:8787";
+const vars = Object.fromEntries(readFileSync(new URL("../.dev.vars", import.meta.url), "utf8").trim().split("\n").map((l) => l.split(/=(.*)/s).slice(0, 2)));
+const run = Date.now();
+let runner, lastJob, runnerStatus = 202;
+
+before(async () => {
+  runner = createServer((req, res) => {
+    let data = "";
+    req.on("data", (c) => (data += c));
+    req.on("end", () => { lastJob = JSON.parse(data); res.writeHead(runnerStatus).end(); });
+  });
+  await new Promise((ok, fail) => runner.once("error", fail).listen(8788, "127.0.0.1", ok));
+});
+after(() => runner.close());
+
+const call = async (path, { token, method = "GET", json, body, headers = {} } = {}) => {
+  const response = await fetch(API + path, { method, body: json ? JSON.stringify(json) : body, headers: { ...(token && { authorization: `Bearer ${token}` }), ...headers } });
+  const text = await response.text();
+  let data = text;
+  try { data = JSON.parse(text); } catch {}
+  return { status: response.status, data };
+};
+
+async function account(name, credits) {
+  const email = `${name}-${run}@example.com`;
+  const { data } = await call("/v1/admin/users", { method: "POST", token: vars.ADMIN_SECRET, json: { email } });
+  if (credits) await call("/v1/admin/grants", { method: "POST", token: vars.ADMIN_SECRET, json: { email, credits, ref: email } });
+  const { data: device } = await call("/v1/auth/device", { method: "POST", headers: { "cf-connecting-ip": name + run } });
+  assert.equal((await call("/v1/auth/token", { method: "POST", json: { device_code: device.device_code } })).status, 202);
+  await call("/activate", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", "cf-connecting-ip": name + run }, body: new URLSearchParams({ code: device.user_code, invite: data.invite }).toString() });
+  const { data: login } = await call("/v1/auth/token", { method: "POST", json: { device_code: device.device_code } });
+  assert.equal((await call("/v1/auth/token", { method: "POST", json: { device_code: device.device_code } })).status, 400, "a device code works once");
+  return { token: login.token, email };
+}
+
+const request = { files: [{ name: "a.jpg", size: 3 }], objects: ["cat"], max_credits: 5 };
+const create = (token, key, extra = {}) => call("/v1/jobs", { method: "POST", token, json: { ...request, ...extra }, headers: { "idempotency-key": key } });
+const balance = async (token) => (await call("/v1/credits", { token })).data.balance;
+const upload = (token, id) => call(`/v1/jobs/${id}/files/a.jpg`, { method: "PUT", token, body: "abc" });
+const start = (token, id) => call(`/v1/jobs/${id}/start`, { method: "POST", token });
+const cancel = (token, id) => call(`/v1/jobs/${id}/cancel`, { method: "POST", token });
+
+test("needs a token, and admin needs the admin secret", async () => {
+  assert.equal((await call("/v1/credits")).status, 401);
+  assert.equal((await call("/v1/admin/grants", { method: "POST", token: "wrong", json: {} })).status, 401);
+});
+
+test("rejects bad input and unaffordable or over-budget jobs", async () => {
+  const { token } = await account("input", 1);
+  assert.equal((await create(token, "a", { files: [{ name: "../x.jpg", size: 3 }] })).status, 400);
+  assert.equal((await create(token, "b", { files: [{ name: "x.exe", size: 3 }] })).status, 400);
+  assert.equal((await create(token, "c", { files: [{ name: "v.mp4", size: 3 }], frames: 100 })).data.error.code, "over_max_cost");
+  assert.equal((await create(token, "d", { files: [{ name: "v.mp4", size: 3 }], frames: 4 })).data.error.code, "insufficient_credits");
+  assert.equal(await balance(token), 1);
+});
+
+test("same key reserves once, even concurrently", async () => {
+  const { token } = await account("idem", 10);
+  const replies = await Promise.all(Array.from({ length: 6 }, () => create(token, "same")));
+  assert.equal(new Set(replies.map((r) => r.data.id)).size, 1);
+  assert.equal(await balance(token), 9);
+});
+
+test("concurrent jobs cannot overspend", async () => {
+  const { token } = await account("race", 1);
+  const replies = await Promise.all(["1", "2", "3", "4"].map((key) => create(token, key)));
+  assert.equal(replies.filter((r) => r.status === 201).length, 1);
+  assert.equal(await balance(token), 0);
+});
+
+test("at most two active jobs", async () => {
+  const { token } = await account("active", 10);
+  await create(token, "1");
+  await create(token, "2");
+  assert.equal((await create(token, "3")).status, 429);
+});
+
+test("users cannot see or touch each other's jobs", async () => {
+  const [a, b] = [await account("alice", 5), await account("bob", 5)];
+  const { data: job } = await create(a.token, "x");
+  for (const [method, path] of [["GET", ""], ["POST", "/cancel"], ["POST", "/start"], ["GET", "/result"], ["DELETE", ""]])
+    assert.equal((await call(`/v1/jobs/${job.id}${path}`, { method, token: b.token })).status, 404);
+  assert.equal((await upload(b.token, job.id)).status, 404);
+  assert.deepEqual((await call("/v1/jobs", { token: b.token })).data.jobs, []);
+});
+
+test("runner flow charges once for delivered images and deletes inputs", async () => {
+  const { token } = await account("done", 5);
+  const { data: job } = await create(token, "x");
+  assert.equal((await start(token, job.id)).data.error.code, "missing_upload");
+  await upload(token, job.id);
+  await Promise.all([start(token, job.id), start(token, job.id)]);
+  const secret = lastJob.secret;
+  assert.equal((await call(`/internal/jobs/${job.id}/inputs/a.jpg`, { token: "wrong" })).status, 401);
+  assert.equal((await call(`/internal/jobs/${job.id}/inputs/a.jpg`, { token: secret })).data, "abc");
+  assert.equal((await call(`/internal/jobs/${job.id}/outputs/..%2F..%2Fx`, { method: "PUT", token: secret, body: "no" })).status, 400);
+  await call(`/internal/jobs/${job.id}/outputs/images%2F000000.jpg`, { method: "PUT", token: secret, body: "img" });
+  const done = () => call(`/internal/jobs/${job.id}/done`, { method: "POST", token: secret, json: { report: { images: 1 } } });
+  assert.equal((await done()).status, 200);
+  assert.equal((await done()).status, 409);
+  assert.equal(await balance(token), 4);
+  assert.deepEqual((await call(`/v1/jobs/${job.id}/result`, { token })).data.files, ["images/000000.jpg"]);
+  assert.equal((await cancel(token, job.id)).status, 409);
+});
+
+test("failures are free; cancelling is free before processing and charged after", async () => {
+  const { token } = await account("cancel", 5);
+  const first = (await create(token, "1")).data;
+  assert.equal((await cancel(token, first.id)).data.used, 0);
+  assert.equal(await balance(token), 5);
+
+  runnerStatus = 500;
+  const second = (await create(token, "2")).data;
+  await upload(token, second.id);
+  assert.equal((await start(token, second.id)).data.state, "failed");
+  assert.equal(await balance(token), 5);
+  runnerStatus = 202;
+
+  const third = (await create(token, "3")).data;
+  await upload(token, third.id);
+  await start(token, third.id);
+  await call(`/internal/jobs/${third.id}/inputs/a.jpg`, { token: lastJob.secret });
+  assert.equal((await cancel(token, third.id)).data.used, 1);
+  assert.equal(await balance(token), 4);
+});
+
+test("logout revokes the token", async () => {
+  const { token } = await account("logout", 0);
+  await call("/v1/auth/logout", { method: "POST", token });
+  assert.equal((await call("/v1/me", { token })).status, 401);
+});
+
+test("large files go up in parts and arrive whole", async () => {
+  const { token } = await account("parts", 5);
+  const size = 50 * 1024 ** 2 + 1024;
+  const { data: job } = await create(token, "x", { files: [{ name: "v.mp4", size }], frames: 2 });
+  const target = `/v1/jobs/${job.id}/files/v.mp4`;
+  assert.equal((await call(target, { method: "PUT", token, body: "abc" })).data.error.code, "use_parts");
+  const { data: multi } = await call(target, { method: "POST", token, json: {} });
+  assert.equal(multi.parts, 2);
+  const whole = Buffer.alloc(size, 7);
+  const parts = [];
+  for (let part = 1; part <= 2; part++)
+    parts.push((await call(`${target}?upload_id=${encodeURIComponent(multi.upload_id)}&part=${part}`, { method: "PUT", token, body: whole.subarray((part - 1) * multi.part_size, part * multi.part_size) })).data);
+  assert.equal((await call(`${target}?upload_id=${encodeURIComponent(multi.upload_id)}`, { method: "POST", token, json: { parts } })).status, 200);
+  assert.equal((await start(token, job.id)).data.state, "queued");
+  const received = await fetch(`${API}/internal/jobs/${job.id}/inputs/v.mp4`, { headers: { authorization: `Bearer ${lastJob.secret}` } });
+  assert.equal((await received.arrayBuffer()).byteLength, size);
+  await cancel(token, job.id);
+});
+
+test("approving a request grants once and returns a usable message", async () => {
+  const invite = () => call("/v1/admin/invites", { method: "POST", token: vars.ADMIN_SECRET, json: { email: `Guest-${run}@example.com`, credits: 30, ref: `beta-${run}` } });
+  assert.equal((await invite()).data.balance, 30);
+  const again = (await invite()).data;
+  assert.equal(again.balance, 30);
+  assert.match(again.message, /\/join#inv_/);
+});
+
+test("the admin page needs the password and a double click grants once", async () => {
+  const email = `form-${run}@example.com`;
+  const post = (path, fields, cookie) => fetch(API + path, { method: "POST", redirect: "manual", headers: { "cf-connecting-ip": `adm${run}`, ...(cookie && { cookie }) }, body: new URLSearchParams(fields) });
+  assert.equal((await post("/admin", { secret: "wrong" })).status, 401);
+  assert.equal((await post("/admin/approve", { email, credits: "7" })).status, 401);
+  const cookie = (await post("/admin", { secret: vars.ADMIN_SECRET })).headers.get("set-cookie").split(";")[0];
+  await post("/admin/approve", { email, credits: "7" }, cookie);
+  const second = await (await post("/admin/approve", { email, credits: "7" }, cookie)).text();
+  const invite = second.match(/join#(inv_[a-f0-9]{32})/)[1];
+  const login = await call("/v1/auth/invite", { method: "POST", json: { invite }, headers: { "cf-connecting-ip": `join${run}` } });
+  assert.equal(await balance(login.data.token), 7);
+});
+
+test("cancelling a queued job is charged: the GPU was already called", async () => {
+  const { token } = await account("queued", 3);
+  const { data: job } = await create(token, "q");
+  await upload(token, job.id);
+  await start(token, job.id);
+  assert.equal((await cancel(token, job.id)).data.used, 1);
+  assert.equal(await balance(token), 2);
+});

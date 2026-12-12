@@ -1,0 +1,73 @@
+"""Runs one job sent by the API: fetch inputs, annotate, send the dataset back.
+
+Local development: RUNNER_SECRET=... python -m spyglass_engine.runner   (real SAM 3, CPU or GPU)
+"""
+
+import json
+import os
+import shutil
+import tempfile
+import threading
+import urllib.parse
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from .pipeline import annotate
+
+
+def _call(job, method, path, data=None, headers=None):
+    request = urllib.request.Request(f"{job['api']}/internal/jobs/{job['id']}/{path}", data=data, method=method,
+                                     headers={"Authorization": f"Bearer {job['secret']}", "User-Agent": "spyglass-runner", **(headers or {})})
+    return urllib.request.urlopen(request, timeout=300)
+
+
+def run_job(job, predict):
+    with tempfile.TemporaryDirectory(prefix="spyglass-job-") as tmp:
+        inputs, output = Path(tmp) / "in", Path(tmp) / "out"
+        inputs.mkdir()
+        try:
+            for name in job["files"]:
+                if Path(name).name != name:
+                    raise ValueError("unsafe file name")
+                with _call(job, "GET", f"inputs/{urllib.parse.quote(name)}") as response, open(inputs / name, "wb") as file:
+                    shutil.copyfileobj(response, file)
+            config = job["config"]
+            report = annotate([inputs], config["objects"], output, predict, config["format"],
+                              config["frames"], config["interval"], config["dedup"])
+            for path in sorted(p for p in output.rglob("*") if p.is_file()):
+                relative = urllib.parse.quote(path.relative_to(output).as_posix())
+                _call(job, "PUT", f"outputs/{relative}", path.read_bytes()).close()
+            result = {"report": report}
+        except Exception as error:
+            print(f"job {job['id']} failed: {type(error).__name__}: {error}")
+            result = {"error": f"{type(error).__name__}: processing failed"}
+        _call(job, "POST", "done", json.dumps(result).encode(), {"Content-Type": "application/json"}).close()
+
+
+def main():
+    from .model import Sam3
+
+    secret, model, lock = os.environ["RUNNER_SECRET"], Sam3(), threading.Lock()
+
+    def work(job):
+        with lock:  # one inference at a time
+            run_job(job, model)
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            if self.headers.get("Authorization") != f"Bearer {secret}":
+                self.send_response(401)
+                return self.end_headers()
+            job = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            threading.Thread(target=work, args=(job,), daemon=True).start()
+            self.send_response(202)
+            self.end_headers()
+
+    port = int(os.environ.get("RUNNER_PORT", "8788"))
+    print(f"runner ready on 127.0.0.1:{port}", flush=True)
+    ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
+
+
+if __name__ == "__main__":
+    main()

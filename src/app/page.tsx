@@ -1,69 +1,138 @@
-import Image from "next/image";
+import { Benchmark } from "@/components/benchmark";
+import { CASE, DATA, type Evidence } from "@/components/evidence";
+import { EvidenceStage } from "@/components/evidence-stage";
+import { FlowScene, type Step } from "@/components/flow-scene";
+import { FrameDemo } from "@/components/frame-demo";
+import { HeroScene } from "@/components/hero-scene";
+import { Opening } from "@/components/opening";
+
+// Public on purpose: it is in the page's mail link.
+const CONTACT = process.env.NEXT_PUBLIC_CONTACT_EMAIL;
+const MAILTO = `mailto:${CONTACT}?subject=${encodeURIComponent("Spyglass beta access")}&body=${encodeURIComponent("Name:\nOrganization:\nWhat do you want to annotate?\n")}`;
+
+const STEPS: { step: Step; title: string; text: string }[] = [
+  { step: "record", title: "Bring hours of video", text: "Raw footage goes in as it is, long and repetitive." },
+  { step: "structure", title: "Sample the frames", text: "Frames are taken across the video. Near duplicates can be removed." },
+  { step: "review", title: "Get a labeled dataset", text: "SAM 3 proposes boxes and masks. Review them before you train." },
+];
+
+function Logo() {
+  return (
+    <a className="logo" href="#top">
+      <svg viewBox="0 0 30 20" width="42" height="28" aria-hidden="true">
+        <path fill="currentColor" d="M10.5 0h9v9h-9zM21 0h9v9h-9zM0 10.5h9v9H0zM10.5 10.5h9v9h-9z" />
+      </svg>
+      spyglass
+    </a>
+  );
+}
+
+function Group({ title, note, items }: { title: string; note: string; items: Evidence[] }) {
+  return (
+    <div className="group">
+      <div>
+        <h3>{title}</h3>
+        <p>{note}</p>
+      </div>
+      <ul>
+        {items.map((item) => (
+          <li key={item.figure}>
+            <strong>{item.figure}</strong>
+            <p>{item.text}</p>
+            <a href={item.url}>{item.source}</a>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
 
 export default function Home() {
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
+    <>
+      <Opening />
+      <main id="top">
+        <section className="hero">
+          <HeroScene />
+          <div className="wrap">
+            <header>
+              <Logo />
+              <nav>
+                <a href="#how">How it works</a>
+                <a href="#benchmark">Benchmark</a>
+                <a href="#evidence">Evidence</a>
+                <a className="button" href="#demo">
+                  Request access
+                </a>
+              </nav>
+            </header>
+            <h1>Let your agent see more</h1>
+            <p>Turn hours of video into labeled datasets. Keep the frames that matter and discard the rest.</p>
+            <a className="hero-cta" href="#demo">
+              Request access ▷
+            </a>
+          </div>
+        </section>
+
+        <section className="wrap flow" id="how">
+          {STEPS.map((item) => (
+            <article key={item.step}>
+              <FlowScene step={item.step} />
+              <h2>{item.title}</h2>
+              <p>{item.text}</p>
+            </article>
+          ))}
+        </section>
+
+        <section className="wrap cli" id="cli">
+          <h2>Built for your agent</h2>
+          <p>One command from video to dataset. Available to invited teams.</p>
+          <pre>
+            <code>{`$ spyglass annotate ./video.mp4 --objects "hand,screwdriver" \\
+    --frames 200 --format yolo-seg --max-credits 200`}</code>
+          </pre>
+        </section>
+
+        <section className="wrap curate">
+          <h2>Less footage, better labels</h2>
+          <p>Label the frames that teach a model something new.</p>
+          <FrameDemo />
+        </section>
+
+        <Benchmark />
+
+        <section className="wrap evidence" id="evidence">
+          <h2>Why it matters</h2>
+          <p>Third-party research and cases. These are not Spyglass results.</p>
+          <EvidenceStage />
+          <Group title="Preparing data" note="Survey of 709 visual AI professionals, commissioned by Voxel51." items={DATA} />
+          <Group title="Frame selection in practice" note="Surgical video, reported by the tool's vendor." items={CASE} />
+        </section>
+        <section className="demo" id="demo">
+          <div className="wrap">
+            <div>
+              <h2>Join the private beta</h2>
+              <p>Access is by invitation. Tell us what you need labeled and we will reply with a link and credits.</p>
+            </div>
+            <a className="mail" href={MAILTO}>
+              Email us for access →
+            </a>
+          </div>
+        </section>
       </main>
-    </div>
+      <footer>
+        <div className="wrap">
+          <Logo />
+          <p>Video curation and labeling for computer vision.</p>
+        </div>
+        <nav className="statusbar" aria-label="Shortcuts">
+          <a href="#top">[spyglass]</a>
+          <a href="#how">0:how</a>
+          <a href="#benchmark">bench</a>
+          <a href="#evidence">1:evidence</a>
+          <a href="#demo">2:access</a>
+        </nav>
+      </footer>
+    </>
   );
 }

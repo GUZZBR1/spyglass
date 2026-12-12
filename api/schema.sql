@@ -1,0 +1,11 @@
+CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, invite_hash TEXT, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS tokens (hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS devices (device_hash TEXT PRIMARY KEY, user_code TEXT UNIQUE NOT NULL, user_id TEXT, expires_at INTEGER NOT NULL);
+-- Append only. Balance is SUM(amount). Units are images; all integers.
+CREATE TABLE IF NOT EXISTS ledger (id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, kind TEXT NOT NULL,
+  amount INTEGER NOT NULL, units INTEGER NOT NULL DEFAULT 0, ref TEXT NOT NULL, at INTEGER NOT NULL, UNIQUE (ref, kind));
+CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, request_key TEXT NOT NULL,
+  state TEXT NOT NULL, config TEXT NOT NULL, files TEXT NOT NULL, reserved INTEGER NOT NULL, used INTEGER,
+  error TEXT, report TEXT, callback_hash TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+  UNIQUE (user_id, request_key));
+CREATE TABLE IF NOT EXISTS hits (key TEXT PRIMARY KEY, n INTEGER NOT NULL);

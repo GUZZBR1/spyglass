@@ -1,0 +1,20 @@
+# spyglass
+
+Annotate images and videos by naming what to find. Your files are uploaded to Spyglass for processing
+(SAM 3 on a GPU) and deleted within 24 hours of finishing. Private beta: you need an invite link.
+
+```bash
+spyglass join "<your invite link>"
+spyglass estimate ./video.mp4 --objects "hand,screwdriver" --frames 200
+spyglass annotate ./video.mp4 --objects "hand,screwdriver" --frames 200 --format yolo-seg --max-credits 200 --output ./dataset
+```
+
+`--max-credits` is required: a job never uses more. 1 credit = 1 image. `--json` prints one JSON object on stdout.
+Without a browser (CI), set `SPYGLASS_TOKEN` and `SPYGLASS_API`.
+
+Exit codes: 0 ok, 1 failed, 2 bad usage, 3 not logged in, 4 over budget or no credits, 5 still running.
+
+A direct link to a video or image works as input; your machine downloads it and then uploads it. Web pages such as
+YouTube are not supported. Files up to 2 GB per job.
+
+Running the same `annotate` again resumes the same job instead of paying twice.

@@ -1,0 +1,20 @@
+name = "spyglass-api"
+main = "src/index.ts"
+compatibility_date = "2026-10-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "spyglass"
+database_id = "889b92d1-206e-4e02-a8d3-84407d3e6a4c"
+
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "spyglass-files"
+
+[triggers]
+crons = ["*/15 * * * *"] # expire files and release stuck jobs
+
+[vars]
+DAILY_UNIT_CAP = "2000"
+MONTHLY_UNIT_CAP = "20000"
+# Secrets, never here: ADMIN_SECRET, RUNNER_SECRET, RUNNER_URL (in .dev.vars locally)
