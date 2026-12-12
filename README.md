@@ -14,6 +14,9 @@ npm install && npm run dev     # landing page on http://localhost:3000; see .env
 npm run lint && npm run build
 ```
 
+The site deploys by itself: Vercel builds every commit on `main` as production, and other branches as previews.
+The API (`wrangler deploy`) and the GPU service (`modal deploy`) are still deployed by hand.
+
 What agents read is in `public/`: `llms.txt`, `skill.md` (same as `cli/SKILL.md`), `docs.md`, `index.md`,
 `robots.txt` and `sitemap.xml`.
 
