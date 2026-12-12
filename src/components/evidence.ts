@@ -1,7 +1,7 @@
 /** Third-party findings, checked against each source on 2026-12-12. None is a Spyglass result. */
-export type Evidence = { figure: string; text: string; source: string; url: string };
+export type Evidence = { figure: string; text: string; source: string; url: string; about: string };
 
-const VOXEL = { source: "Voxel51, 2026", url: "https://voxel51.com/whitepapers/state-of-physical-ai-2026" };
+const VOXEL = { about: "Voxel51 survey of 709 visual AI professionals", source: "Voxel51, 2026", url: "https://voxel51.com/whitepapers/state-of-physical-ai-2026" };
 
 export const DATA: Evidence[] = [
   { figure: "99%", text: "describe their data annotation process as painful.", ...VOXEL },
@@ -14,7 +14,7 @@ export const CASE: Evidence[] = [
   {
     figure: "10×",
     text: "faster labeling of surgical video reported by Surgical Data Science Collective, with 2.3M frames processed in one month.",
-    source: "Lightly case study (vendor)",
+    about: "Reported by Lightly, maker of the tool", source: "Lightly case study",
     url: "https://www.lightly.ai/case-studies/sdsc",
   },
 ];

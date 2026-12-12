@@ -11,7 +11,7 @@ in COCO, YOLO detection or YOLO segmentation format.
 
 ## Access
 
-Private beta, by invitation. No payments. To ask for access, use the "Email us" button on https://spyglass-roan.vercel.app/ and say
+Private beta, by invitation. No payments. To ask for access, use the "Request access" form, which opens an email draft, on https://spyglass-roan.vercel.app/ and say
 what you want to annotate. You receive an invite link with credits (1 credit = 1 image).
 
 ```

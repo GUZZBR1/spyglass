@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 /** Mask cgF1 on SA-Co/Gold, from the SAM 3 README (github.com/facebookresearch/sam3), read 2026-12-12. */
 type Row = { model: string; score: number | null; shape: Cells };
@@ -16,7 +16,6 @@ const ROWS: Row[] = [
 ];
 
 const TOP = 72.8;
-const DURATION = 4200;
 
 /** A piece in a fixed 28x28 box, turned by quarter steps while it travels. */
 function Piece({ cells, turn, ghost }: { cells: Cells; turn: number; ghost?: boolean }) {
@@ -40,85 +39,53 @@ function Piece({ cells, turn, ghost }: { cells: Cells; turn: number; ghost?: boo
 }
 
 export function Benchmark() {
-  // The race clock is a score: it climbs to the top result and each piece stops at its own.
+  // The race clock is a score, driven by scrolling: each piece stops at its own.
   const [clock, setClock] = useState(TOP);
-  const [racing, setRacing] = useState(false);
-  const frame = useRef(0);
+  const section = useRef<HTMLElement>(null);
+  const bench = useRef<HTMLDivElement>(null);
   const board = useRef<HTMLDivElement>(null);
 
-  const stop = useCallback(() => {
-    cancelAnimationFrame(frame.current);
-    setRacing(false);
-  }, []);
-
-  const play = useCallback(() => {
-    cancelAnimationFrame(frame.current);
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return setClock(TOP);
-    let start = 0;
-    setRacing(true);
-    const tick = (now: number) => {
-      start ||= now;
-      const t = Math.min(1, (now - start) / DURATION);
-      setClock(t * TOP);
-      if (t < 1) frame.current = requestAnimationFrame(tick);
-      else setRacing(false);
-    };
-    frame.current = requestAnimationFrame(tick);
-  }, []);
-
-  // Starts once, the first time the board is on screen.
   useEffect(() => {
-    const element = board.current;
-    if (!element) return;
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (!entry.isIntersecting) return;
-        observer.disconnect();
-        play();
-      },
-      { threshold: 0.5 },
-    );
-    observer.observe(element);
-    return () => {
-      observer.disconnect();
-      cancelAnimationFrame(frame.current);
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    let frame = 0;
+    const measure = () => {
+      frame = 0;
+      if (!section.current || !bench.current || !board.current) return;
+      const view = window.innerHeight;
+      // Pinned: progress through the tall section. Otherwise: the board's way up the screen.
+      const outer = section.current.getBoundingClientRect();
+      const progress =
+        getComputedStyle(bench.current).position === "sticky"
+          ? -outer.top / ((outer.height - view) * 0.85)
+          : (view * 0.9 - board.current.getBoundingClientRect().top) / (view * 0.6);
+      setClock(Math.min(1, Math.max(0, progress)) * TOP);
     };
-  }, [play]);
+    const schedule = () => {
+      frame ||= requestAnimationFrame(measure);
+    };
+    schedule();
+    window.addEventListener("scroll", schedule, { passive: true });
+    window.addEventListener("resize", schedule);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", schedule);
+      window.removeEventListener("resize", schedule);
+    };
+  }, []);
 
   return (
-    <section className="band" id="benchmark">
-      <div className="wrap bench">
+    <section className="band race" id="benchmark" ref={section}>
+      <div className="wrap bench" ref={bench}>
         <div className="bench-side">
           <h2>Segmentation accuracy</h2>
           <p>SA-Co/Gold: find and mask every instance of a concept named in text.</p>
           <dl>
             <div><dt>Metric</dt><dd>mask cgF1</dd></div>
             <div><dt>Published by</dt><dd>Meta, authors of SAM 3</dd></div>
-            <div><dt>Spyglass</dt><dd>not yet evaluated</dd></div>
+            <div><dt>Spyglass</dt><dd>not yet scored</dd></div>
           </dl>
           <a href="https://github.com/facebookresearch/sam3#sa-co-dataset">SAM 3 results →</a>
-          <div className="controls">
-            <button type="button" onClick={play}>
-              ▷ Play race
-            </button>
-            <output>{clock.toFixed(1)}</output>
-            <input
-              type="range"
-              min={0}
-              max={TOP}
-              step={0.1}
-              value={clock}
-              aria-label="Race position, in score points"
-              onChange={(event) => {
-                stop();
-                setClock(Number(event.target.value));
-              }}
-            />
-          </div>
-          <details>
-            <summary>How the race works</summary>
-            <p>A score counter climbs from zero. Each piece stops at its published score, so the distance it travels is proportional to it.</p>
-          </details>
+          <p className="kicker">Scroll to compare. Each piece stops at its published score.</p>
         </div>
 
         <div className="board" ref={board}>
@@ -136,17 +103,17 @@ export function Benchmark() {
                   <span className="rank">{ghost ? "–" : index + 1}</span>
                   <span className="name">{row.model}</span>
                   <span className="lane" style={{ "--at": at / TOP } as React.CSSProperties}>
-                    <span className={racing && !arrived && !ghost ? "runner moving" : "runner"}>
+                    <span className="runner">
                       <Piece cells={row.shape} turn={ghost || arrived ? 0 : Math.floor(at / 4) % 4} ghost={ghost} />
                     </span>
-                    {arrived && racing && <span className="burst" />}
+                    {arrived && <span className="burst" />}
                   </span>
-                  <b>{ghost ? "not measured" : at.toFixed(1)}</b>
+                  <b>{ghost ? "not yet scored" : at.toFixed(1)}</b>
                 </li>
               );
             })}
           </ol>
-          <p className="kicker">Human is the reference annotator score. *As marked in the source table.</p>
+          <p className="kicker">Human is the reference annotator score. *Marked with an asterisk by the source.</p>
         </div>
       </div>
     </section>
