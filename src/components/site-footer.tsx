@@ -6,8 +6,8 @@ import { LocalTime } from "./local-time";
 const SOURCES = [...new Map([...DATA, ...CASE].map((item) => [item.url, item.source]))];
 
 const COLUMNS = [
-  { title: "Product", links: [["#how", "How it works"], ["#benchmark", "Benchmark"], ["#cli", "Command line"], ["/docs.md", "Documentation"], ["#demo", "Request access"]] },
-  { title: "Research", links: [["#evidence", "Why it matters"], ["https://github.com/santleme/spyglass", "Source code"]] },
+  { title: "Product", links: [["#how", "How it works"], ["#output", "Output formats"], ["#cost", "Credits"], ["#benchmark", "Benchmark"], ["#cli", "Command line"], ["/docs.md", "Documentation"], ["#demo", "Request access"]] },
+  { title: "Research", links: [["#evidence", "Why it matters"], ["#faq", "Questions"], ["https://github.com/santleme/spyglass", "Source code"]] },
 ];
 
 export function SiteFooter({ logo }: { logo: ReactNode }) {
