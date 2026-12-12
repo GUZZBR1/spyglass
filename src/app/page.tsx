@@ -131,9 +131,13 @@ export default function Home() {
               <h2>Join the private beta</h2>
               <p>Access is by invitation. Tell us what you need labeled and we will reply with a link and credits.</p>
             </div>
-            <a className="mail" href={MAILTO}>
-              Email us for access →
-            </a>
+            {CONTACT ? (
+              <a className="mail" href={MAILTO}>
+                Email us for access →
+              </a>
+            ) : (
+              <p>Access requests are closed for now.</p>
+            )}
           </div>
         </section>
       </main>

@@ -19,7 +19,7 @@ MAX_IMAGES = 100  # hard ceiling for this experiment script; raise it deliberate
 
 image = (
     modal.Image.debian_slim(python_version="3.12")
-    .apt_install("git", "libgl1", "libglib2.0-0")
+    .apt_install("git", "ffmpeg", "libgl1", "libglib2.0-0")
     .pip_install_from_requirements(str(Path(__file__).with_name("requirements.txt")))
     .run_commands(f"pip install --no-deps git+https://github.com/facebookresearch/sam3@{SAM3_COMMIT}")
     .pip_install("fastapi[standard]==0.119.0")

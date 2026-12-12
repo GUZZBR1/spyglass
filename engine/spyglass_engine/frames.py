@@ -28,7 +28,7 @@ def collect(paths):
     found = []
     for path in map(Path, paths):
         if path.is_dir():
-            found += sorted(p for p in path.rglob("*") if p.is_file() and p.suffix.lower() in IMAGE_EXT | VIDEO_EXT)
+            found += sorted(p for p in path.rglob("*") if p.is_file() and not p.name.startswith(".") and p.suffix.lower() in IMAGE_EXT | VIDEO_EXT)
         elif path.is_file() and path.suffix.lower() in IMAGE_EXT | VIDEO_EXT:
             found.append(path)
         else:
@@ -73,10 +73,12 @@ def probe_video(path):
 
 
 def sample_times(duration, max_frames, interval=None):
-    """Uniformly spaced timestamps, at the centre of equal slices of the video."""
-    count = max_frames if interval is None else min(max_frames, max(1, int(duration / interval)))
-    step = duration / count if interval is None else interval
-    return [round(min(duration, (i + 0.5) * step), 3) for i in range(count)]
+    """Timestamps at the centre of equal slices. An interval that would not fit max_frames is widened, so the
+    whole video is covered rather than only its beginning."""
+    wanted = max_frames if interval is None else max(1, int(duration / interval))
+    count = min(max_frames, wanted)
+    step = interval if interval is not None and wanted <= max_frames and interval <= duration else duration / count
+    return [round((i + 0.5) * step, 3) for i in range(count)]
 
 
 def extract(video, seconds, target):

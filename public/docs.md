@@ -29,7 +29,8 @@ In CI, set `SPYGLASS_TOKEN` and `SPYGLASS_API=https://spyglass-api.reforma-ai-lu
 Web pages such as YouTube are not supported.
 
 Options for `estimate` and `annotate`: `--format coco|yolo|yolo-seg` (default coco), `--frames N` (most images
-from videos, default 100), `--interval SECONDS`, `--dedup DIFFERENCE`. `annotate` also takes `--output DIR`
+from videos, default 100), `--interval SECONDS`, `--dedup DIFFERENCE`. An interval too short for
+`--frames` is widened so the whole video is covered. `annotate` also takes `--output DIR`
 (default `./dataset`, must be empty) and `--no-wait`.
 
 `--json` prints one JSON object on stdout; progress goes to stderr.

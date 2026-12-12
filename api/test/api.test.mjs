@@ -29,11 +29,11 @@ const call = async (path, { token, method = "GET", json, body, headers = {} } = 
 
 async function account(name, credits) {
   const email = `${name}-${run}@example.com`;
-  const { data } = await call("/v1/admin/users", { method: "POST", token: vars.ADMIN_SECRET, json: { email } });
-  if (credits) await call("/v1/admin/grants", { method: "POST", token: vars.ADMIN_SECRET, json: { email, credits, ref: email } });
+  const { data } = await call("/v1/admin/invites", { method: "POST", token: vars.ADMIN_SECRET, json: { email, credits: credits ?? 0, ref: email } });
+  const invite = data.link.split("#")[1];
   const { data: device } = await call("/v1/auth/device", { method: "POST", headers: { "cf-connecting-ip": name + run } });
   assert.equal((await call("/v1/auth/token", { method: "POST", json: { device_code: device.device_code } })).status, 202);
-  await call("/activate", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", "cf-connecting-ip": name + run }, body: new URLSearchParams({ code: device.user_code, invite: data.invite }).toString() });
+  await call("/activate", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", "cf-connecting-ip": name + run }, body: new URLSearchParams({ code: device.user_code, invite }).toString() });
   const { data: login } = await call("/v1/auth/token", { method: "POST", json: { device_code: device.device_code } });
   assert.equal((await call("/v1/auth/token", { method: "POST", json: { device_code: device.device_code } })).status, 400, "a device code works once");
   return { token: login.token, email };
@@ -191,4 +191,11 @@ test("malformed requests are refused, not crashed on", async () => {
   for (const body of ["null", "[]", "nope", JSON.stringify({ files: [null], objects: ["a"] }), JSON.stringify({ files: [{ name: "a.jpg", size: 1 }], objects: "cat" })])
     assert.equal((await post(body)).status, 400, body);
   assert.equal((await call("/")).status, 200);
+});
+
+test("result files are not rate limited", async () => {
+  const { token } = await account("many", 1);
+  const statuses = new Set();
+  for (let i = 0; i < 620; i++) statuses.add((await call("/v1/jobs/job_none/result/a", { token })).status);
+  assert.deepEqual([...statuses], [404]);
 });
