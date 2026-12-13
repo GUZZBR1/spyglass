@@ -1,6 +1,15 @@
 # Benchmarks
 
-Spyglass has no published benchmark results yet. The repository has no measured runs of the full pipeline, so this page does not report speed, throughput or accuracy for Spyglass.
+Spyglass measured its labeling quality on COCO val2017 (50 images, fixed seed 42, ground-truth category prompts, 342 instances; methodology and raw result in `benchmarks/` in the repository):
+
+| Metric | Result |
+|---|---|
+| Instance recall at mask IoU ≥ 0.5 | 77.2% |
+| Mean mask IoU of matched instances | 0.82 |
+| Precision at IoU ≥ 0.5 | 66.7% |
+| Recall, small / medium / large objects | 67.5% / 81.3% / 84.9% |
+
+Small sample, and prompts were the correct categories, so this measures labeling given correct concepts — not end-to-end automatic discovery. Concept discovery on 25 of the images named 41.5% of the ground-truth categories (exact-string match; synonyms count as misses).
 
 ## What Spyglass records for each job
 
@@ -27,7 +36,7 @@ SAM 3 is the model Spyglass runs. Meta publishes its results on the SA-Co/Gold b
 | OWLv2* | 24.6 |
 | DINO-X | 21.3 |
 | Gemini 2.5 | 13.0 |
-| Spyglass | Not scored |
+| Spyglass | Not scored on SA-Co/Gold (COCO sample above) |
 
 The source marks OWLv2 with an asterisk. Read the SAM 3 README for the meaning and the conditions of each row.
 
