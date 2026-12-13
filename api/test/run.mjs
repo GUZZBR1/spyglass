@@ -11,6 +11,7 @@ const fixtureVars = {
   ADMIN_SECRET: secret(),
   RUNNER_SECRET: secret(),
   RUNNER_URL: "http://127.0.0.1:8788/",
+  DISCOVER_URL: "http://127.0.0.1:8788/",
   // Keep the integration test small while proving the same production rate-limiter path.
   RESULT_FILE_RATE_LIMIT: "3",
   DEVICE_POLL_RATE_LIMIT: "3",
@@ -52,11 +53,11 @@ try {
   if (database.status !== 0) throw new Error(`Could not prepare local D1 (exit ${database.status}).`);
 
   worker = spawn(process.execPath, [
-    join(root, "node_modules/wrangler/bin/wrangler.js"), "dev", "--ip", "127.0.0.1", "--port", "8787", "--env-file", varsPath,
+    join(root, "node_modules/wrangler/bin/wrangler.js"), "dev", "--local", "--ip", "127.0.0.1", "--port", "8787", "--env-file", varsPath,
   ], { cwd: root, stdio: "inherit" });
   await waitForWorker();
 
-  testsProcess = spawn(process.execPath, ["--test", "test/api.test.mjs"], {
+  testsProcess = spawn(process.execPath, ["--test", "test/api.test.mjs", "test/verify.test.mjs"], {
     cwd: root, stdio: "inherit", env: {
       ...process.env,
       TEST_ADMIN_SECRET: fixtureVars.ADMIN_SECRET,

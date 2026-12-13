@@ -1,0 +1,90 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { isAmbiguous, verifyConcepts } from "../src/verify.js";
+
+const frame = async () => new Uint8Array([1, 2, 3]);
+
+test("only category conflicts and body-part heads are ambiguous", () => {
+  assert.equal(isAmbiguous({ name: "cat", categories: { animal: 2 } }), false);
+  assert.equal(isAmbiguous({ name: "chicken wing", categories: { food: 1 } }), true);
+  assert.equal(isAmbiguous({ name: "glasses", categories: { physical_object: 1, clothing: 1 } }), true);
+  assert.equal(isAmbiguous({ name: "table", categories: { furniture: 1, physical_object: 1 } }), true);
+});
+
+test("verified-absent concepts drop, present stay verified, others untouched", async () => {
+  const calls = [];
+  const ai = {
+    run: async (model, input) => {
+      calls.push({ model, input });
+      const answers = {};
+      for (const [key, question] of Object.entries(input.questions))
+        answers[key] = { noul: question.instructions.includes("chicken wing") ? 0.008 : 0.93 };
+      return { answers };
+    },
+  };
+  const report = { concepts: [
+    { name: "cat", categories: { animal: 2 }, frames_seen: 2, frame_indices: [0] },
+    { name: "chicken wing", categories: { food: 1 }, frames_seen: 1, frame_indices: [0] },
+    { name: "glasses", categories: { physical_object: 1, clothing: 1 }, frames_seen: 1, frame_indices: [0] },
+  ] };
+  await verifyConcepts(ai, report, frame);
+  assert.deepEqual(report.concepts.map((c) => [c.name, c.verified]), [["cat", null], ["glasses", true]]);
+  assert.equal(calls.length, 1, "one Clef call groups the frame's ambiguous concepts");
+  assert.equal(calls[0].model, "@cf/cloudflare/clef-2");
+  assert.equal(calls[0].input.model, "clef-2");
+  assert.match(calls[0].input.images[0], /^data:image\/jpeg;base64,/);
+});
+
+test("no AI binding or a failing check keeps every concept, verified null", async () => {
+  const concepts = () => [{ name: "chicken wing", categories: { food: 1 }, frames_seen: 1, frame_indices: [0] }];
+  const noAi = { concepts: concepts() };
+  await verifyConcepts(undefined, noAi, frame);
+  assert.deepEqual(noAi.concepts.map((c) => c.verified), [null]);
+  const failing = { concepts: concepts() };
+  await verifyConcepts({ run: async () => { throw new Error("down"); } }, failing, frame);
+  assert.deepEqual(failing.concepts.map((c) => [c.name, c.verified]), [["chicken wing", null]]);
+});
+
+test("a negative on one frame checks the other candidate frames", async () => {
+  // Frame bytes encode the frame index; glasses are absent in frame 0, present in frame 1.
+  const readFrame = async (index) => new Uint8Array([index]);
+  const ai = {
+    run: async (model, input) => {
+      const frameIndex = Buffer.from(input.images[0].split(",")[1], "base64")[0];
+      const answers = {};
+      for (const key of Object.keys(input.questions))
+        answers[key] = { noul: frameIndex === 1 ? 0.93 : 0.008 };
+      return { answers };
+    },
+  };
+  const report = { concepts: [
+    { name: "glasses", categories: { physical_object: 1, clothing: 1 }, frames_seen: 2, frame_indices: [0, 1] },
+  ] };
+  await verifyConcepts(ai, report, readFrame);
+  assert.deepEqual(report.concepts.map((c) => [c.name, c.verified]), [["glasses", true]]);
+});
+
+test("absent in every associated frame drops; cap-truncated checks keep verified null", async () => {
+  const absentAi = {
+    run: async (model, input) => {
+      const answers = {};
+      for (const key of Object.keys(input.questions)) answers[key] = { noul: 0.008 };
+      return { answers };
+    },
+  };
+  const dropped = { concepts: [
+    { name: "glasses", categories: { physical_object: 1, clothing: 1 }, frames_seen: 2, frame_indices: [0, 1] },
+  ] };
+  await verifyConcepts(absentAi, dropped, frame);
+  assert.deepEqual(dropped.concepts, [], "checked absent everywhere it was claimed");
+
+  // Five candidate frames, cap is 3: three negatives cannot conclude absence.
+  let calls = 0;
+  const countingAi = { run: async (...args) => { calls += 1; return absentAi.run(...args); } };
+  const capped = { concepts: [
+    { name: "glasses", categories: { physical_object: 1, clothing: 1 }, frames_seen: 5, frame_indices: [0, 1, 2, 3, 4] },
+  ] };
+  await verifyConcepts(countingAi, capped, frame);
+  assert.deepEqual(capped.concepts.map((c) => [c.name, c.verified]), [["glasses", null]]);
+  assert.equal(calls, 3, "verification stays bounded at 3 frames per concept");
+});

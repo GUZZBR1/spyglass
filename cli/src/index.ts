@@ -88,7 +88,9 @@ async function request(path: string, init: RequestInit & { duplex?: "half" } = {
 const json = async <T>(path: string, data?: unknown, headers: Record<string, string> = {}, anonymous = false) =>
   (await request(path, data === undefined ? {} : { method: "POST", body: JSON.stringify(data), headers: { "content-type": "application/json", ...headers } }, anonymous)).json() as Promise<T>;
 
-type Job = { id: string; state: string; reserved: number; used: number | null; error: string | null; report: { images: number; objects: number; failures: unknown[] } | null };
+type Concept = { name: string; categories: Record<string, number>; frames_seen: number; example_phrases: string[]; verified: boolean | null };
+type Job = { id: string; state: string; reserved: number; used: number | null; error: string | null;
+  report: { images: number; objects: number; failures: unknown[]; kind?: string; sampled_frames?: number; concepts?: Concept[] } | null };
 
 const MAX_BYTES = 2 * 1024 ** 3;
 
@@ -150,11 +152,14 @@ const number = (value: string) => {
   if (!(Number(value) > 0)) throw new InvalidArgumentError("Expected a positive number.");
   return Number(value);
 };
-type Options = { objects: string; format: string; frames: number; dedup?: number; interval?: number; maxCredits?: number; output: string; wait: boolean };
+type Options = { objects: string; format: string; frames: number; dedup?: number; interval?: number; maxCredits?: number; output: string; wait: boolean; discoverFrames: number };
+const fileSpecs = (files: Awaited<ReturnType<typeof collect>>) => files.map(({ name, size }) => ({ name, size }));
 const settings = (files: Awaited<ReturnType<typeof collect>>, o: Options) => ({
-  files: files.map(({ name, size }) => ({ name, size })), objects: o.objects.split(",").map((s) => s.trim()).filter(Boolean),
+  files: fileSpecs(files), objects: o.objects.split(",").map((s) => s.trim()).filter(Boolean),
   format: o.format, frames: o.frames, dedup: o.dedup ?? null, interval: o.interval ?? null,
 });
+const discoverSettings = (files: Awaited<ReturnType<typeof collect>>, frames: number) =>
+  ({ kind: "discover", files: fileSpecs(files), frames });
 
 async function download(jobId: string, output: string) {
   const root = resolve(output);
@@ -247,53 +252,155 @@ program.command("credits").description("balance and recent ledger entries").acti
 
 const annotation = (command: Command) => command
   .argument("<input>", "image, video, directory, or direct link to a file")
-  .requiredOption("--objects <list>", "comma separated things to find")
+  .requiredOption("--objects <list>", "comma separated things to find, or auto to discover them")
   .option("--format <format>", "coco, yolo or yolo-seg", "coco")
   .option("--frames <n>", "most images to produce from videos", integer, 100)
+  .option("--discover-frames <n>", "sampled frames for --objects auto (1-20, 10 credits each)", integer, 20)
   .option("--interval <seconds>", "time between video frames", number)
   .option("--dedup <difference>", "drop near-identical video frames, e.g. 2", number);
 
+/** Create (or resume) a job, upload, start. The same key always resumes the same
+ *  job, so re-running a command never bills twice; a failed attempt is numbered
+ *  and the next run moves past it. */
+async function submit(config: object, files: Awaited<ReturnType<typeof collect>>, key: string, maxCredits: number) {
+  let job!: Job;
+  for (let attempt = 0; attempt < 50; attempt++) {
+    job = await json<Job>("/v1/jobs", { ...config, max_credits: maxCredits }, { "idempotency-key": attempt ? `${key}-${attempt}` : key });
+    if (job.state === "failed" || job.state === "cancelled") continue;
+    if (job.state !== "completed") break;
+    const gone = await request(`/v1/jobs/${job.id}/result`).then(() => false, (error) => { if (error.code === "expired") return true; throw error; });
+    if (!gone) break;
+    progress("results_expired", { job: job.id }, `${job.id}: its results were deleted; starting a new job, which uses credits again`);
+  }
+  if (job.state === "failed" || job.state === "cancelled") throw new CliError(job.error ?? `Job ${job.state}.`, 1, `job_${job.state}`, job.id);
+  progress("job_reserved", { job: job.id, max_credits: job.reserved }, `job ${job.id}: up to ${job.reserved} credits reserved`);
+  if (job.state === "uploading") {
+    for (const [i, file] of files.entries()) {
+      await upload(job.id, file);
+      progress("uploaded", { files: i + 1, total: files.length }, `uploaded ${i + 1}/${files.length}`);
+    }
+    job = await json<Job>(`/v1/jobs/${job.id}/start`, {});
+  }
+  if (job.state === "failed") throw new CliError(job.error ?? "Job failed.", 1, "job_failed", job.id);
+  return job;
+}
+const jobKey = (parts: unknown[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+const estimate = (config: object) => json<{ max_credits: number; balance: number; affordable: boolean }>("/v1/estimates", config);
+
+/** The discovery job a re-run would resume, if it already exists and is not a
+ *  dead attempt. Probing by idempotency key creates and charges nothing, so
+ *  the balance check for a fresh discovery never blocks resuming a paid one. */
+async function resumableJob(key: string): Promise<Job | null> {
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const { job } = await json<{ job: Job | null }>(
+      `/v1/jobs?request_key=${encodeURIComponent(attempt ? `${key}-${attempt}` : key)}`);
+    if (!job) return null;
+    if (job.state === "failed" || job.state === "cancelled") continue;
+    if (job.state === "completed") {
+      const gone = await request(`/v1/jobs/${job.id}/result`)
+        .then(() => false, (error) => { if (error.code === "expired") return true; throw error; });
+      if (gone) continue; // submit would start (and charge) a new attempt
+    }
+    return job;
+  }
+  return null;
+}
+
 annotation(program.command("estimate").description("most credits a job could use; uploads nothing")).action(async (input, o: Options) => {
-  const data = await json<{ max_credits: number; balance: number }>("/v1/estimates", settings(await collect(input), o));
+  const files = await collect(input);
+  if (o.objects.trim() === "auto") {
+    const [discover, annotate] = await Promise.all([
+      estimate(discoverSettings(files, o.discoverFrames)),
+      estimate({ ...settings(files, o), objects: ["object"] }), // price does not depend on the names
+    ]);
+    const total = discover.max_credits + annotate.max_credits;
+    return print(
+      { discover_max_credits: discover.max_credits, annotate_max_credits: annotate.max_credits, max_credits: total, balance: discover.balance, affordable: discover.balance >= total },
+      `Discovery up to ${discover.max_credits} + annotation up to ${annotate.max_credits} = ${total} credits. Balance: ${discover.balance}.`);
+  }
+  const data = await estimate(settings(files, o));
   print(data, `Up to ${data.max_credits} credits. Balance: ${data.balance}.`);
 });
 
-annotation(program.command("annotate").description("upload, process and download a dataset"))
+program.command("discover").description("name the objects in images or video, without labeling")
+  .argument("<input>", "image, video, directory, or direct link to a file")
+  .option("--frames <n>", "sampled frames to caption (1-20, 10 credits each)", integer, 20)
   .requiredOption("--max-credits <n>", "never spend more than this", integer)
-  .option("--output <dir>", "where to put the dataset", "./dataset")
   .option("--no-wait", "return the job id without waiting")
+  .action(async (input, o: { frames: number; maxCredits: number; wait: boolean }) => {
+    const files = await collect(input);
+    const config = discoverSettings(files, o.frames);
+    const key = jobKey([config, files.map((f) => [f.source, f.mtime]), o.maxCredits]);
+    const job = await submit(config, files, key, o.maxCredits);
+    if (!o.wait) return print(job, job.id);
+    const done = await follow(job.id);
+    const concepts = done.report?.concepts ?? [];
+    const summary = { ...done, concepts, credits_used: done.used };
+    print(summary, concepts.length
+      ? concepts.map((c) => `${c.name}  (${Object.keys(c.categories).join("/") || "uncategorized"}, seen in ${c.frames_seen} frame(s)${c.verified ? ", verified" : ""})`).join("\n") +
+        `\nUsed ${done.used} credits.`
+      : `No concepts discovered. Used ${done.used} credits.`);
+  });
+
+annotation(program.command("annotate").description("upload, process and download a dataset"))
+  .requiredOption("--max-credits <n>", "never spend more than this, discovery included", integer)
+  .option("--output <dir>", "where to put the dataset", "./dataset")
+  .option("--no-wait", "return the job id without waiting (discovery still runs first for --objects auto)")
   .action(async (input, o: Options) => {
     const started = Date.now();
     if ((await readdir(o.output).catch(() => [])).length) throw new CliError(`Output directory is not empty: ${o.output}`, 2, "output_not_empty");
     const files = await collect(input);
-    const config = settings(files, o);
+    let objects = o.objects;
+    let budget = o.maxCredits!;
+    let discovered: Concept[] | undefined;
+    if (o.objects.trim() === "auto") {
+      const [discoverEst, annotateEst] = await Promise.all([
+        estimate(discoverSettings(files, o.discoverFrames)),
+        estimate({ ...settings(files, o), objects: ["object"] }),
+      ]);
+      if (discoverEst.max_credits + annotateEst.max_credits > budget)
+        throw new CliError(
+          `Discovery (up to ${discoverEst.max_credits}) + annotation (up to ${annotateEst.max_credits}) exceeds --max-credits ${budget}. Nothing was charged.`,
+          4, "over_max_cost");
+      const config = discoverSettings(files, o.discoverFrames);
+      const key = jobKey([config, files.map((f) => [f.source, f.mtime]), "auto", budget]);
+      // A fresh discovery is charged before annotation is reserved, so the
+      // balance must cover both legs upfront or the user pays for discovery
+      // and gets no dataset. Resuming an existing discovery is exempt: that
+      // leg is already paid/reserved, only annotation needs balance.
+      if (!(await resumableJob(key))
+          && discoverEst.balance < discoverEst.max_credits + annotateEst.max_credits)
+        throw new CliError(
+          `Discovery (up to ${discoverEst.max_credits}) + annotation (up to ${annotateEst.max_credits}) needs `
+          + `${discoverEst.max_credits + annotateEst.max_credits} credits but the balance is ${discoverEst.balance}. Nothing was charged.`,
+          4, "insufficient_credits");
+      const discoverJob = await submit(config, files, key, discoverEst.max_credits);
+      const done = await follow(discoverJob.id);
+      discovered = (done.report?.concepts ?? [])
+        .filter((c) => c.verified !== false)
+        .sort((a, b) => b.frames_seen - a.frames_seen)
+        .slice(0, 10);
+      if (!discovered.length)
+        throw new CliError("Discovery found no concepts to annotate. Nothing beyond discovery was charged.", 1, "no_concepts", done.id);
+      objects = discovered.map((c) => c.name).join(",");
+      budget -= done.used ?? discoverEst.max_credits;
+      progress("discovered", { job: done.id, objects: discovered.map((c) => c.name), credits_used: done.used },
+        `discovered: ${objects} (${done.used} credits)`);
+      if (annotateEst.max_credits > budget)
+        throw new CliError(
+          `Annotation can use ${annotateEst.max_credits} credits but only ${budget} remain of --max-credits ${o.maxCredits}. Stopping before annotation.`,
+          4, "over_max_cost", done.id);
+    }
+    const config = settings(files, { ...o, objects });
     // The same command on the same files resumes the same job; it is never billed twice. --output marks a new run.
-    const key = createHash("sha256").update(JSON.stringify([config, files.map((f) => [f.source, f.mtime]), resolve(o.output), o.maxCredits])).digest("hex");
-    // Attempts are numbered, so running again finds the latest one instead of starting another each time.
-    let job!: Job;
-    for (let attempt = 0; attempt < 50; attempt++) {
-      job = await json<Job>("/v1/jobs", { ...config, max_credits: o.maxCredits }, { "idempotency-key": attempt ? `${key}-${attempt}` : key });
-      if (job.state === "failed" || job.state === "cancelled") continue;
-      if (job.state !== "completed") break;
-      const gone = await request(`/v1/jobs/${job.id}/result`).then(() => false, (error) => { if (error.code === "expired") return true; throw error; });
-      if (!gone) break;
-      progress("results_expired", { job: job.id }, `${job.id}: its results were deleted; starting a new job, which uses credits again`);
-    }
-    if (job.state === "failed" || job.state === "cancelled") throw new CliError(job.error ?? `Job ${job.state}.`, 1, `job_${job.state}`, job.id);
-    progress("job_reserved", { job: job.id, max_credits: job.reserved }, `job ${job.id}: up to ${job.reserved} credits reserved`);
-    if (job.state === "uploading") {
-      for (const [i, file] of files.entries()) {
-        await upload(job.id, file);
-        progress("uploaded", { files: i + 1, total: files.length }, `uploaded ${i + 1}/${files.length}`);
-      }
-      job = await json<Job>(`/v1/jobs/${job.id}/start`, {});
-    }
-    if (job.state === "failed") throw new CliError(job.error ?? "Job failed.", 1, "job_failed", job.id);
-    if (!o.wait) return print(job, job.id);
+    const key = jobKey([config, files.map((f) => [f.source, f.mtime]), resolve(o.output), o.maxCredits]);
+    const job = await submit(config, files, key, budget);
+    if (!o.wait) return print(discovered ? { ...job, discovered_objects: discovered.map((c) => c.name) } : job, job.id);
     const done = await follow(job.id);
     const output = await download(done.id, o.output);
     const partial = done.report!.failures.length;
-    const summary = { ...done, output, credits_used: done.used, elapsed_seconds: Math.round((Date.now() - started) / 1000) };
+    const summary = { ...done, output, credits_used: done.used, ...(discovered && { discovered_objects: discovered.map((c) => c.name) }),
+      elapsed_seconds: Math.round((Date.now() - started) / 1000) };
     print(summary, `${done.report!.images} images, ${done.report!.objects} objects in ${output}. Used ${done.used} credits in ${summary.elapsed_seconds}s.${partial ? ` ${partial} inputs failed; see report.json.` : ""}`);
     if (partial) process.exitCode = 1;
   });

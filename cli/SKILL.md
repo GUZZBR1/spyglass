@@ -20,8 +20,11 @@ with numbers attached.
 - File and folder names of the media itself.
 
 Object names are short noun phrases (`hand`, `screwdriver`, `red car`). If the context names
-them, use them. Only if nothing in the project or conversation says what to label, propose the
-most plausible set from the media names and confirm that one point; never present a form.
+them, use them. If nothing in the project or conversation says what to label, do not ask:
+discovery names them. `spyglass discover <input> --max-credits <approved-max> --json` captions up
+to 20 sampled frames (10 credits each) and returns concepts with categories and frame counts;
+`spyglass annotate <input> --objects auto ...` runs discovery and then labels the top concepts
+within the same `--max-credits`. Pick from the discovered list yourself; never present a form.
 
 Format: Spyglass exports only `coco`, `yolo` and `yolo-seg`. Within those, the project's
 existing format wins over any default — `yolo-seg` if it trains YOLO segmentation, `yolo` for
@@ -45,7 +48,8 @@ labels to the project's IDs, then verify the IDs in the final dataset.
 `spyglass join "<link>"`. Without a link they cannot use Spyglass; do not invent one.
 
 `spyglass estimate <input> --objects "a,b" --format <project-format> --frames <frame-cap> --json` uploads nothing and
-returns the most credits the job can use. Run it before talking about cost, so the number you
+returns the most credits the job can use. With `--objects auto` it returns the discovery maximum,
+the annotation maximum and the total; present the total. Run it before talking about cost, so the number you
 present is real. Whatever sampling you choose here — `--frames`, and `--interval` or `--dedup`
 when you use them, and the `--format` — repeat exactly in the annotate command; the CLI
 defaults differ per run, and an estimate without the format does not validate it.

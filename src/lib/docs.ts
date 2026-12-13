@@ -11,6 +11,7 @@ const LIST: { slug: string; group: string }[] = [
   { slug: "object-extraction", group: "Core features" },
   { slug: "image-segmentation", group: "Core features" },
   { slug: "automatic-labeling", group: "Core features" },
+  { slug: "object-discovery", group: "Core features" },
   { slug: "dataset-generation", group: "Core features" },
   { slug: "batch-processing", group: "Core features" },
   { slug: "export-formats", group: "Core features" },
