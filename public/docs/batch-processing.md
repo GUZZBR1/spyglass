@@ -8,7 +8,7 @@ A job takes one of these:
 
 - One image or one video.
 - A folder. Spyglass reads the media files in that folder. It does not read subfolders or hidden files.
-- A direct link to a media file, such as `https://example.com/clip.mp4`. Your machine downloads the file, then uploads it. The link must point at the file itself, not at a web page.
+- A direct link to a media file, such as `https://example.com/clip.mp4`. Your machine downloads the file, then uploads it. The link must point at the file itself, not at a web page. Links and redirects must resolve to public hosts; local/private network addresses and HTTPS-to-HTTP redirects are rejected.
 
 ```bash
 spyglass annotate ./footage --objects "hand" --max-credits 500
@@ -56,7 +56,7 @@ spyglass download job_9b03e2 --output ./dataset
 
 ## Results are kept for 24 hours
 
-Results are deleted 24 hours after the job completes. After that, `download` fails with `expired`. Download the dataset within that time.
+Finished job metadata and result files are removed after about 24 hours; the credit ledger is retained for billing history. After that, `download` fails with `expired`. Download the dataset within that time.
 
 ## Stopped jobs
 

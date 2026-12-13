@@ -20,7 +20,7 @@ Not yet. Each frame is labeled on its own. See [Known limitations](/docs/known-l
 
 ## What happens to my files?
 
-Files go to private storage and are processed on GPUs. Inputs are deleted after processing. Results are deleted 24 hours after the job completes. Your files are not used to train models.
+Files go to private storage and are processed on GPUs. Inputs are deleted after processing. Finished job metadata and result files are removed after about 24 hours; the credit ledger is retained for billing history. Your files are not used to train models.
 
 ## Can I send medical video?
 
