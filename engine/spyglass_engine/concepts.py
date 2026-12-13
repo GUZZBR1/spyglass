@@ -49,6 +49,12 @@ _S_VERBS = {"sits", "stands", "lies", "rests", "sleeps", "wears", "holds",
             "hangs", "jumps", "runs", "walks", "looks"}
 # The ones common enough as plural nouns to need a singular subject.
 _NOUN_LIKE_S_VERBS = {"stands", "rests"}
+# Subjects that stand and rest; a microphone does neither.
+_ANIMATE = {"man", "woman", "boy", "girl", "person", "people", "child", "dog",
+            "cat", "bird", "horse", "cow", "sheep", "goat", "pig", "bear"}
+_COLLECTIONS = {"set", "row", "group", "pair", "bunch", "collection", "series"}
+# Compounds where "down" is the noun, not a direction.
+_DOWN_NOUNS = {"goose", "eider"}
 _SINGULAR_SUBJECT = {"a", "an", "the", "this", "that", "another"}
 _PLURAL_LEADS = {"two", "three", "four", "five", "several", "numerous", "many", "some"}
 # How something is done after an action ("jumping high"); part of the name
@@ -127,11 +133,11 @@ def _is_action(tokens: list[str], i: int) -> bool:
     if not after_noun or tokens[0] in _PLURAL_LEADS:
         return False
     if following is None and "of" in tokens:
-        # "a set of ski jumps" ends in a noun.
-        return False
+        # "a set of ski jumps" ends in a noun; "one of the dogs sleeps" does not.
+        return not any(word in _COLLECTIONS for word in tokens[:tokens.index("of")])
     if token in _NOUN_LIKE_S_VERBS:
-        # "the microphone stands" is plural; only a/an/this/that mark singular.
-        return tokens[0] in _SINGULAR_SUBJECT - {"the"}
+        # "the microphone stands" is plural; "the man stands" is a verb.
+        return tokens[0] in _SINGULAR_SUBJECT - {"the"} or tokens[i - 1] in _ANIMATE
     return True
 
 
@@ -141,7 +147,7 @@ def _without_actions(tokens: list[str]) -> list[str]:
     for i, token in enumerate(tokens):
         previous = next((t for t in reversed(result) if t != "very"), None)
         following = tokens[i + 1] if i + 1 < len(tokens) else None
-        adverb = token in _ADVERBS and (previous in _VERBS | {"is", "are"}
+        adverb = token in _ADVERBS and previous not in _DOWN_NOUNS and (previous in _VERBS | {"is", "are"}
                                         or (previous is not None and not _is_filler(previous)
                                             and following in _TAIL_PREPS | _OTHER_PREPS))
         result.append("is" if adverb or _is_action(tokens, i) else token)  # "is" is filler
