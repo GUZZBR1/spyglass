@@ -229,22 +229,26 @@ test("the admin page needs the password and a double click grants once", async (
   assert.equal(await balance(login.data.token), 7);
 });
 
-test("the join page script runs and its examples fit the default invite", async () => {
+test("the join page is one onboard-your-agent pill that copies the prompt", async () => {
   const page = await (await fetch(API + "/join")).text();
-  assert.match(page, /--discover-frames 5 --frames 50 --max-credits 100/);
-  assert.match(page, /spyglass discover \.\/video\.mp4 --frames 5 --max-credits 50/);
+  assert.match(page, /Onboard your agent/);
+  assert.doesNotMatch(page, /Prefer the terminal|Install the CLI|Try it on your video/);
   const script = page.match(/<script>([\s\S]*?)<\/script>/)[1];
   const elements = {};
   const el = (id) => elements[id] ??= { id, textContent: "", hidden: false, dataset: {} };
   const code = "inv_" + "a".repeat(32);
+  let copied = "";
   vm.runInNewContext(script, {
     location: { hash: "#" + code, href: API + "/join#" + code },
-    document: { getElementById: el, querySelectorAll: () => [] },
-    navigator: { clipboard: { writeText: async () => {} } },
+    document: { getElementById: el },
+    navigator: { clipboard: { writeText: async (text) => { copied = text; } } },
+    setTimeout: () => {},
   });
-  assert.match(elements.agent.textContent, /spyglass join "/);
-  assert.match(elements.agent.textContent, /--discover-frames 5 --frames 50 --max-credits 100/);
-  assert.match(elements.join.textContent, /spyglass join "/);
+  await elements.onboard.onclick();
+  assert.match(copied, /npm install -g @spyglass-ai\/cli/);
+  assert.match(copied, /spyglass join "/);
+  assert.match(copied, /--objects auto --discover-frames 5 --frames 50 --max-credits 100/);
+  assert.match(elements["onboard-label"].textContent, /Copied/);
   assert.equal(elements.bad, undefined, "valid link must not show the incomplete message");
 });
 
