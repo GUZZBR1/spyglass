@@ -256,7 +256,7 @@ def test_single_pass_keeps_every_selected_frame_on_any_clock(tmp_path, name, rat
     from spyglass_engine import frames
     video = tmp_path / name
     numbered_video(video, 40 if name == "burst.mp4" else 12, rate, *options)
-    starts, avi = frames.frame_times(video, frames.probe_video(video)[1])
+    starts, avi, _ = frames.frame_times(video, frames.probe_video(video)[1])
     targets = [tmp_path / f"00000_{i:06d}.jpg" for i in range(6)]
     wanted = list(range(6)) if avi else starts[:6]
     assert frames._extract_single_pass(video, wanted, targets, 60.0, avi)
@@ -276,3 +276,26 @@ def test_only_the_span_with_pictures_is_sampled(tmp_path, delay):
         assert failures == [] and len(selected) == 10
         assert [number_of(path) for path, *_ in selected] == [3 + 6 * i for i in range(10)]
         assert [seconds for *_, seconds in selected] == [round(delay + 0.1 + 0.2 * i, 3) for i in range(10)]
+
+
+def test_every_frame_of_a_short_video_can_be_sampled(tmp_path):
+    # The last timestamp prints as 0.983333, so a length rebuilt from it falls just short of one second.
+    from spyglass_engine import frames
+    video = tmp_path / "sixty.mp4"
+    numbered_video(video, 60, "60")
+    selected, failures, _, workdir = frames.select([video], 100)
+    with workdir:
+        assert failures == [] and [number_of(path) for path, *_ in selected] == list(range(60))
+
+
+@pytest.mark.parametrize("name", ["held.mp4", "held.mkv", "held.webm"])
+def test_a_last_frame_held_on_screen_is_sampled(tmp_path, name):
+    # Sixty frames in two seconds, then one that stays for a whole second.
+    from spyglass_engine import frames
+    source, video = tmp_path / ("source" + name[4:]), tmp_path / name
+    numbered_video(source, 61, "30", *(["-c:v", "libvpx"] if name.endswith("webm") else ["-bf", "0"]))
+    subprocess.run(["ffmpeg", "-v", "error", "-i", str(source), "-c", "copy",
+                    "-bsf:v", "setts=duration='if(gte(PTS*TB,1.999),1/TB,DURATION)'", str(video)], check=True)
+    selected, failures, _, workdir = frames.select([video], 100, interval=1)
+    with workdir:
+        assert failures == [] and [number_of(path) for path, *_ in selected] == [15, 45, 60]

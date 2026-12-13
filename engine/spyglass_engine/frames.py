@@ -102,27 +102,42 @@ def extract(video, seconds, target):
 
 
 def frame_times(video, fps):
-    """(presentation time of every frame in order, on the clock of ffmpeg's -ss and select; is it AVI).
+    """(presentation time of every frame in order, on the clock of ffmpeg's -ss and select; is it AVI;
+    when the last frame leaves the screen).
 
     Read from the packets, so nothing is decoded. AVI stores only decoding times. Sorted, they are still the
     times at which the frames are shown, including the slots a recorder left empty when it dropped frames.
     """
     result = subprocess.run(
         ["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", CONTAINERS, "-select_streams", STREAM,
-         "-show_entries", "packet=pts_time,dts_time,flags:format=start_time,format_name", "-of", "json", str(video.resolve())],
+         "-show_entries", "packet=pts_time,dts_time,duration_time,flags:stream=start_time,duration:stream_tags=DURATION"\
+         ":format=start_time,format_name", "-of", "json", str(video.resolve())],
         capture_output=True, text=True, timeout=600)
     try:
         data = json.loads(result.stdout)
         avi = data["format"]["format_name"] == "avi"
         clock = "dts_time" if avi else "pts_time"
-        times = sorted(float(p[clock]) for p in data["packets"]
-                       if clock in p and "D" not in p.get("flags", ""))  # D: decoded but never shown
+        packets = sorted((float(p[clock]), float(p.get("duration_time", 0))) for p in data["packets"]
+                         if clock in p and "D" not in p.get("flags", ""))  # D: decoded but never shown
+        times = [t for t, _ in packets]
         start = times[0] if avi and times else float(data["format"].get("start_time", 0))
     except (ValueError, KeyError) as error:
         raise InputError(f"unreadable video: {result.stderr.strip()[:200]}") from error
     if not times:
         raise InputError("unreadable video: no frame timestamps")
-    return [t - start for t in times], avi
+    # A last frame can stay up far longer than the others. Its packet or the stream says for how long, and
+    # which of the two is filled in depends on the container.
+    end = times[-1] + (packets[-1][1] or 1 / fps)
+    stream = (data.get("streams") or [{}])[0]
+    try:
+        if "duration" in stream:
+            end = max(end, float(stream.get("start_time", 0)) + float(stream["duration"]))
+        else:  # Matroska: a tag like 00:00:03.000000000
+            hours, minutes, seconds = stream["tags"]["DURATION"].split(":")
+            end = max(end, int(hours) * 3600 + int(minutes) * 60 + float(seconds))
+    except (KeyError, ValueError):
+        pass
+    return [t - start for t in times], avi, end - start
 
 
 def shown_at(frames, seconds):
@@ -190,7 +205,7 @@ def extract_frames(video, times, targets, duration, fps):
     172.7 s for one seek per frame and 37.2 s for 16 parallel seeks. AVI never seeks, because
     seeking in it can land on the wrong frame: if its decode pass fails, the frames are reported failed.
     """
-    frames, avi = frame_times(video, fps)
+    frames, avi, _ = frame_times(video, fps)
     starts = [shown_at(frames, seconds) for seconds in times]
     if avi or (len(times) >= 8 and duration * fps <= 200 * len(times)):
         wanted = [bisect_right(frames, start) - 1 for start in starts] if avi else starts
@@ -242,11 +257,11 @@ def select(paths, max_frames, interval=None, dedup=None):
             duration, fps = probe_video(source)
             # Sample only the span that has pictures: audio can start earlier or run longer than the video, and
             # samples out there would be copies of the first or last frame.
-            shown, _ = frame_times(source, fps)
+            shown, _, end = frame_times(source, fps)
             start = max(0, shown[0])
-            duration = min(duration - start, shown[-1] - start + 1 / fps)
+            duration = round(min(duration, end) - start, 4)  # timestamps are printed rounded: 0.999999 is 1
             # Never ask for more frames than the video has: the extra ones would be copies, and be charged.
-            wanted = min(per_video, max_frames - len(frames), max(1, int(duration * fps + 1e-6)))
+            wanted = min(per_video, max_frames - len(frames), len(shown))
             times = [round(start + t, 3) for t in sample_times(duration, wanted, interval)]
             targets = [Path(workdir.name) / f"{source_index:05d}_{i:06d}.jpg" for i in range(len(times))]
             extracted = extract_frames(source, times, targets, start + duration, fps)
