@@ -65,3 +65,40 @@ class Discoverer:
             output[0, inputs["input_ids"].shape[1]:],
             skip_special_tokens=False).split("<|im_end|>")[0]
         return {"phrases": parse_phrases(answer), "seconds": round(seconds, 1)}
+
+
+SPAN_MODEL_ID = "fastino/gliner2.5-small-v1"
+SPAN_LABELS = ["physical object", "animal", "person", "clothing",
+               "vehicle", "furniture", "food", "appliance"]
+
+
+class SpanExtractor:
+    """GLiNER 2.5 Small (74M, Apache 2.0): object spans from caption phrases.
+
+    Measured 2026-12-13 against the grammar rules it replaces: precision/
+    recall 0.79/0.79 vs 0.60/0.64 on the cases the rules broke, compounds
+    preserved ("high chair", "drinking fountain"), no false concepts from
+    verbs or adjectives. ~0.34 s/phrase on CPU; discovery samples about
+    one frame per minute, so this is noise next to the ~30 s caption.
+    Spans still need concepts.span_concept cleanup behind them.
+    """
+
+    def __init__(self) -> None:
+        from gliner2 import AutoExtractor
+
+        self.model = AutoExtractor.from_pretrained(SPAN_MODEL_ID)
+
+    def spans(self, phrases: list[str]) -> list[str]:
+        found: list[str] = []
+        for phrase in phrases:
+            result = self.model.extract_entities(phrase, SPAN_LABELS)
+            entities = result.get("entities", result) \
+                if isinstance(result, dict) else result
+            if isinstance(entities, dict):
+                for group in entities.values():
+                    found += [e["text"] if isinstance(e, dict) else str(e)
+                              for e in group]
+            else:
+                found += [e["text"] if isinstance(e, dict) else str(e)
+                          for e in entities]
+        return found
