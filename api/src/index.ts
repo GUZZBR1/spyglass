@@ -287,7 +287,7 @@ a{color:var(--accent)}
 <section class="step"><div class="n">3</div><div><h2>Try it on your video</h2>
 <p>No need to name the objects — Spyglass discovers them, then labels the dataset.</p>
 <div class="cmd"><code id="try">spyglass annotate ./video.mp4 --objects auto --discover-frames 5 --frames 50 --max-credits 100</code><button class="copy" data-copy="try">Copy</button></div>
-<p>Just want to see what it finds first? <code>spyglass discover ./video.mp4 --frames 5 --max-credits 50</code></p></div></section>
+<p>Prefer to preview first? That is an alternative, not a first step: <code>spyglass discover ./video.mp4 --frames 5 --max-credits 50</code>, then annotate with the names it found — <code>spyglass annotate ./video.mp4 --objects "name1,name2" --frames 50 --max-credits 50</code> — so discovery is not paid twice.</p></div></section>
 </div>
 <p class="bad" id="bad" hidden>This link is incomplete. Ask for a new one.</p>
 <p class="note">This link is yours; do not share it.</p>
