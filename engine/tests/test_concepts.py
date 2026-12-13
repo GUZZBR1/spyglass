@@ -190,3 +190,19 @@ def test_span_aggregate_compound_wins_over_bare():
     names = [c.name for c in aggregate_span_discoveries(
         [["stove", "black stove top", "cat", "tabby cat", "fire truck", "truck"]])]
     assert names == ["cat", "fire truck", "stove top", "truck"]
+
+
+def test_span_cleanup_ing_nouns_and_quantities():
+    assert span_concept("building") == "building"
+    assert span_concept("ring") == "ring"
+    assert span_concept("sleeping") is None
+    assert span_concept("a bunch of bananas") == "banana"
+    assert span_concept("a piece of dough") == "dough"
+    assert span_concept("a bowl of food") == "bowl"
+
+
+def test_span_aggregation_keeps_distinct_compound_heads():
+    concepts = aggregate_span_discoveries([["coffee", "coffee table"]])
+    assert {c.name for c in concepts} == {"coffee", "coffee table"}
+    concepts = aggregate_span_discoveries([["stove", "stove top", "truck", "fire truck"]])
+    assert {c.name for c in concepts} == {"stove top", "truck", "fire truck"}

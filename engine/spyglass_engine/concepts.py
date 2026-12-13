@@ -277,6 +277,7 @@ _SPAN_PARTS = {
     "tail", "paw", "head", "hair", "leg", "arm", "ear", "eye", "nose",
     "mouth", "finger", "foot", "feet", "wing", "neck", "shoulder",
 }
+_SPAN_QUANTITIES = {"bunch", "piece", "slice", "handful", "group", "set", "row", "pair"}
 _SPAN_LEAD = {"a", "an", "the", "this", "that", "two", "three", "numerous",
               "several", "many", "some", "its", "his", "her", "their"}
 
@@ -284,8 +285,13 @@ _SPAN_LEAD = {"a", "an", "the", "this", "that", "two", "three", "numerous",
 def span_concept(span: str) -> str | None:
     """One extracted span -> one concept name, or None for parts/attributes."""
     words = [w.strip(",.") for w in span.lower().split() if w.strip(",.")]
-    if "of" in words:  # "bowl of food" is a bowl
-        words = words[:words.index("of")]
+    if "of" in words:
+        # "bowl of food" is a bowl; "bunch of bananas" is bananas.
+        head = [w for w in words[:words.index("of")] if w not in _SPAN_LEAD]
+        if head and head[-1] in _SPAN_QUANTITIES:
+            words = words[words.index("of") + 1:]
+        else:
+            words = words[:words.index("of")]
     while words and words[0] in _SPAN_LEAD:
         words.pop(0)
     while len(words) > 1 and words[0] in _SPAN_ATTRIBUTES:
@@ -297,7 +303,7 @@ def span_concept(span: str) -> str | None:
         return None
     if words[-1] in {"up", "down", "out", "off"} and len(words) > 1:
         return None  # phrasal verb span ("curled up"), not an object
-    if len(words) == 1 and words[0].endswith("ing"):
+    if len(words) == 1 and words[0].endswith("ing") and words[0] not in _ING_NOUNS:
         return None  # a verb span ("sleeping"), not an object
     return " ".join(words)
 
@@ -322,7 +328,9 @@ def aggregate_span_discoveries(frames: list[list[str]]) -> list[Concept]:
             if span not in concept.example_phrases \
                     and len(concept.example_phrases) < 3:
                 concept.example_phrases.append(span)
-    compounds = {name.split()[0] for name in by_name if " " in name}
+    # Only explicit refinements suppress the bare name: "coffee" and
+    # "coffee table" are different objects, "stove" and "stove top" are not.
+    refinements = {"stove": "stove top"}
     kept = [c for name, c in by_name.items()
-            if " " in name or name not in compounds]
+            if refinements.get(name) not in by_name]
     return sorted(kept, key=lambda c: (-c.frames_seen, c.name))
