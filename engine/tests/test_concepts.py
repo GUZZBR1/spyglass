@@ -138,6 +138,11 @@ def test_two_objects_in_one_phrase():
     # "high"/"down" before a location is not part of the name.
     ("a bird high on a branch", ["bird"]),
     ("a dog down on the ground", ["dog"]),
+    ("the man stands beside a car", ["man"]),
+    ("the cat rests on a couch", ["cat"]),
+    ("the microphone stands on a stage", ["microphone stand"]),
+    ("one of the dogs sleeps", ["dog"]),
+    ("some goose down on a table", ["goose down"]),
     ("a man stands near a car", ["man"]),
     ("an office building", ["office building"]),
     ("a swimming pool", ["swimming pool"]),
