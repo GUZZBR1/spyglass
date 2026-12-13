@@ -9,7 +9,7 @@ spyglass estimate ./video.mp4 --objects "hand,screwdriver" --frames 200
 spyglass annotate ./video.mp4 --objects "hand,screwdriver" --frames 200 --format yolo-seg --max-credits 200 --output ./dataset
 ```
 
-`--max-credits` is required: a job never uses more. 1 credit = 1 image. `--json` prints one JSON object on stdout.
+`--max-credits` is required: a job never uses more. 1 credit = 1 image. Output is JSON automatically when piped (`--json` forces it, `--no-json` forces text); progress is JSON Lines on stderr, and errors include a `hint` and the `next` command. `spyglass limits` and `spyglass doctor` orient an agent in one call.
 Without a browser (CI), set `SPYGLASS_TOKEN` and `SPYGLASS_API`.
 
 Exit codes: 0 ok, 1 failed, 2 bad usage, 3 not logged in, 4 over budget or no credits, 5 still running.

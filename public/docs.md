@@ -19,6 +19,8 @@ In CI, set `SPYGLASS_TOKEN` and `SPYGLASS_API=https://spyglass-api.reforma-ai-lu
 | `join <link>` | Signs this machine in with an invite link |
 | `whoami`, `logout` | Show or revoke the sign in |
 | `credits` | Balance and recent ledger entries |
+| `limits` | Balance and active jobs in one call |
+| `doctor` | Version, API reachability and login check |
 | `estimate <input> --objects a,b` | Most credits a job could use. Uploads nothing |
 | `annotate <input> --objects a,b --max-credits N` | Uploads, processes, downloads |
 | `jobs`, `status <job>` | List or check jobs |
@@ -34,7 +36,7 @@ from videos, default 100), `--interval SECONDS`, `--dedup DIFFERENCE`. An interv
 images than it has frames. `annotate` also takes `--output DIR`
 (default `./dataset`, must be empty) and `--no-wait`.
 
-`--json` prints one JSON object on stdout; progress goes to stderr.
+Output is JSON automatically when stdout is not a terminal (agents and scripts never get human text); `--json` forces it, `--no-json` forces text. Results are one JSON object on stdout; progress is JSON Lines on stderr. Errors carry `code`, `message`, `hint` and the `next` command to run.
 Exit codes: 0 ok, 1 failed, 2 bad usage, 3 not signed in, 4 over budget or no credits, 5 still running.
 Running the same `annotate` again resumes the same job instead of paying twice.
 

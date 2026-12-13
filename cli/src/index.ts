@@ -1,5 +1,8 @@
 #!/usr/bin/env node
-/** stdout carries results only; progress goes to stderr. Exit: 0 ok, 1 failed, 2 usage, 3 auth, 4 cost, 5 not finished. */
+/** stdout carries results only; progress goes to stderr. JSON is automatic when stdout is not a TTY
+ *  (agents and scripts never get human text); --no-json forces text. In JSON mode progress is JSON
+ *  Lines on stderr and errors are one JSON object on stdout with code, hint and next command.
+ *  Exit: 0 ok, 1 failed, 2 usage, 3 auth, 4 cost, 5 not finished. */
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, createWriteStream, rmSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
@@ -13,8 +16,28 @@ const CONFIG = join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "
 const MEDIA = /\.(jpe?g|png|webp|bmp|mp4|mov|mkv|webm|avi)$/i;
 const program = new Command();
 
+const HINTS: Record<string, { hint: string; next?: string }> = {
+  not_authenticated: { hint: "No valid token for this API.", next: "spyglass join <invite link>" },
+  bad_invite: { hint: "The invite link is invalid, expired or already used; ask for a new one." },
+  insufficient_credits: { hint: "Balance is below the job maximum. Lower --frames or ask for more credits.", next: "spyglass credits" },
+  over_max_cost: { hint: "The job would exceed --max-credits. Re-estimate, then raise the cap only with the user's approval.", next: "spyglass estimate <input> --objects <list>" },
+  limit_reached: { hint: "A daily/monthly or concurrency limit is full; nothing was charged.", next: "spyglass limits" },
+  rate_limited: { hint: "Too many requests; wait and retry. Nothing was charged." },
+  still_running: { hint: "The job is still running; do not start a duplicate.", next: "spyglass download <job>" },
+  expired: { hint: "Results are deleted about 24 hours after a job ends; re-running uses credits again." },
+  not_ready: { hint: "The job has not finished yet.", next: "spyglass status <job>" },
+  output_not_empty: { hint: "Pick an empty or new --output directory; existing files are never overwritten." },
+  bad_input: { hint: "Supported: jpg/png/webp/bmp images, mp4/mov/mkv/webm/avi videos, a folder of them, or a direct file link." },
+  network: { hint: "Check connectivity and the API address.", next: "spyglass doctor" },
+  no_api: { hint: "Pass --api <url>, set SPYGLASS_API, or log in with an invite link.", next: "spyglass join <invite link>" },
+};
 class CliError extends Error {
-  constructor(message: string, public exit = 1, public code = "error", public job?: string) { super(message); }
+  hint?: string; next?: string;
+  constructor(message: string, public exit = 1, public code = "error", public job?: string) {
+    super(message);
+    const known = HINTS[code];
+    if (known) { this.hint = known.hint; this.next = known.next?.replace("<job>", job ?? "<job>"); }
+  }
 }
 
 type Saved = { api?: string; token?: string };
@@ -31,9 +54,13 @@ const apiUrl = async () => {
   if (url.protocol !== "https:" && !["127.0.0.1", "localhost"].includes(url.hostname)) throw new CliError("The API must use https.", 2, "insecure_api");
   return url.origin;
 };
+const jsonMode = () => program.opts().json ?? !process.stdout.isTTY;
 const note = (message: string) => process.stderr.write(message + "\n");
+/** Progress: human text on a TTY, one JSON object per line on stderr otherwise. */
+const progress = (event: string, data: Record<string, unknown>, text: string) =>
+  note(jsonMode() ? JSON.stringify({ event, ...data }) : text);
 const print = (value: unknown, text: string): void => {
-  process.stdout.write((program.opts().json ? JSON.stringify(value) : text) + "\n");
+  process.stdout.write((jsonMode() ? JSON.stringify(value) : text) + "\n");
 };
 
 async function request(path: string, init: RequestInit & { duplex?: "half" } = {}, anonymous = false) {
@@ -46,7 +73,7 @@ async function request(path: string, init: RequestInit & { duplex?: "half" } = {
   let response = await fetch(api + path, { ...init, headers: { ...(token && !anonymous ? { authorization: `Bearer ${token}` } : {}), ...init.headers } })
     .catch(() => { throw new CliError(`Cannot reach ${api}.`, 1, "network"); });
   for (let attempt = 0; response.status === 429 && (init.method ?? "GET") === "GET" && attempt < 3; attempt++) {
-    note("rate limited, waiting");
+    progress("rate_limited", { wait_seconds: 30 }, "rate limited, waiting");
     await new Promise((r) => setTimeout(r, 30_000));
     response = await fetch(api + path, { ...init, headers: { authorization: `Bearer ${token}` } });
   }
@@ -76,7 +103,7 @@ async function fetchLink(link: string) {
   process.on("exit", () => rmSync(folder, { recursive: true, force: true }));
   const path = join(folder, name);
   let received = 0;
-  note(`downloading ${name}`);
+  progress("downloading", { file: name }, `downloading ${name}`);
   await pipeline(Readable.fromWeb(response.body as import("node:stream/web").ReadableStream), async function* (source) {
     for await (const chunk of source) {
       if ((received += chunk.length) > MAX_BYTES) throw new CliError("The file is larger than 2 GB.", 2, "bad_input");
@@ -110,7 +137,7 @@ async function upload(jobId: string, file: { path: string; name: string; size: n
   const done = [];
   for (let part = 1; part <= parts; part++) {
     done.push(await send(`${target}?upload_id=${id}&part=${part}`, (part - 1) * size, Math.min(part * size, file.size) - 1));
-    note(`${file.name}: part ${part}/${parts}`);
+    progress("upload_part", { file: file.name, part, parts }, `${file.name}: part ${part}/${parts}`);
   }
   await json(`${target}?upload_id=${id}`, { parts: done });
 }
@@ -149,7 +176,7 @@ async function download(jobId: string, output: string) {
         await mkdir(dirname(target), { recursive: true });
         const response = await request(`/v1/jobs/${jobId}/result/${encodeURIComponent(name)}`);
         await writeFile(target, Buffer.from(await response.arrayBuffer()));
-        if (++finished % 50 === 0 || finished === files.length) note(`downloaded ${finished}/${files.length}`);
+        if (++finished % 50 === 0 || finished === files.length) progress("download", { files: finished, total: files.length }, `downloaded ${finished}/${files.length}`);
       }
     };
     const settled = await Promise.allSettled(Array.from({ length: 8 }, worker));
@@ -170,7 +197,7 @@ async function follow(jobId: string, minutes = 45) {
   let last = "";
   for (const end = Date.now() + minutes * 60_000; Date.now() < end; await new Promise((r) => setTimeout(r, 2000))) {
     const job = await json<Job>(`/v1/jobs/${jobId}`);
-    if (job.state !== last) note(`${jobId}: ${(last = job.state)}`);
+    if (job.state !== last) progress("job_state", { job: jobId, state: (last = job.state) }, `${jobId}: ${last}`);
     if (job.state === "completed") return job;
     if (job.state === "failed" || job.state === "cancelled") throw new CliError(job.error ?? `Job ${job.state}.`, 1, `job_${job.state}`, jobId);
   }
@@ -178,12 +205,12 @@ async function follow(jobId: string, minutes = 45) {
 }
 
 program.name("spyglass").description("Annotate images and videos by naming what to find. Processing runs on Spyglass servers.")
-  .version("0.1.2").option("--api <url>", "API address (or SPYGLASS_API)").option("--json", "machine readable output").exitOverride();
+  .version("0.1.2").option("--api <url>", "API address (or SPYGLASS_API)").option("--json", "machine readable output (automatic when stdout is not a TTY)").option("--no-json", "human readable output even when piped").exitOverride();
 
 program.command("login").description("authorize this device in the browser").action(async () => {
   const api = await apiUrl();
   const device = await json<{ device_code: string; user_code: string; verification_url: string; interval: number; expires_in: number }>("/v1/auth/device", {}, {}, true);
-  note(`Open ${device.verification_url}\nCode: ${device.user_code}`);
+  progress("login", { verification_url: device.verification_url, user_code: device.user_code }, `Open ${device.verification_url}\nCode: ${device.user_code}`);
   for (const end = Date.now() + device.expires_in * 1000; Date.now() < end; ) {
     await new Promise((r) => setTimeout(r, device.interval * 1000));
     const reply = await json<{ token?: string }>("/v1/auth/token", { device_code: device.device_code }, {}, true);
@@ -236,6 +263,7 @@ annotation(program.command("annotate").description("upload, process and download
   .option("--output <dir>", "where to put the dataset", "./dataset")
   .option("--no-wait", "return the job id without waiting")
   .action(async (input, o: Options) => {
+    const started = Date.now();
     if ((await readdir(o.output).catch(() => [])).length) throw new CliError(`Output directory is not empty: ${o.output}`, 2, "output_not_empty");
     const files = await collect(input);
     const config = settings(files, o);
@@ -249,14 +277,14 @@ annotation(program.command("annotate").description("upload, process and download
       if (job.state !== "completed") break;
       const gone = await request(`/v1/jobs/${job.id}/result`).then(() => false, (error) => { if (error.code === "expired") return true; throw error; });
       if (!gone) break;
-      note(`${job.id}: its results were deleted; starting a new job, which uses credits again`);
+      progress("results_expired", { job: job.id }, `${job.id}: its results were deleted; starting a new job, which uses credits again`);
     }
     if (job.state === "failed" || job.state === "cancelled") throw new CliError(job.error ?? `Job ${job.state}.`, 1, `job_${job.state}`, job.id);
-    note(`job ${job.id}: up to ${job.reserved} credits reserved`);
+    progress("job_reserved", { job: job.id, max_credits: job.reserved }, `job ${job.id}: up to ${job.reserved} credits reserved`);
     if (job.state === "uploading") {
       for (const [i, file] of files.entries()) {
         await upload(job.id, file);
-        note(`uploaded ${i + 1}/${files.length}`);
+        progress("uploaded", { files: i + 1, total: files.length }, `uploaded ${i + 1}/${files.length}`);
       }
       job = await json<Job>(`/v1/jobs/${job.id}/start`, {});
     }
@@ -265,10 +293,36 @@ annotation(program.command("annotate").description("upload, process and download
     const done = await follow(job.id);
     const output = await download(done.id, o.output);
     const partial = done.report!.failures.length;
-    print({ ...done, output }, `${done.report!.images} images, ${done.report!.objects} objects in ${output}. Used ${done.used} credits.${partial ? ` ${partial} inputs failed; see report.json.` : ""}`);
+    const summary = { ...done, output, credits_used: done.used, elapsed_seconds: Math.round((Date.now() - started) / 1000) };
+    print(summary, `${done.report!.images} images, ${done.report!.objects} objects in ${output}. Used ${done.used} credits in ${summary.elapsed_seconds}s.${partial ? ` ${partial} inputs failed; see report.json.` : ""}`);
     if (partial) process.exitCode = 1;
   });
 
+program.command("limits").description("balance, active jobs and what to do next").action(async () => {
+  const [me, credits, jobs] = await Promise.all([
+    json<{ email: string }>("/v1/me"),
+    json<{ balance: number; unit: string }>("/v1/credits"),
+    json<{ jobs: Job[] }>("/v1/jobs"),
+  ]);
+  const active = jobs.jobs.filter((j) => ["uploading", "queued", "processing"].includes(j.state));
+  const data = { email: me.email, balance: credits.balance, unit: credits.unit, active_jobs: active.length, active_job_ids: active.map((j) => j.id) };
+  print(data, `${me.email}: ${credits.balance} credits, ${active.length} active job(s)${active.length ? " (" + data.active_job_ids.join(", ") + ")" : ""}.`);
+});
+program.command("doctor").description("check version, API reachability and login").action(async () => {
+  const checks: Record<string, unknown> = { version: program.version(), node: process.version, json_mode: jsonMode() };
+  try {
+    checks.api = await apiUrl();
+    const me = await json<{ email: string }>("/v1/me");
+    checks.authenticated = true; checks.email = me.email;
+  } catch (error) {
+    checks.authenticated = false;
+    checks.problem = error instanceof Error ? error.message : String(error);
+    print(checks, `spyglass ${checks.version}: ${checks.problem}`);
+    process.exitCode = error instanceof CliError ? error.exit : 1;
+    return;
+  }
+  print(checks, `spyglass ${checks.version} on node ${process.version}: ${checks.api} reachable, logged in as ${checks.email}.`);
+});
 program.command("jobs").description("recent jobs").action(async () => {
   const data = await json<{ jobs: Job[] }>("/v1/jobs");
   print(data, data.jobs.map((j) => `${j.id}  ${j.state}  ${j.used ?? j.reserved} credits`).join("\n") || "No jobs.");
@@ -290,8 +344,8 @@ program.command("cancel").argument("<job>").description("free while uploading; c
 program.parseAsync().catch((error) => {
   if (error.code?.startsWith?.("commander.")) process.exit(error.exitCode === 0 ? 0 : 2);
   const exit = error instanceof CliError ? error.exit : 1;
-  const detail = { error: { code: error.code ?? "error", message: error.message }, job: error.job };
-  if (program.opts().json) process.stdout.write(JSON.stringify(detail) + "\n");
-  else note(`error: ${error.message}`);
+  const detail = { error: { code: error.code ?? "error", message: error.message, hint: error.hint, next: error.next }, job: error.job };
+  if (jsonMode()) process.stdout.write(JSON.stringify(detail) + "\n");
+  else note(`error: ${error.message}${error.hint ? "\n" + error.hint : ""}${error.next ? "\nNext: " + error.next : ""}`);
   process.exit(exit);
 });
