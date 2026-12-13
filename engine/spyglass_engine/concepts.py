@@ -280,7 +280,8 @@ _SPAN_PARTS = {
 # Objects named in the plural; singularizing them names something else.
 _PLURAL_OBJECTS = {"glasses", "scissors", "pants", "jeans", "shorts", "trousers"}
 _SPAN_QUANTITIES = {"bunch", "piece", "slice", "handful", "group", "set", "row", "pair"}
-_SPAN_LEAD = {"a", "an", "the", "this", "that", "two", "three", "numerous",
+_SPAN_LEAD = {"a", "an", "the", "this", "that", "two", "three", "four", "five",
+              "six", "seven", "eight", "nine", "ten", "numerous",
               "several", "many", "some", "its", "his", "her", "their"}
 
 
@@ -303,7 +304,10 @@ def span_concept(span: str) -> str | None:
     # "wine glasses" are cups; bare "glasses" are eyewear.
     if words[-1] not in _PLURAL_OBJECTS or (words[-1] == "glasses" and len(words) > 1):
         words[-1] = _singular(words[-1])
-    if words[-1] in _SPAN_PARTS or words[-1] in _SPAN_ATTRIBUTES:
+    # "fried chicken wings" is food, not a body part; "striped tail" is a part.
+    food = words[-1] in {"wing", "leg", "breast", "thigh"} and any(
+        w in {"chicken", "fried", "grilled", "roasted", "buffalo"} for w in words[:-1])
+    if (words[-1] in _SPAN_PARTS and not food) or words[-1] in _SPAN_ATTRIBUTES:
         return None
     if words[-1] in {"up", "down", "out", "off"} and len(words) > 1:
         return None  # phrasal verb span ("curled up"), not an object

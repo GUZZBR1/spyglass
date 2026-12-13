@@ -215,3 +215,10 @@ def test_span_aggregation_merges_wine_glass_forms():
     concepts = aggregate_span_discoveries([["a wine glass", "two wine glasses"]])
     assert [c.name for c in concepts] == ["wine glass"]
     assert span_concept("a pair of glasses") == "glasses"
+
+
+def test_span_cleanup_food_parts_and_counts():
+    assert span_concept("fried chicken wings") == "fried chicken wing"
+    assert span_concept("striped tail") is None
+    assert span_concept("four cats") == "cat"
+    assert span_concept("five dogs") == "dog"
