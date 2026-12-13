@@ -178,7 +178,7 @@ async function follow(jobId: string, minutes = 90) {
 }
 
 program.name("spyglass").description("Annotate images and videos by naming what to find. Processing runs on Spyglass servers.")
-  .version("0.1.2").option("--api <url>", "API address (or SPYGLASS_API)").option("--json", "machine readable output").exitOverride();
+  .version("0.2.0").option("--api <url>", "API address (or SPYGLASS_API)").option("--json", "machine readable output").exitOverride();
 
 program.command("login").description("authorize this device in the browser").action(async () => {
   const api = await apiUrl();

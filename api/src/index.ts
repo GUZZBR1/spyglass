@@ -225,7 +225,7 @@ async function adminPage(env: Env, notice = "") {
     people.results.map((u) => `<article><p>${escape(u.email)}: <b>${u.credits}</b> credits</p>${form(`<input type="hidden" name="email" value="${escape(u.email)}">`, "Add credits and new link")}</article>`).join(""));
 }
 
-const PACKAGE = "https://spyglass-roan.vercel.app/spyglass-cli.tgz";
+const PACKAGE = "@spyglass-ai/cli";
 
 function html(content: string, status = 200) {
   return new Response(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Spyglass</title><style>body{font:17px system-ui;max-width:640px;margin:10vh auto;padding:0 24px}input,button{font:inherit;padding:12px;width:100%;box-sizing:border-box;margin-top:8px}button{background:#263fa9;color:#fff;border:0;cursor:pointer}article{border-top:1px solid #ddd;padding:12px 0;overflow-wrap:anywhere}pre{background:#111;color:#fff;padding:16px;white-space:pre-wrap;word-break:break-all;font-size:14px}</style><h1>Spyglass</h1>${content}`,
@@ -234,11 +234,11 @@ function html(content: string, status = 200) {
 }
 
 const JOIN = `<p>You are invited to the private beta. You need <a href="https://nodejs.org">Node.js</a> 20 or newer.</p>
-<p><b>Run these in your terminal:</b></p><pre id="cmd"></pre><button id="copy">Copy command</button>
+<p><b>Run these in your terminal, one line at a time.</b> The first line removes the old tarball install if you have it; it may report an error if you do not, which is fine. Only run the last line after the install finishes without errors.</p><pre id="cmd"></pre><button id="copy">Copy command</button>
 <p>Then try it on your own images or video:</p><pre>spyglass annotate ./video.mp4 --objects "hand,screwdriver" --frames 20 --max-credits 20</pre>
 <p>Using an agent? Paste both lines and tell it what you want labeled. This link is yours; do not share it.</p>
 <script>const code=location.hash.slice(1),cmd=document.getElementById("cmd"),ok=/^inv_[a-f0-9]{32}$/.test(code);
-cmd.textContent=ok?"npm install -g ${PACKAGE}\\nspyglass join \\""+location.href+"\\"":"This link is incomplete. Ask for a new one.";
+cmd.textContent=ok?"npm uninstall -g @spyglass/cli\\nnpm install -g ${PACKAGE}\\nspyglass join \\""+location.href+"\\"":"This link is incomplete. Ask for a new one.";
 document.getElementById("copy").onclick=()=>navigator.clipboard.writeText(cmd.textContent).then(()=>document.getElementById("copy").textContent="Copied")</script>`;
 
 const LOGIN = `<form method="post" action="/admin"><input name="secret" type="password" placeholder="Admin password" autocomplete="current-password" required><button>Sign in</button></form>`;

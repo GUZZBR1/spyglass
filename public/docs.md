@@ -5,10 +5,12 @@
 Node.js 20 or newer. You need an invite link.
 
 ```
-npm install -g https://spyglass-roan.vercel.app/spyglass-cli.tgz
+npm install -g @spyglass-ai/cli
 spyglass join "<your invite link>"
 spyglass credits
 ```
+
+Coming from the old tarball install? Run `npm uninstall -g @spyglass/cli` first, or npm refuses to replace the `spyglass` executable (EEXIST). Your sign-in is kept.
 
 In CI, set `SPYGLASS_TOKEN` and `SPYGLASS_API=https://spyglass-api.reforma-ai-lucas-coimbra.workers.dev`.
 

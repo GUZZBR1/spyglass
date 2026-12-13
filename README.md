@@ -25,9 +25,8 @@ The API (`wrangler deploy`) and the GPU service (`modal deploy`) are still deplo
 What agents read is in `public/`: `llms.txt`, `skill.md` (same as `cli/SKILL.md`), `docs.md`, `index.md`,
 `robots.txt` and `sitemap.xml`.
 
-Each folder has its own README. The CLI package served by the site is `public/spyglass-cli.tgz`;
-rebuild it after changing the CLI:
-
-```bash
-cd cli && npm run build && npm pack && mv spyglass-cli-*.tgz ../public/spyglass-cli.tgz
-```
+Each folder has its own README. The CLI is published to npm as `@spyglass-ai/cli`
+(`npm install -g @spyglass-ai/cli`). To release: bump `cli/package.json` version
+(and the matching `.version()` in `cli/src/index.ts`), merge, then tag
+`cli-v<version>` and push the tag; the publish workflow tests and publishes
+with provenance via trusted publishing.
