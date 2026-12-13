@@ -143,6 +143,42 @@ async function reconcile(env: Env, job: Job) {
   return job;
 }
 
+/**
+ * CLI idempotency keys are a hash, then hash-1, hash-2... for retries after a
+ * dead attempt. Retention purges terminal job rows, so an early attempt can
+ * vanish while a later one still holds paid results; resolving only the exact
+ * key would then recreate (and re-charge) the work. Resolve the sequence:
+ * the exact key if present, otherwise the highest later attempt that exists.
+ */
+const sequence = (key: string) => {
+  const match = key.match(/^([0-9a-f]{64})(?:-(\d{1,2}))?$/);
+  return match ? { base: match[1], attempt: Number(match[2] ?? 0) } : null;
+};
+// SQL form of "a later attempt in this sequence exists", for atomic guards.
+// Inert for non-sequence keys (attempt 999 exceeds any two-digit suffix).
+const laterAttempt = (user: string, base: string, attempt: string) =>
+  `EXISTS (SELECT 1 FROM jobs s WHERE s.user_id = ${user} AND substr(s.request_key, 1, 65) = ${base} || '-'
+    AND length(substr(s.request_key, 66)) BETWEEN 1 AND 2
+    AND substr(s.request_key, 66) NOT GLOB '*[^0-9]*'
+    AND CAST(substr(s.request_key, 66) AS INTEGER) > ${attempt})`;
+
+async function attemptJob(env: Env, userId: string, key: string): Promise<Job | null> {
+  const exact = await env.DB.prepare("SELECT * FROM jobs WHERE user_id = ? AND request_key = ?").bind(userId, key).first<Job>();
+  if (exact) return exact;
+  const seq = sequence(key);
+  if (!seq) return null;
+  const siblings = await env.DB.prepare("SELECT * FROM jobs WHERE user_id = ? AND substr(request_key, 1, 65) = ?")
+    .bind(userId, `${seq.base}-`).all<Job & { request_key: string }>();
+  let best: (Job & { request_key: string }) | null = null, bestAttempt = seq.attempt;
+  for (const sibling of siblings.results) {
+    const suffix = sibling.request_key.slice(65);
+    if (!/^\d{1,2}$/.test(suffix)) continue;
+    const attempt = Number(suffix);
+    if (attempt > bestAttempt) { best = sibling; bestAttempt = attempt; }
+  }
+  return best;
+}
+
 async function ownJob(env: Env, userId: string, jobId: string) {
   const job = await env.DB.prepare("SELECT * FROM jobs WHERE id = ? AND user_id = ?").bind(jobId, userId).first<Job>();
   if (!job) throw new Fail(404, "not_found", "No such job.");
@@ -411,33 +447,43 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     const input = await body<Parameters<typeof plan>[0] & { max_credits?: number }>(request);
     const key = request.headers.get("idempotency-key");
     if (!key || key.length > 100) throw new Fail(400, "missing_key", "Send an Idempotency-Key header.");
-    const existing = await env.DB.prepare("SELECT * FROM jobs WHERE user_id = ? AND request_key = ?").bind(me.id, key).first<Job>();
-    if (existing) return Response.json(view(existing));
+    const existing = await attemptJob(env, me.id, key);
+    if (existing) return Response.json(view(await reconcile(env, existing)));
     const { files, config, units } = plan(input);
     if (!Number.isInteger(input.max_credits) || units > input.max_credits!) throw new Fail(402, "over_max_cost", `This job can use ${units} credits, above the authorized maximum.`);
     const jobId = id("job");
     const at = now();
-    const spentSince = "(SELECT COALESCE(SUM(CASE WHEN state IN ('completed','failed','cancelled') THEN used ELSE reserved END), 0) FROM jobs WHERE created_at > ?)";
-    // One statement decides: balance, global caps and concurrency cannot be raced past.
+    const seq = sequence(key) ?? { base: "", attempt: 999 };
+    // Caps read the durable ledger, not jobs: retention purges terminal job
+    // rows after ~24h, long before the 30-day window closes. A reservation
+    // counts its captured units once settled, its reserved units until then.
+    const spentSince = "(SELECT COALESCE(SUM(COALESCE((SELECT c.units FROM ledger c WHERE c.ref = r.ref AND c.kind = 'capture'), r.units)), 0) FROM ledger r WHERE r.kind = 'reservation' AND r.at > ?)";
+    // One statement decides: balance, global caps, concurrency and the
+    // attempt sequence cannot be raced past.
     const reserve = env.DB.prepare(
       `INSERT INTO ledger (user_id, kind, amount, units, ref, at) SELECT ?1, 'reservation', -?2, ?2, ?3, ?4
        WHERE (SELECT COALESCE(SUM(amount), 0) FROM ledger WHERE user_id = ?1) >= ?2
        AND ${spentSince.replace("?", "?5")} + ?2 <= ?6 AND ${spentSince.replace("?", "?7")} + ?2 <= ?8
-       AND (SELECT COUNT(*) FROM ledger r WHERE r.user_id = ?1 AND r.kind = 'reservation' AND NOT EXISTS (SELECT 1 FROM ledger c WHERE c.ref = r.ref AND c.kind = 'capture')) < ?9`)
-      .bind(me.id, units, jobId, at, at - 86400, Number(env.DAILY_UNIT_CAP), at - 30 * 86400, Number(env.MONTHLY_UNIT_CAP), LIMITS.activeJobs);
+       AND (SELECT COUNT(*) FROM ledger r WHERE r.user_id = ?1 AND r.kind = 'reservation' AND NOT EXISTS (SELECT 1 FROM ledger c WHERE c.ref = r.ref AND c.kind = 'capture')) < ?9
+       AND NOT ${laterAttempt("?1", "?10", "?11")}`)
+      .bind(me.id, units, jobId, at, at - 86400, Number(env.DAILY_UNIT_CAP), at - 30 * 86400, Number(env.MONTHLY_UNIT_CAP), LIMITS.activeJobs, seq.base, seq.attempt);
     // Both or neither: a batch is one transaction. A repeated key fails the insert and rolls the reservation back.
     const insert = env.DB.prepare(
-      "INSERT INTO jobs (id, user_id, request_key, state, config, files, reserved, created_at, updated_at) SELECT ?1, ?2, ?3, 'uploading', ?4, ?5, ?6, ?7, ?7 WHERE EXISTS (SELECT 1 FROM ledger WHERE ref = ?1 AND kind = 'reservation')")
-      .bind(jobId, me.id, key, JSON.stringify(config), JSON.stringify(files), units, at);
+      `INSERT INTO jobs (id, user_id, request_key, state, config, files, reserved, created_at, updated_at) SELECT ?1, ?2, ?3, 'uploading', ?4, ?5, ?6, ?7, ?7 WHERE EXISTS (SELECT 1 FROM ledger WHERE ref = ?1 AND kind = 'reservation') AND NOT ${laterAttempt("?2", "?8", "?9")}`)
+      .bind(jobId, me.id, key, JSON.stringify(config), JSON.stringify(files), units, at, seq.base, seq.attempt);
     let reserved: D1Result;
     try {
       [reserved] = await env.DB.batch([reserve, insert]);
     } catch (error) {
-      const winner = await env.DB.prepare("SELECT * FROM jobs WHERE user_id = ? AND request_key = ?").bind(me.id, key).first<Job>();
+      const winner = await attemptJob(env, me.id, key);
       if (!winner) throw error;
       return Response.json(view(winner));
     }
     if (!reserved.meta.changes) {
+      // A later attempt appeared between the check above and the reservation:
+      // resume it instead of charging again.
+      const later = await attemptJob(env, me.id, key);
+      if (later) return Response.json(view(await reconcile(env, later)));
       if ((await balance(env, me.id)) < units) throw new Fail(402, "insufficient_credits", `Needs ${units} credits.`);
       throw new Fail(429, "limit_reached", "Too many active jobs, or the service budget is used up for now.");
     }
@@ -449,8 +495,9 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     // for a fresh one.
     const requestKey = url.searchParams.get("request_key");
     if (requestKey) {
-      const row = await env.DB.prepare("SELECT * FROM jobs WHERE user_id = ? AND request_key = ?")
-        .bind(me.id, requestKey).first<Job>();
+      // Same sequence resolution as job creation, so a purged early attempt
+      // does not hide the paid later attempt this lookup exists to find.
+      const row = await attemptJob(env, me.id, requestKey);
       return Response.json({ job: row ? view(await reconcile(env, row)) : null });
     }
     const activeOnly = url.searchParams.get("active") === "1";

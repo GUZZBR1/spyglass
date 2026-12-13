@@ -379,3 +379,55 @@ test("discover jobs reserve per sampled frame and settle on the actual count", a
   assert.ok(files.includes("concepts.json"));
   assert.ok(files.includes("frames/frame_000.jpg"));
 });
+
+test("a purged early attempt does not hide or re-charge the paid later attempt", async () => {
+  const { token } = await account("sequence", 10);
+  const base = "a".repeat(64);
+  const first = (await create(token, base)).data;
+  await cancel(token, first.id);
+  const secondReply = await create(token, `${base}-1`);
+  assert.equal(secondReply.status, 201, JSON.stringify(secondReply.data));
+  const second = secondReply.data;
+  assert.notEqual(second.id, first.id);
+  assert.equal((await upload(token, second.id)).status, 200);
+  assert.equal((await start(token, second.id)).data.state, "queued");
+  const secret = lastJob.secret;
+  await call(`/internal/jobs/${second.id}/outputs/images%2F000000.jpg`, { method: "PUT", token: secret, body: "img" });
+  assert.equal((await call(`/internal/jobs/${second.id}/done`, { method: "POST", token: secret, json: { report: { images: 1 } } })).status, 200);
+  assert.equal(await balance(token), 9);
+  // Retention purges the dead first attempt; the paid second still has results.
+  sql(`UPDATE jobs SET updated_at = ${Math.floor(Date.now() / 1000) - 4 * 86400} WHERE id = '${first.id}'`);
+  assert.equal((await fetch(`${API}/cdn-cgi/local/scheduled`)).status, 200);
+  assert.equal((await call(`/v1/jobs/${first.id}`, { token })).status, 404);
+  const repeat = await create(token, base);
+  assert.equal(repeat.data.id, second.id, "repeating the command resumes the later attempt");
+  assert.equal(repeat.data.state, "completed");
+  assert.equal(await balance(token), 9, "no second charge");
+  const lookup = await call(`/v1/jobs?request_key=${base}`, { token });
+  assert.equal(lookup.data.job.id, second.id, "no-charge lookup resolves the sequence too");
+});
+
+test("monthly cap counts purged jobs through the ledger", async () => {
+  const { token } = await account("monthly-cap", 5000);
+  const jobs = [];
+  for (const key of ["cap-a", "cap-b"]) {
+    const job = (await create(token, key)).data;
+    await cancel(token, job.id);
+    jobs.push(job.id);
+  }
+  const old = Math.floor(Date.now() / 1000) - 4 * 86400;
+  sql(`UPDATE jobs SET updated_at = ${old} WHERE id IN ('${jobs[0]}', '${jobs[1]}')`);
+  assert.equal((await fetch(`${API}/cdn-cgi/local/scheduled`)).status, 200);
+  for (const id of jobs) assert.equal((await call(`/v1/jobs/${id}`, { token })).status, 404);
+  // The jobs are gone; their ledger rows remain, two days old (outside the
+  // daily window, inside the monthly one) at 9,900 captured units each.
+  const twoDaysAgo = Math.floor(Date.now() / 1000) - 2 * 86400;
+  sql(`UPDATE ledger SET units = 9900, at = ${twoDaysAgo} WHERE ref IN ('${jobs[0]}', '${jobs[1]}') AND kind IN ('reservation', 'capture')`);
+  try {
+    const third = await create(token, "cap-c", { files: [{ name: "v.mp4", size: 3 }], frames: 300, max_credits: 300 });
+    assert.equal(third.status, 429, "19,800 purged units + 300 exceeds the 20,000 monthly cap");
+    assert.equal(third.data.error.code, "limit_reached");
+  } finally {
+    sql(`UPDATE ledger SET units = CASE kind WHEN 'reservation' THEN 1 ELSE 0 END WHERE ref IN ('${jobs[0]}', '${jobs[1]}') AND kind IN ('reservation', 'capture')`);
+  }
+});

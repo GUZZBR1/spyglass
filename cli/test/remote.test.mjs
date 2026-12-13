@@ -1,6 +1,22 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import { test } from "node:test";
-import { fetchPublic } from "../dist/remote.js";
+import { fetchPinned, fetchPublic } from "../dist/remote.js";
+
+test("pinned transport connects to the validated address under the URL's host", async () => {
+  // Real socket, no fetcher stub: this is the lookup-callback shape Node's
+  // autoSelectFamily rejected (scalar address where a list was expected).
+  const server = createServer((req, res) => res.end(`host=${req.headers.host} path=${req.url}`));
+  await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+  try {
+    const { port } = server.address();
+    const response = await fetchPinned(new URL(`http://media.example.org:${port}/photo.jpg`), "127.0.0.1");
+    assert.equal(response.status, 200);
+    assert.equal(await response.text(), `host=media.example.org:${port} path=/photo.jpg`);
+  } finally {
+    server.close();
+  }
+});
 
 test("a public redirect is followed only after its host is checked", async () => {
   const requests = [];

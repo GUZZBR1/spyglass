@@ -47,12 +47,25 @@ async function assertPublicDestination(url: URL, resolveHost: typeof lookup) {
   return addresses;
 }
 
-async function fetchPinned(url: URL, address: string) {
+/**
+ * Connect to one already-validated address while keeping the URL's host for
+ * Host/TLS. Exported for the transport test; callers must validate the
+ * address first (fetchPublic does), this function performs no checks.
+ */
+export async function fetchPinned(url: URL, address: string) {
   return await new Promise<Response>((resolve, reject) => {
     const request = (url.protocol === "https:" ? httpsRequest : httpRequest)(url, {
       headers: { "accept-encoding": "identity" },
       signal: AbortSignal.timeout(30_000),
-      lookup: (_hostname, _options, callback) => callback(null, address, isIP(address)),
+      // No shared agent: an env-configured proxy (NODE_USE_ENV_PROXY) would
+      // resolve the host itself and silently defeat the address pinning.
+      agent: false,
+      // autoSelectFamily asks lookup for a list (all: true) and rejects a
+      // scalar answer with ERR_INVALID_IP_ADDRESS; answer in the shape
+      // asked for, with only the one validated address either way.
+      lookup: (_hostname, options, callback) => options.all
+        ? callback(null, [{ address, family: isIP(address) }])
+        : callback(null, address, isIP(address)),
     }, (response) => {
       const headers = new Headers();
       for (const [name, value] of Object.entries(response.headers)) {
