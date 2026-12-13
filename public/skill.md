@@ -5,7 +5,7 @@ description: Turn images or videos into annotated computer vision datasets (boxe
 
 # Spyglass
 
-Install (Node.js 20+): `npm install -g @spyglass-ai/cli`. If that fails with EEXIST, run `npm uninstall -g @spyglass/cli` first (old tarball install), then install again; sign-in is kept. Docs: https://spyglass-roan.vercel.app/docs.md
+Install (Node.js 20+): `npm install -g @spyglass-ai/cli`. Docs: https://spyglass-roan.vercel.app/docs.md
 
 You are running inside the user's project. That project already says what the dataset should be.
 Do not interrogate the user about details you can read or decide. The only questions that are
