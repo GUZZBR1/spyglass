@@ -5,10 +5,12 @@
 Node.js 20 or newer. You need an invite link.
 
 ```
-npm install -g https://spyglass-roan.vercel.app/spyglass-cli.tgz
+npm install -g @spyglass-ai/cli
 spyglass join "<your invite link>"
 spyglass credits
 ```
+
+Coming from the old tarball install? Run `npm uninstall -g @spyglass/cli` first, or npm refuses to replace the `spyglass` executable (EEXIST). Your sign-in is kept.
 
 In CI, set `SPYGLASS_TOKEN` and `SPYGLASS_API=https://spyglass-api.reforma-ai-lucas-coimbra.workers.dev`.
 
@@ -42,7 +44,7 @@ Running the same `annotate` again resumes the same job instead of paying twice.
 
 - Images: .jpg .jpeg .png .webp .bmp, up to 50 MB and 8192 px per side.
 - Videos: .mp4 .mov .mkv .webm .avi, up to 2 hours.
-- Per job: 200 files, 2 GB, 500 images, 10 objects to find. Two active jobs per account.
+- Per job: 200 files, 2 GB, 2,000 images, 10 objects to find. Four active jobs per account.
 
 ## Output
 

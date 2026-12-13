@@ -166,7 +166,7 @@ async function download(jobId: string, output: string) {
   }
 }
 
-async function follow(jobId: string, minutes = 45) {
+async function follow(jobId: string, minutes = 90) {
   let last = "";
   for (const end = Date.now() + minutes * 60_000; Date.now() < end; await new Promise((r) => setTimeout(r, 2000))) {
     const job = await json<Job>(`/v1/jobs/${jobId}`);
@@ -178,7 +178,7 @@ async function follow(jobId: string, minutes = 45) {
 }
 
 program.name("spyglass").description("Annotate images and videos by naming what to find. Processing runs on Spyglass servers.")
-  .version("0.1.2").option("--api <url>", "API address (or SPYGLASS_API)").option("--json", "machine readable output").exitOverride();
+  .version("0.2.0").option("--api <url>", "API address (or SPYGLASS_API)").option("--json", "machine readable output").exitOverride();
 
 program.command("login").description("authorize this device in the browser").action(async () => {
   const api = await apiUrl();
