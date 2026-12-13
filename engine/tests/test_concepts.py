@@ -167,6 +167,7 @@ def test_actions_do_not_split_the_count():
 # --- Span cleanup (GLiNER 2.5 Small output, measured 2026-12-13) ---
 
 from spyglass_engine.concepts import Span, aggregate_span_discoveries, span_concept
+from spyglass_engine.discover import SpanExtractor
 
 
 def test_span_cleanup_strips_attributes_keeps_compounds():
@@ -249,3 +250,25 @@ def test_span_categories_are_preserved():
     assert by_name["cat"].categories == {"animal": 1}
     # Plain strings still work, with no category evidence.
     assert aggregate_span_discoveries([["cat"]])[0].categories == {}
+
+
+def test_refined_name_keeps_the_bare_names_evidence():
+    [stove] = aggregate_span_discoveries([
+        [Span("stove", "appliance"), Span("black stove top", "physical object")],
+        [Span("stove", "appliance")],
+        [Span("stove top", "appliance")],
+    ])
+    assert stove.name == "stove top"
+    assert stove.frames_seen == 3  # the shared frame counts once
+    assert stove.categories == {"appliance": 3, "physical object": 1}
+    assert stove.example_phrases == ["black stove top", "stove top", "stove"]
+
+
+def test_extractor_keeps_the_label_of_each_span():
+    class Model:
+        def extract_entities(self, phrase, labels):
+            return {"entities": {"food": ["pie"], "person": [{"text": "chef"}], "animal": []}}
+
+    extractor = SpanExtractor.__new__(SpanExtractor)  # skip loading GLiNER
+    extractor.model = Model()
+    assert extractor.spans(["a chef with a pie"]) == [Span("pie", "food"), Span("chef", "person")]

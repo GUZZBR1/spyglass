@@ -339,11 +339,12 @@ def aggregate_span_discoveries(frames: list[list[Span | str]]) -> list[Concept]:
     """Aggregate per-frame extracted spans, ranked by frame frequency.
 
     When the same head appears bare and as a compound ("stove" and
-    "stove top"), the compound wins: it is the more specific name.
+    "stove top"), the compound wins: it is the more specific name, and it
+    keeps the evidence gathered under the bare one.
     """
     by_name: dict[str, Concept] = {}
-    for spans in frames:
-        seen_this_frame: set[str] = set()
+    frames_of: dict[str, set[int]] = {}
+    for frame, spans in enumerate(frames):
         for raw in spans:
             span = raw.text if isinstance(raw, Span) else raw
             category = raw.category if isinstance(raw, Span) else None
@@ -354,15 +355,23 @@ def aggregate_span_discoveries(frames: list[list[Span | str]]) -> list[Concept]:
             if category:
                 concept.categories[category] = \
                     concept.categories.get(category, 0) + 1
-            if name not in seen_this_frame:
-                concept.frames_seen += 1
-                seen_this_frame.add(name)
+            frames_of.setdefault(name, set()).add(frame)
             if span not in concept.example_phrases \
                     and len(concept.example_phrases) < 3:
                 concept.example_phrases.append(span)
     # Only explicit refinements suppress the bare name: "coffee" and
     # "coffee table" are different objects, "stove" and "stove top" are not.
     refinements = {"stove": "stove top"}
-    kept = [c for name, c in by_name.items()
-            if refinements.get(name) not in by_name]
-    return sorted(kept, key=lambda c: (-c.frames_seen, c.name))
+    for bare, refined in refinements.items():
+        if bare not in by_name or refined not in by_name:
+            continue
+        dropped, concept = by_name.pop(bare), by_name[refined]
+        frames_of[refined] |= frames_of[bare]
+        for category, count in dropped.categories.items():
+            concept.categories[category] = \
+                concept.categories.get(category, 0) + count
+        concept.example_phrases = list(dict.fromkeys(
+            concept.example_phrases + dropped.example_phrases))[:3]
+    for name, concept in by_name.items():
+        concept.frames_seen = len(frames_of[name])
+    return sorted(by_name.values(), key=lambda c: (-c.frames_seen, c.name))
