@@ -199,6 +199,9 @@ def test_span_cleanup_ing_nouns_and_quantities():
     assert span_concept("a bunch of bananas") == "banana"
     assert span_concept("a piece of dough") == "dough"
     assert span_concept("a bowl of food") == "bowl"
+    assert span_concept("a pair of glasses") == "glasses"
+    assert span_concept("a pair of shoes") == "shoe"
+    assert span_concept("scissors") == "scissors"
 
 
 def test_span_aggregation_keeps_distinct_compound_heads():

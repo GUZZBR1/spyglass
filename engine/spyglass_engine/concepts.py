@@ -277,6 +277,8 @@ _SPAN_PARTS = {
     "tail", "paw", "head", "hair", "leg", "arm", "ear", "eye", "nose",
     "mouth", "finger", "foot", "feet", "wing", "neck", "shoulder",
 }
+# Objects named in the plural; singularizing them names something else.
+_PLURAL_OBJECTS = {"glasses", "scissors", "pants", "jeans", "shorts", "trousers"}
 _SPAN_QUANTITIES = {"bunch", "piece", "slice", "handful", "group", "set", "row", "pair"}
 _SPAN_LEAD = {"a", "an", "the", "this", "that", "two", "three", "numerous",
               "several", "many", "some", "its", "his", "her", "their"}
@@ -298,7 +300,8 @@ def span_concept(span: str) -> str | None:
         words.pop(0)
     if not words:
         return None
-    words[-1] = _singular(words[-1])
+    if words[-1] not in _PLURAL_OBJECTS:
+        words[-1] = _singular(words[-1])
     if words[-1] in _SPAN_PARTS or words[-1] in _SPAN_ATTRIBUTES:
         return None
     if words[-1] in {"up", "down", "out", "off"} and len(words) > 1:
