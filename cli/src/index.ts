@@ -4,15 +4,18 @@
  *  Lines on stderr and errors are one JSON object on stdout with code, hint and next command.
  *  Exit: 0 ok, 1 failed, 2 usage, 3 auth, 4 cost, 5 not finished. */
 import { createHash, randomUUID } from "node:crypto";
-import { createReadStream, createWriteStream, rmSync } from "node:fs";
+import { createReadStream, createWriteStream, readFileSync, rmSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { Command, InvalidArgumentError } from "commander";
+import { CliError as BaseCliError } from "./errors.js";
+import { fetchPublic } from "./remote.js";
 
 const CONFIG = join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "spyglass", "config.json");
+const PACKAGE_VERSION = (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }).version;
 const MEDIA = /\.(jpe?g|png|webp|bmp|mp4|mov|mkv|webm|avi)$/i;
 const program = new Command();
 
@@ -28,13 +31,13 @@ const HINTS: Record<string, { hint: string; next?: string }> = {
   not_ready: { hint: "The job has not finished yet.", next: "spyglass status <job>" },
   output_not_empty: { hint: "Pick an empty or new --output directory; existing files are never overwritten." },
   bad_input: { hint: "Supported: jpg/png/webp/bmp images, mp4/mov/mkv/webm/avi videos, a folder of them, or a direct file link." },
+  unsafe_url: { hint: "Use a direct media link on a public host; links to local/private hosts and insecure redirects are blocked." },
   network: { hint: "Check connectivity and the API address.", next: "spyglass doctor" },
   no_api: { hint: "Pass --api <url>, set SPYGLASS_API, or log in with an invite link.", next: "spyglass join <invite link>" },
 };
-class CliError extends Error {
-  hint?: string; next?: string;
-  constructor(message: string, public exit = 1, public code = "error", public job?: string) {
-    super(message);
+class CliError extends BaseCliError {
+  constructor(message: string, exit = 1, code = "error", job?: string) {
+    super(message, exit, code, job);
     const known = HINTS[code];
     if (known) { this.hint = known.hint; this.next = known.next?.replace("<job>", job ?? "<job>"); }
   }
@@ -86,7 +89,7 @@ async function request(path: string, init: RequestInit & { duplex?: "half" } = {
   return response;
 }
 const json = async <T>(path: string, data?: unknown, headers: Record<string, string> = {}, anonymous = false) =>
-  (await request(path, data === undefined ? {} : { method: "POST", body: JSON.stringify(data), headers: { "content-type": "application/json", ...headers } }, anonymous)).json() as Promise<T>;
+  (await request(path, data === undefined ? { headers } : { method: "POST", body: JSON.stringify(data), headers: { "content-type": "application/json", ...headers } }, anonymous)).json() as Promise<T>;
 
 type Concept = { name: string; categories: Record<string, number>; frames_seen: number; example_phrases: string[]; verified: boolean | null };
 type Job = { id: string; state: string; reserved: number; used: number | null; error: string | null;
@@ -99,8 +102,8 @@ async function fetchLink(link: string) {
   const url = new URL(link);
   const name = basename(decodeURIComponent(url.pathname));
   if (!MEDIA.test(name)) throw new CliError("The link must point straight at an image or video file (.mp4, .mov, .jpg ...), not a web page.", 2, "bad_input");
-  const response = await fetch(url).catch(() => null);
-  if (!response?.ok || !response.body) throw new CliError(`Could not download ${url.host}.`, 1, "network");
+  const response = await fetchPublic(url);
+  if (!response.ok || !response.body) throw new CliError(`Could not download ${url.host}.`, 1, "network");
   const folder = await mkdtemp(join(tmpdir(), "spyglass-"));
   process.on("exit", () => rmSync(folder, { recursive: true, force: true }));
   const path = join(folder, name);
@@ -210,7 +213,7 @@ async function follow(jobId: string, minutes = 90) {
 }
 
 program.name("spyglass").description("Annotate images and videos by naming what to find. Processing runs on Spyglass servers.")
-  .version("0.3.0").option("--api <url>", "API address (or SPYGLASS_API)").option("--json", "machine readable output (automatic when stdout is not a TTY)").option("--no-json", "human readable output even when piped").exitOverride();
+  .version(PACKAGE_VERSION).option("--api <url>", "API address (or SPYGLASS_API)").option("--json", "machine readable output (automatic when stdout is not a TTY)").option("--no-json", "human readable output even when piped").exitOverride();
 
 program.command("login").description("authorize this device in the browser").action(async () => {
   const api = await apiUrl();
@@ -265,7 +268,7 @@ const annotation = (command: Command) => command
 async function submit(config: object, files: Awaited<ReturnType<typeof collect>>, key: string, maxCredits: number) {
   let job!: Job;
   for (let attempt = 0; attempt < 50; attempt++) {
-    job = await json<Job>("/v1/jobs", { ...config, max_credits: maxCredits }, { "idempotency-key": attempt ? `${key}-${attempt}` : key });
+    job = await json<Job>("/v1/jobs", { ...config, max_credits: maxCredits }, { "idempotency-key": attempt ? `${key}-${attempt}` : key, "x-spyglass-resume-sequence": "1" });
     if (job.state === "failed" || job.state === "cancelled") continue;
     if (job.state !== "completed") break;
     const gone = await request(`/v1/jobs/${job.id}/result`).then(() => false, (error) => { if (error.code === "expired") return true; throw error; });
@@ -293,7 +296,8 @@ const estimate = (config: object) => json<{ max_credits: number; balance: number
 async function resumableJob(key: string): Promise<Job | null> {
   for (let attempt = 0; attempt < 50; attempt++) {
     const { job } = await json<{ job: Job | null }>(
-      `/v1/jobs?request_key=${encodeURIComponent(attempt ? `${key}-${attempt}` : key)}`);
+      `/v1/jobs?request_key=${encodeURIComponent(attempt ? `${key}-${attempt}` : key)}`, undefined,
+      { "x-spyglass-resume-sequence": "1" });
     if (!job) return null;
     if (job.state === "failed" || job.state === "cancelled") continue;
     if (job.state === "completed") {
@@ -469,9 +473,11 @@ program.parseAsync().catch((error) => {
     }
     process.exit(2);
   }
-  const exit = error instanceof CliError ? error.exit : 1;
-  const detail = { error: { code: error.code ?? "error", message: error.message, hint: error.hint, next: error.next }, job: error.job };
+  const exit = error instanceof BaseCliError ? error.exit : 1;
+  const hint = error instanceof BaseCliError ? error.hint ?? HINTS[error.code]?.hint : undefined;
+  const next = error instanceof BaseCliError ? error.next : undefined;
+  const detail = { error: { code: error.code ?? "error", message: error.message, hint, next }, job: error.job };
   if (jsonMode()) process.stdout.write(JSON.stringify(detail) + "\n");
-  else note(`error: ${error.message}${error.hint ? "\n" + error.hint : ""}${error.next ? "\nNext: " + error.next : ""}`);
+  else note(`error: ${error.message}${hint ? "\n" + hint : ""}${next ? "\nNext: " + next : ""}`);
   process.exit(exit);
 });

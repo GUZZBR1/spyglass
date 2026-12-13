@@ -8,7 +8,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-let server, api, input, jobs, keys, balance;
+let server, api, input, jobs, keys, balance, resumeHeaders;
 
 const concepts = [
   { name: "cat", categories: { animal: 2 }, frames_seen: 2, example_phrases: ["two cats"], verified: null },
@@ -17,7 +17,7 @@ const concepts = [
 ];
 
 before(async () => {
-  jobs = new Map(); keys = new Map(); balance = 1000;
+  jobs = new Map(); keys = new Map(); balance = 1000; resumeHeaders = [];
   server = createServer((req, res) => {
     const json = (body, status = 200) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
     let data = "";
@@ -29,10 +29,12 @@ before(async () => {
         return json({ max_credits: max, balance, affordable: balance >= max, config: body });
       }
       if (req.url.startsWith("/v1/jobs?request_key=")) {
+        resumeHeaders.push(req.headers["x-spyglass-resume-sequence"]);
         const key = decodeURIComponent(req.url.slice("/v1/jobs?request_key=".length));
         return json({ job: keys.has(key) ? jobs.get(keys.get(key)) : null });
       }
       if (req.url === "/v1/jobs" && req.method === "POST") {
+        resumeHeaders.push(req.headers["x-spyglass-resume-sequence"]);
         const key = req.headers["idempotency-key"];
         if (keys.has(key)) return json(jobs.get(keys.get(key)));
         const id = `job_${jobs.size + 1}`;
@@ -93,6 +95,7 @@ test("discover prints concepts with categories and verified state", async () => 
   assert.equal(data.credits_used, 20);
   const again = await run(["discover", input, "--frames", "5", "--max-credits", "50"]);
   assert.equal(JSON.parse(again.stdout).id, data.id, "same command resumes, never double-bills");
+  assert.ok(resumeHeaders.length > 0 && resumeHeaders.every((h) => h === "1"), "CLI opts into sequence resolution on create and lookup");
 });
 
 test("estimate --objects auto shows discover + annotate + total", async () => {

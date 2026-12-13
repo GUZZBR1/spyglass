@@ -47,7 +47,8 @@ async function account(name, credits) {
 }
 
 const request = { files: [{ name: "a.jpg", size: 3 }], objects: ["cat"], max_credits: 5 };
-const create = (token, key, extra = {}) => call("/v1/jobs", { method: "POST", token, json: { ...request, ...extra }, headers: { "idempotency-key": key } });
+const create = (token, key, extra = {}, headers = {}) => call("/v1/jobs", { method: "POST", token, json: { ...request, ...extra }, headers: { "idempotency-key": key, ...headers } });
+const resume = { "x-spyglass-resume-sequence": "1" };
 const balance = async (token) => (await call("/v1/credits", { token })).data.balance;
 const upload = (token, id) => call(`/v1/jobs/${id}/files/a.jpg`, { method: "PUT", token, body: "abc" });
 const start = (token, id) => call(`/v1/jobs/${id}/start`, { method: "POST", token });
@@ -280,6 +281,19 @@ const sql = (command) => {
 const issue = (email, ref, credits) => call("/v1/admin/invites", { method: "POST", token: vars.ADMIN_SECRET, json: { email, credits, ref } });
 const opens = async (link) => (await call("/v1/auth/invite", { method: "POST", json: { invite: link.split("#")[1] }, headers: { "cf-connecting-ip": `open${Math.random()}` } })).status;
 
+test("retention removes terminal job metadata even after a prolonged cron outage", async () => {
+  const { token } = await account("retention", 5);
+  const job = (await create(token, "retention-old")).data;
+  await cancel(token, job.id);
+  const old = Math.floor(Date.now() / 1000) - 4 * 86400;
+  sql(`UPDATE jobs SET updated_at = ${old} WHERE id = '${job.id}'`);
+  const before = (await call("/v1/credits", { token })).data.balance;
+  const scheduled = await fetch(`${API}/cdn-cgi/local/scheduled`);
+  assert.equal(scheduled.status, 200);
+  assert.equal((await call(`/v1/jobs/${job.id}`, { token })).status, 404);
+  assert.equal((await call("/v1/credits", { token })).data.balance, before, "billing ledger is retained");
+});
+
 test("a failed activation keeps neither the grant nor the link, and the same ref then works", async () => {
   const email = `atomic-${run}@example.com`, ref = `atomic-b-${run}`;
   const first = (await issue(email, `atomic-a-${run}`, 5)).data;
@@ -365,4 +379,131 @@ test("discover jobs reserve per sampled frame and settle on the actual count", a
   const files = (await call(`/v1/jobs/${job.id}/result`, { token })).data.files;
   assert.ok(files.includes("concepts.json"));
   assert.ok(files.includes("frames/frame_000.jpg"));
+});
+
+test("a purged early attempt does not hide or re-charge the paid later attempt", async () => {
+  const { token } = await account("sequence", 10);
+  const base = "a".repeat(64);
+  const first = (await create(token, base, {}, resume)).data;
+  await cancel(token, first.id);
+  const secondReply = await create(token, `${base}-1`, {}, resume);
+  assert.equal(secondReply.status, 201, JSON.stringify(secondReply.data));
+  const second = secondReply.data;
+  assert.notEqual(second.id, first.id);
+  assert.equal((await upload(token, second.id)).status, 200);
+  assert.equal((await start(token, second.id)).data.state, "queued");
+  const secret = lastJob.secret;
+  await call(`/internal/jobs/${second.id}/outputs/images%2F000000.jpg`, { method: "PUT", token: secret, body: "img" });
+  assert.equal((await call(`/internal/jobs/${second.id}/done`, { method: "POST", token: secret, json: { report: { images: 1 } } })).status, 200);
+  assert.equal(await balance(token), 9);
+  // Retention purges the dead first attempt; the paid second still has results.
+  sql(`UPDATE jobs SET updated_at = ${Math.floor(Date.now() / 1000) - 4 * 86400} WHERE id = '${first.id}'`);
+  assert.equal((await fetch(`${API}/cdn-cgi/local/scheduled`)).status, 200);
+  assert.equal((await call(`/v1/jobs/${first.id}`, { token })).status, 404);
+  const repeat = await create(token, base, {}, resume);
+  assert.equal(repeat.data.id, second.id, "repeating the command resumes the later attempt");
+  assert.equal(repeat.data.state, "completed");
+  assert.equal(await balance(token), 9, "no second charge");
+  const lookup = await call(`/v1/jobs?request_key=${base}`, { token, headers: resume });
+  assert.equal(lookup.data.job.id, second.id, "no-charge lookup resolves the sequence too");
+});
+
+test("sequence-shaped keys stay distinct without the resume opt-in", async () => {
+  const { token } = await account("distinct-keys", 10);
+  const base = "b".repeat(64);
+  const suffixed = (await create(token, `${base}-1`)).data;
+  const fresh = await create(token, base);
+  assert.equal(fresh.status, 201, JSON.stringify(fresh.data));
+  assert.notEqual(fresh.data.id, suffixed.id, "fresh H creates its own job, not H-1's");
+  assert.equal(fresh.data.state, "uploading");
+  assert.equal((await upload(token, fresh.data.id)).status, 200, "upload is accepted, no 409");
+  const lookup = await call(`/v1/jobs?request_key=${"c".repeat(64)}`, { token });
+  assert.equal(lookup.data.job, null);
+  const other = (await create(token, `${"c".repeat(64)}-1`)).data;
+  const exactOnly = await call(`/v1/jobs?request_key=${"c".repeat(64)}`, { token });
+  assert.equal(exactOnly.data.job, null, "lookup without opt-in does not resolve the sequence");
+  const optedIn = await call(`/v1/jobs?request_key=${"c".repeat(64)}`, { token, headers: resume });
+  assert.equal(optedIn.data.job.id, other.id, "lookup with opt-in resolves the later attempt");
+});
+
+test("a purged attempt answers its terminal state to clients without the resume header", async () => {
+  // Older CLIs send no x-spyglass-resume-sequence: they re-send the original
+  // key and advance themselves when it answers failed/cancelled. Retention
+  // must not make that key look new while the paid retry still has results.
+  const { token } = await account("tombstone", 10);
+  const base = "d".repeat(64);
+  const first = (await create(token, base)).data;
+  await cancel(token, first.id);
+  const second = (await create(token, `${base}-1`)).data;
+  assert.equal((await upload(token, second.id)).status, 200);
+  assert.equal((await start(token, second.id)).data.state, "queued");
+  const secret = lastJob.secret;
+  await call(`/internal/jobs/${second.id}/outputs/images%2F000000.jpg`, { method: "PUT", token: secret, body: "img" });
+  assert.equal((await call(`/internal/jobs/${second.id}/done`, { method: "POST", token: secret, json: { report: { images: 1 } } })).status, 200);
+  assert.equal(await balance(token), 9);
+  sql(`UPDATE jobs SET updated_at = ${Math.floor(Date.now() / 1000) - 4 * 86400} WHERE id = '${first.id}'`);
+  assert.equal((await fetch(`${API}/cdn-cgi/local/scheduled`)).status, 200);
+  assert.equal((await call(`/v1/jobs/${first.id}`, { token })).status, 404, "the purged job itself is gone");
+  const repeat = await create(token, base);
+  assert.equal(repeat.data.id, first.id, "the purged key is not recreated");
+  assert.equal(repeat.data.state, "cancelled", "it answers the exact attempt's terminal state");
+  assert.equal(await balance(token), 9, "no second charge");
+  const lookup = await call(`/v1/jobs?request_key=${base}`, { token });
+  assert.equal(lookup.data.job.id, first.id, "lookup without the header sees the terminal attempt too");
+  assert.equal(lookup.data.job.state, "cancelled");
+  // The old CLI advances to the next key and reaches the paid attempt.
+  const advanced = await create(token, `${base}-1`);
+  assert.equal(advanced.data.id, second.id);
+  assert.equal(advanced.data.state, "completed");
+  assert.equal(await balance(token), 9);
+  // A never-used key still creates normally, whatever its shape.
+  const fresh = await create(token, "e".repeat(64));
+  assert.equal(fresh.status, 201, JSON.stringify(fresh.data));
+  assert.equal(fresh.data.state, "uploading");
+  await cancel(token, fresh.data.id);
+  // Once the later attempt is purged too, its key answers completed with
+  // expired results, and the first tombstone survives while it remains.
+  sql(`UPDATE jobs SET updated_at = ${Math.floor(Date.now() / 1000) - 4 * 86400} WHERE id = '${second.id}'`);
+  assert.equal((await fetch(`${API}/cdn-cgi/local/scheduled`)).status, 200);
+  const expired = await create(token, `${base}-1`);
+  assert.equal(expired.data.id, second.id);
+  assert.equal(expired.data.state, "completed");
+  assert.equal((await call(`/v1/jobs/${second.id}/result`, { token })).status, 410, "results answer expired, so the client starts a new attempt");
+  assert.equal((await create(token, base)).data.id, first.id, "first tombstone kept while a later attempt remains");
+  // Tombstones unwind from the highest attempt once past another retention
+  // window; only then does the original key create (and charge) again.
+  sql(`UPDATE jobs SET purged_at = ${Math.floor(Date.now() / 1000) - 2 * 86400} WHERE id IN ('${first.id}', '${second.id}')`);
+  assert.equal((await fetch(`${API}/cdn-cgi/local/scheduled`)).status, 200);
+  assert.equal((await create(token, base)).data.id, first.id, "chain unwinds one tick at a time");
+  assert.equal((await fetch(`${API}/cdn-cgi/local/scheduled`)).status, 200);
+  const recreated = await create(token, base);
+  assert.equal(recreated.status, 201, JSON.stringify(recreated.data));
+  assert.notEqual(recreated.data.id, first.id);
+  assert.equal(await balance(token), 8, "a genuinely new run charges once");
+  await cancel(token, recreated.data.id);
+});
+
+test("monthly cap counts purged jobs through the ledger", async () => {
+  const { token } = await account("monthly-cap", 5000);
+  const jobs = [];
+  for (const key of ["cap-a", "cap-b"]) {
+    const job = (await create(token, key)).data;
+    await cancel(token, job.id);
+    jobs.push(job.id);
+  }
+  const old = Math.floor(Date.now() / 1000) - 4 * 86400;
+  sql(`UPDATE jobs SET updated_at = ${old} WHERE id IN ('${jobs[0]}', '${jobs[1]}')`);
+  assert.equal((await fetch(`${API}/cdn-cgi/local/scheduled`)).status, 200);
+  for (const id of jobs) assert.equal((await call(`/v1/jobs/${id}`, { token })).status, 404);
+  // The jobs are gone; their ledger rows remain, two days old (outside the
+  // daily window, inside the monthly one) at 9,900 captured units each.
+  const twoDaysAgo = Math.floor(Date.now() / 1000) - 2 * 86400;
+  sql(`UPDATE ledger SET units = 9900, at = ${twoDaysAgo} WHERE ref IN ('${jobs[0]}', '${jobs[1]}') AND kind IN ('reservation', 'capture')`);
+  try {
+    const third = await create(token, "cap-c", { files: [{ name: "v.mp4", size: 3 }], frames: 300, max_credits: 300 });
+    assert.equal(third.status, 429, "19,800 purged units + 300 exceeds the 20,000 monthly cap");
+    assert.equal(third.data.error.code, "limit_reached");
+  } finally {
+    sql(`UPDATE ledger SET units = CASE kind WHEN 'reservation' THEN 1 ELSE 0 END WHERE ref IN ('${jobs[0]}', '${jobs[1]}') AND kind IN ('reservation', 'capture')`);
+  }
 });

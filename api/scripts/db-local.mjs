@@ -16,3 +16,5 @@ const d1 = (...args) => {
 d1("--file", "schema.sql");
 const columns = JSON.parse(d1("--command", "PRAGMA table_info(users)", "--json"));
 if (!columns[0]?.results?.some((column) => column.name === "invite_ref")) d1("--file", "migrations/0003_invite_revocation.sql");
+const jobColumns = JSON.parse(d1("--command", "PRAGMA table_info(jobs)", "--json"));
+if (!jobColumns[0]?.results?.some((column) => column.name === "purged_at")) d1("--file", "migrations/0004_idempotency_tombstone.sql");
