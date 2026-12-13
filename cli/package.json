@@ -1,1 +1,47 @@
-{"name":"@spyglass/cli","version":"0.1.2","private":true,"description":"Annotate images and videos by naming what to find.","type":"module","bin":{"spyglass":"dist/index.js"},"files":["dist","README.md","SKILL.md"],"engines":{"node":">=20"},"scripts":{"build":"tsc && chmod +x dist/index.js","typecheck":"tsc --noEmit","test":"npm run build && node --test test/*.test.mjs"},"dependencies":{"commander":"14.0.3"},"devDependencies":{"@types/node":"26.6.12","typescript":"7.0.2"}}
+{
+  "name": "@spyglass/cli",
+  "version": "0.2.0",
+  "description": "Turn images and videos into annotated computer vision datasets by naming what to find. Built for AI agents.",
+  "type": "module",
+  "bin": {
+    "spyglass": "dist/index.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "SKILL.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc && chmod +x dist/index.js",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "commander": "14.0.3"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "typescript": "7.0.2"
+  },
+  "homepage": "https://spyglass-roan.vercel.app",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/santleme/spyglass.git",
+    "directory": "cli"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "keywords": [
+    "computer-vision",
+    "dataset",
+    "annotation",
+    "sam3",
+    "ai-agents",
+    "cli"
+  ]
+}

@@ -5,7 +5,7 @@
 Node.js 20 or newer. You need an invite link.
 
 ```
-npm install -g https://spyglass-roan.vercel.app/spyglass-cli.tgz
+npm install -g @spyglass/cli
 spyglass join "<your invite link>"
 spyglass credits
 ```
