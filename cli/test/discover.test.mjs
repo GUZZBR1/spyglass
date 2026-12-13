@@ -8,7 +8,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-let server, api, input, jobs, keys;
+let server, api, input, jobs, keys, balance;
 
 const concepts = [
   { name: "cat", categories: { animal: 2 }, frames_seen: 2, example_phrases: ["two cats"], verified: null },
@@ -17,7 +17,7 @@ const concepts = [
 ];
 
 before(async () => {
-  jobs = new Map(); keys = new Map();
+  jobs = new Map(); keys = new Map(); balance = 1000;
   server = createServer((req, res) => {
     const json = (body, status = 200) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
     let data = "";
@@ -26,7 +26,11 @@ before(async () => {
       let body = {}; try { body = data ? JSON.parse(data) : {}; } catch {}
       if (req.url === "/v1/estimates") {
         const max = body.kind === "discover" ? body.frames * 10 : body.frames;
-        return json({ max_credits: max, balance: 1000, affordable: true, config: body });
+        return json({ max_credits: max, balance, affordable: balance >= max, config: body });
+      }
+      if (req.url.startsWith("/v1/jobs?request_key=")) {
+        const key = decodeURIComponent(req.url.slice("/v1/jobs?request_key=".length));
+        return json({ job: keys.has(key) ? jobs.get(keys.get(key)) : null });
       }
       if (req.url === "/v1/jobs" && req.method === "POST") {
         const key = req.headers["idempotency-key"];
@@ -119,4 +123,25 @@ test("annotate --objects auto refuses when the total exceeds --max-credits", asy
   assert.equal(result.code, 4);
   assert.equal(JSON.parse(result.stdout).error.code, "over_max_cost");
   assert.equal(jobs.size, before, "nothing was created or charged");
+});
+
+test("annotate --objects auto refuses upfront when balance covers discovery but not both legs", async () => {
+  balance = 60; // discovery up to 40 + annotation up to 30 = 70 > 60, cap 80 allows it
+  const before = jobs.size;
+  const result = await run(["annotate", input, "--objects", "auto", "--frames", "30",
+    "--discover-frames", "4", "--max-credits", "80", "--output", join(tmpdir(), "spyglass-never-2")]);
+  assert.equal(result.code, 4, result.stdout + result.stderr);
+  assert.equal(JSON.parse(result.stdout).error.code, "insufficient_credits");
+  assert.equal(jobs.size, before, "nothing was created or charged");
+  balance = 1000;
+});
+
+test("annotate --objects auto resumes a paid discovery without demanding its balance again", async () => {
+  balance = 30; // only the annotation leg; discovery from the earlier test is already paid
+  const dir = await mkdtemp(join(tmpdir(), "spyglass-cli-out-"));
+  const result = await run(["annotate", input, "--objects", "auto", "--frames", "30",
+    "--discover-frames", "5", "--max-credits", "80", "--output", join(dir, "dataset")]);
+  assert.equal(result.code, 0, result.stdout + result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout).discovered_objects, ["cat", "couch"]);
+  balance = 1000;
 });

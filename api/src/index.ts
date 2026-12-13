@@ -89,9 +89,12 @@ function plan(input: { kind?: string; files?: FileSpec[]; objects?: string[]; fo
   if (kind === "discover") {
     // Discovery names the objects itself; sampled frames are the unit of work,
     // priced per frame because a caption costs far more than a labeling pass.
-    const frames = input.frames ?? LIMITS.discoverFrames;
-    if (!Number.isInteger(frames) || frames < 1 || frames > LIMITS.discoverFrames)
+    const requested = input.frames ?? LIMITS.discoverFrames;
+    if (!Number.isInteger(requested) || requested < 1 || requested > LIMITS.discoverFrames)
       throw new Fail(400, "bad_frames", `frames must be 1 to ${LIMITS.discoverFrames} for discover.`);
+    // Images yield at most one sampled frame each, so reserving the full cap
+    // for a photo-only job would over-reserve (and refuse affordable jobs).
+    const frames = files.some((f) => VIDEO.test(f.name)) ? requested : Math.min(requested, files.length);
     const config: Config = { kind, objects: [], format: "coco", frames, dedup: null, interval: null };
     return { files, config, units: frames * LIMITS.discoverCreditsPerFrame };
   }
@@ -441,6 +444,15 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     return Response.json(view((await ownJob(env, me.id, jobId))), { status: 201 });
   }
   if (path === "/v1/jobs" && method === "GET") {
+    // Idempotency lookup without creating: the CLI checks whether a discovery
+    // job already exists (already paid/reserved) before demanding balance
+    // for a fresh one.
+    const requestKey = url.searchParams.get("request_key");
+    if (requestKey) {
+      const row = await env.DB.prepare("SELECT * FROM jobs WHERE user_id = ? AND request_key = ?")
+        .bind(me.id, requestKey).first<Job>();
+      return Response.json({ job: row ? view(await reconcile(env, row)) : null });
+    }
     const activeOnly = url.searchParams.get("active") === "1";
     const rows = await env.DB.prepare(activeOnly
       ? "SELECT * FROM jobs WHERE user_id = ? AND state IN ('uploading', 'queued', 'processing') ORDER BY created_at DESC LIMIT 100"

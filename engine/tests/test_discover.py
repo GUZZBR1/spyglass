@@ -79,3 +79,83 @@ def test_discover_job_frame_failure_does_not_sink_job(tmp_path):
     assert [c["name"] for c in report["concepts"]] == ["dog"]
     assert len(report["failures"]) == 1
     assert "caption exploded" in report["failures"][0]["error"]
+
+
+def _truncated_jpeg(path):
+    """Passes Image.verify() (header intact) but fails full decode."""
+    import io
+    import random
+
+    from PIL import Image
+
+    rng = random.Random(1)
+    image = Image.new("RGB", (100, 100))
+    image.putdata([(rng.randrange(256),) * 3 for _ in range(10000)])
+    buffer = io.BytesIO()
+    image.save(buffer, format="JPEG", quality=90)
+    data = buffer.getvalue()
+    path.write_bytes(data[: len(data) // 2])
+
+
+def test_discover_truncated_image_is_not_charged(tmp_path):
+    from PIL import Image
+
+    from spyglass_engine.concepts import Span
+    from spyglass_engine.discover import discover
+
+    inputs = tmp_path / "in"
+    inputs.mkdir()
+    _truncated_jpeg(inputs / "a.jpg")
+    Image.new("RGB", (32, 32), "red").save(inputs / "b.jpg")
+    captioned = []
+
+    def caption(image):
+        captioned.append(image)
+        return ["a cat"]
+
+    report = discover(inputs, tmp_path / "out", caption=caption,
+                      extract=lambda phrases: [Span("a cat", "animal")],
+                      max_frames=20)
+    assert report["sampled_frames"] == 1, "only the decoded frame is sampled/charged"
+    assert report["credits"] == report["images"] == 10
+    assert len(captioned) == 1
+    assert [c["name"] for c in report["concepts"]] == ["cat"]
+    assert len(report["failures"]) == 1
+    assert report["failures"][0]["source"] == "a.jpg"
+
+
+def test_discover_no_decodable_frame_fails_without_charge(tmp_path):
+    import pytest
+
+    from spyglass_engine import frames
+    from spyglass_engine.discover import discover
+
+    inputs = tmp_path / "in"
+    inputs.mkdir()
+    _truncated_jpeg(inputs / "a.jpg")
+    captioned = []
+    with pytest.raises(frames.InputError):
+        discover(inputs, tmp_path / "out",
+                 caption=lambda image: captioned.append(image) or ["a cat"],
+                 extract=lambda phrases: [], max_frames=20)
+    assert captioned == [], "captioning never ran, so the job fails uncharged"
+
+
+def test_discover_caption_failure_is_still_charged(tmp_path):
+    from PIL import Image
+
+    from spyglass_engine.discover import discover
+
+    inputs = tmp_path / "in"
+    inputs.mkdir()
+    Image.new("RGB", (32, 32), "blue").save(inputs / "a.jpg")
+    Image.new("RGB", (32, 32), "green").save(inputs / "b.jpg")
+
+    def caption(image):
+        raise RuntimeError("caption exploded")
+
+    report = discover(inputs, tmp_path / "out", caption=caption,
+                      extract=lambda phrases: [], max_frames=20)
+    assert report["sampled_frames"] == 2, "decoded frames reached captioning"
+    assert report["credits"] == 20, "captioning was attempted, so it is charged"
+    assert len(report["failures"]) == 2

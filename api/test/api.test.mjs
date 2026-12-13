@@ -333,11 +333,21 @@ test("discover jobs reserve per sampled frame and settle on the actual count", a
     json: { kind: "discover", files: [{ name: "v.mp4", size: 3 }], frames: 21 } });
   assert.equal(tooMany.status, 400);
 
+  // Photo-only input: one photo can sample at most one frame, so the
+  // default 20-frame cap must not reserve 200 credits.
+  const photoEstimate = await call("/v1/estimates", { method: "POST", token,
+    json: { kind: "discover", files: [{ name: "a.jpg", size: 3 }] } });
+  assert.equal(photoEstimate.data.max_credits, 10);
+  assert.equal(photoEstimate.data.config.frames, 1);
   const { data: job } = await call("/v1/jobs", { method: "POST", token,
-    json: { kind: "discover", files: [{ name: "a.jpg", size: 3 }], frames: 5, max_credits: 50 },
+    json: { kind: "discover", files: [{ name: "a.jpg", size: 3 }], max_credits: 10 },
     headers: { "idempotency-key": "disc-1" } });
-  assert.equal(job.reserved, 50);
-  assert.equal(await balance(token), 450);
+  assert.equal(job.reserved, 10, "accepted at the real maximum, not the frame cap");
+  assert.equal(await balance(token), 490);
+  const byKey = await call("/v1/jobs?request_key=disc-1", { token });
+  assert.equal(byKey.data.job.id, job.id, "idempotency lookup finds the job without creating");
+  const missing = await call("/v1/jobs?request_key=nope", { token });
+  assert.equal(missing.data.job, null);
   await upload(token, job.id);
   assert.equal((await start(token, job.id)).data.state, "queued");
   assert.equal(lastJob.config.kind, "discover", "discover jobs route to the discover service");

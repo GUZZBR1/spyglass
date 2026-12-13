@@ -117,8 +117,12 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES):
     caption(image) -> phrases; extract(phrases) -> spans with category.
     Sampled frames are written to output/frames/ so the API can verify
     ambiguous concepts against the exact pixels the caption came from.
-    One frame failing never sinks the job; it is recorded in failures and
-    only sampled frames are charged.
+    One frame failing never sinks the job; it is recorded in failures.
+    Only frames decoded and prepared for captioning are charged: a file
+    that passes header checks but does not decode (truncated JPEG) is a
+    failure, not a sampled frame. A frame that reaches captioning and
+    fails there is charged — the work was attempted. If no frame reaches
+    captioning the job fails and nothing is charged.
     """
     import json
     from pathlib import Path
@@ -134,6 +138,7 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES):
     selected, failures, _duplicates, workdir = frames.select([inputs], max_frames)
     per_frame_spans = []
     frame_names = []
+    sampled = 0
     with workdir:
         if not selected:
             raise frames.InputError(f"no usable input: {failures}")
@@ -142,17 +147,28 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES):
             try:
                 with Image.open(path) as opened:
                     image = ImageOps.exif_transpose(opened).convert("RGB")
+                    image.load()  # decode fully: verify() alone passes truncated files
+            except Exception as error:  # never reached captioning: not charged
+                failures.append({"source": source, "timestamp": timestamp,
+                                 "frame": index,
+                                 "error": f"{type(error).__name__}: {error}"})
+                per_frame_spans.append([])
+                frame_names.append(None)
+                continue
+            sampled += 1
+            try:
                 image.save(output / name, quality=90)
                 phrases = caption(image)
                 per_frame_spans.append(extract(phrases))
                 frame_names.append(name)
-            except Exception as error:  # one bad frame must not sink discovery
+            except Exception as error:  # reached captioning: charged, recorded
                 failures.append({"source": source, "timestamp": timestamp,
                                  "frame": index,
                                  "error": f"{type(error).__name__}: {error}"})
                 per_frame_spans.append([])
                 frame_names.append(name if (output / name).exists() else None)
-    sampled = len(selected)  # frames actually sampled; caption failures are recorded, not hidden
+    if not sampled:
+        raise frames.InputError(f"no frame could be decoded: {failures}")
     concepts = []
     for concept in aggregate_span_discoveries(per_frame_spans):
         indices = [i for i, spans in enumerate(per_frame_spans)

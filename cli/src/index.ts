@@ -287,6 +287,25 @@ async function submit(config: object, files: Awaited<ReturnType<typeof collect>>
 const jobKey = (parts: unknown[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 const estimate = (config: object) => json<{ max_credits: number; balance: number; affordable: boolean }>("/v1/estimates", config);
 
+/** The discovery job a re-run would resume, if it already exists and is not a
+ *  dead attempt. Probing by idempotency key creates and charges nothing, so
+ *  the balance check for a fresh discovery never blocks resuming a paid one. */
+async function resumableJob(key: string): Promise<Job | null> {
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const { job } = await json<{ job: Job | null }>(
+      `/v1/jobs?request_key=${encodeURIComponent(attempt ? `${key}-${attempt}` : key)}`);
+    if (!job) return null;
+    if (job.state === "failed" || job.state === "cancelled") continue;
+    if (job.state === "completed") {
+      const gone = await request(`/v1/jobs/${job.id}/result`)
+        .then(() => false, (error) => { if (error.code === "expired") return true; throw error; });
+      if (gone) continue; // submit would start (and charge) a new attempt
+    }
+    return job;
+  }
+  return null;
+}
+
 annotation(program.command("estimate").description("most credits a job could use; uploads nothing")).action(async (input, o: Options) => {
   const files = await collect(input);
   if (o.objects.trim() === "auto") {
@@ -345,6 +364,16 @@ annotation(program.command("annotate").description("upload, process and download
           4, "over_max_cost");
       const config = discoverSettings(files, o.discoverFrames);
       const key = jobKey([config, files.map((f) => [f.source, f.mtime]), "auto", budget]);
+      // A fresh discovery is charged before annotation is reserved, so the
+      // balance must cover both legs upfront or the user pays for discovery
+      // and gets no dataset. Resuming an existing discovery is exempt: that
+      // leg is already paid/reserved, only annotation needs balance.
+      if (!(await resumableJob(key))
+          && discoverEst.balance < discoverEst.max_credits + annotateEst.max_credits)
+        throw new CliError(
+          `Discovery (up to ${discoverEst.max_credits}) + annotation (up to ${annotateEst.max_credits}) needs `
+          + `${discoverEst.max_credits + annotateEst.max_credits} credits but the balance is ${discoverEst.balance}. Nothing was charged.`,
+          4, "insufficient_credits");
       const discoverJob = await submit(config, files, key, discoverEst.max_credits);
       const done = await follow(discoverJob.id);
       discovered = (done.report?.concepts ?? [])
