@@ -1,0 +1,23 @@
+{
+  "benchmark": "frame_extraction",
+  "date": "2026-12-13",
+  "environment": {"provider": "modal", "gpu": "L4 container (extraction is CPU-bound)", "cpu": 8},
+  "workload": {"video": "synthetic 600 s, 720p30, 412 MB", "frames_sampled": 500},
+  "metrics": {
+    "sequential_seeks_seconds_500": 180.4,
+    "sequential_seeks_seconds_1000": 350.6,
+    "single_pass_seconds_500_range": [4.3, 6.8],
+    "variants_seconds_500": {
+      "sequential_seeks": 172.7,
+      "parallel_seeks_x4": 51.4,
+      "parallel_seeks_x8": 40.2,
+      "parallel_seeks_x16": 37.2,
+      "single_pass_fps_filter": 4.1,
+      "nvdec": 12.8,
+      "single_pass_select_per_frame_eq": 39.1
+    }
+  },
+  "repetitions": 3,
+  "notes": "The fps filter picks frames up to half a slice early/repeated (measured by frame identity); the shipped implementation selects exact indices in one decode pass instead. Fallbacks to parallel seeks: sparse sampling, frame-count mismatch, VFR, step <= 1 frame.",
+  "source": "PR #4 (perf/single-pass-extraction) and its review thread"
+}

@@ -1,0 +1,16 @@
+{
+  "benchmark": "sam3_inference",
+  "date": "2026-12-13",
+  "environment": {"provider": "modal", "gpu": "L4", "model": "SAM 3 (official, bf16)", "cpu": 8},
+  "workload": {"images": 100, "image_size": "1280x720", "concepts": 2, "detections": 432, "input": "synthetic"},
+  "metrics": {
+    "cold_start_load_seconds": 26.05,
+    "seconds_per_image_warm": 0.344,
+    "images_per_gpu_hour": 10470,
+    "vram_peak_gb": 5.34,
+    "end_to_end_seconds_100_images": 80.44
+  },
+  "repetitions": 1,
+  "notes": "L4 has 24 GB VRAM; the model needs 5.34 GB, so a T4 fits. T4 inference speed not measured yet. In the 500-frame job the same path measured 0.325 s/image.",
+  "source": "measurement session 2026-12-13; cost analysis kept with the project records"
+}

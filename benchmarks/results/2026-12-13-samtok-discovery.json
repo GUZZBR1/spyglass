@@ -1,0 +1,18 @@
+{
+  "benchmark": "concept_discovery_samtok",
+  "date": "2026-12-13",
+  "environment": {"provider": "modal", "gpu": "T4", "model": "SAMTok-v2-2B (bf16)", "cpu": 4},
+  "workload": {"images": ["000000039769", "000000037777", "000000397133"], "dataset": "COCO val2017", "prompt": "dense grounded caption", "max_new_tokens": 512},
+  "metrics": {
+    "load_seconds_including_download": 145.2,
+    "seconds_per_image": [144.6, 29.6, 30.7],
+    "tokens_per_image": [218, 512, 401],
+    "phrases_per_image": [11, 8, 16],
+    "masks_decoded_per_image": [13, 101, 36],
+    "vram_peak_gb": 8.19,
+    "session_cost_usd_estimate": 0.06
+  },
+  "repetitions": 1,
+  "notes": "First image includes warmup. Phrases discover and name objects well but are not clean classes; normalization is PR #6. Mask count is unreliable (101 masks for 8 phrases) and masks are not used. The tokenizer codec is not needed for phrase discovery. Design: sample about one frame per minute of video, never per labeled frame (30 s vs SAM 3's 0.33 s).",
+  "source": "measurement session 2026-12-13; smoke run of the discovery app the same day"
+}
