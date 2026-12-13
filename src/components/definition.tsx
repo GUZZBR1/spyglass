@@ -45,7 +45,7 @@ export function Definition({ id, children }: { id: string; children: ReactNode }
       {children}
       <span className="entry" role="tooltip" id={id}>
         <span className="headword">spyglass</span>
-        <span className="sense">A tool that goes through hours of video, samples frames and labels what you name.</span>
+        <span className="sense">A tool that goes through hours of video, samples frames, discovers the objects and labels them.</span>
       </span>
     </span>
   );

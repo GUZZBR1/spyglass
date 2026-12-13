@@ -13,7 +13,7 @@ export const metadata: Metadata = {
   title: "spyglass",
   description: "Turn images and video into labeled datasets by naming what to find. Boxes and masks in COCO and YOLO, from the command line. Private beta.",
   alternates: { canonical: "/", types: { "text/markdown": "/index.md" } },
-  openGraph: { title: "Spyglass: let your agent see more", description: "Name the objects, get a labeled dataset. Built for AI agents.", url: "/", siteName: "Spyglass", type: "website" },
+  openGraph: { title: "Spyglass: let your agent see more", description: "Turn any video into a labeled dataset. Discovery included. Built for AI agents.", url: "/", siteName: "Spyglass", type: "website" },
 };
 
 export const viewport: Viewport = { themeColor: "#3F3DA1" };
