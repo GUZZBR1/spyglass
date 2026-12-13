@@ -317,3 +317,24 @@ def test_a_held_frame_is_exported_once(tmp_path, budget, interval):
             assert len(numbers) == min(budget, 61)
         for number, (*_, seconds) in zip(numbers, selected):  # each label is a time its frame is on screen
             assert number / 30 - 1e-3 <= seconds and (number == 60 or seconds < (number + 1) / 30)
+
+
+def test_spare_samples_take_the_nearest_free_frames():
+    from spyglass_engine.frames import one_sample_per_frame
+    # Frames every 0.1 s up to 0.9, one held until 5 s, then a few more.
+    shown = [i / 10 for i in range(10)] + [5.0, 5.1]
+    times = [0.05, 1.5, 2.5, 3.5]  # the last three all land on the held frame
+    assert one_sample_per_frame(shown, times, spread=True) == [0.05, 0.8, 1.5, 5.0]
+    assert one_sample_per_frame(shown, times, spread=False) == [0.05, 1.5]
+
+
+def test_frames_less_than_a_millisecond_apart_are_each_exported_once(tmp_path):
+    from spyglass_engine import frames
+    video = tmp_path / "close.mp4"
+    # Frames 1 and 2 start 0.4 ms apart; the last one stays up, so spare samples go looking for them.
+    ticks = "if(eq(N,0),0,if(eq(N,1),334,if(eq(N,2),338,if(eq(N,9),20000,N*334))))"
+    numbered_video(video, 10, "30", "-vf", f"settb=1/10000,setpts='{ticks}'", "-fps_mode", "vfr",
+                   "-enc_time_base", "1/10000", "-video_track_timescale", "10000", "-bf", "0")
+    selected, failures, _, workdir = frames.select([video], 100)
+    with workdir:
+        assert failures == [] and [number_of(path) for path, *_ in selected] == list(range(10))

@@ -1,7 +1,6 @@
 """Input validation and frame selection. CPU only: nothing here needs a GPU."""
 
 import json
-import math
 import shutil
 import subprocess
 import tempfile
@@ -149,21 +148,27 @@ def shown_at(frames, seconds):
 def one_sample_per_frame(shown, times, spread):
     """The sample times to use so that no frame is exported, and charged, twice.
 
-    A frame that stays up catches several samples. With `spread`, the spare ones move to the nearest frames
-    not yet taken, so there are still len(times) images (len(times) must not exceed len(shown)); otherwise
-    they are dropped, keeping to the times that were asked for.
+    A frame that stays up catches several samples. With `spread`, each spare one moves to the frame nearest
+    to it in time that is not taken yet, so there are still len(times) images (len(times) must not exceed
+    len(shown)); otherwise the spares are dropped, keeping to the times that were asked for.
     """
-    chosen, last = [], -1
-    for i, seconds in enumerate(times):
-        on_screen = max(0, bisect_right(shown, seconds + 1e-6) - 1)
-        # Move past frames already taken, but leave one for each sample still to come.
-        index = min(max(on_screen, last + 1), len(shown) - len(times) + i) if spread else on_screen
-        if index == last:
-            continue
-        last = index
-        # A moved sample is labelled with its own frame's start, rounded up so it still falls on that frame.
-        chosen.append(seconds if index == on_screen else math.ceil(shown[index] * 1000 - 0.001) / 1000)
-    return chosen
+    chosen, spares = {}, []
+    for seconds in times:
+        index = max(0, bisect_right(shown, seconds + 1e-6) - 1)
+        if index in chosen:
+            spares.append(seconds)
+        else:
+            chosen[index] = seconds
+    if spread:
+        free = [i for i in range(len(shown)) if i not in chosen]
+        starts = [shown[i] for i in free]
+        for seconds in spares:
+            at = bisect_right(starts, seconds)
+            if at == len(starts) or (at and seconds - starts[at - 1] <= starts[at] - seconds):
+                at -= 1
+            # Labelled with the frame's own start, not rounded to milliseconds: frames can be closer than that.
+            chosen[free.pop(at)] = round(starts.pop(at), 6)
+    return [chosen[index] for index in sorted(chosen)]
 
 
 def _lookup(values, low, high):
