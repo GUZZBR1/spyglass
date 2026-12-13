@@ -39,6 +39,11 @@
   .beta p { max-width: 560px; font: 400 16px/22px var(--font-plex), monospace; }
   .badge { display: inline-block; margin-top: 16px; padding: 4px 10px; border: 3px outset #ffd600; background: #060606; color: #ffd600; font: 14px/18px var(--font-plex), monospace; }
   .hero .command { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; width: fit-content; max-width: 100%; margin-top: 24px; padding: 8px 8px 8px 16px; border: 2px solid var(--edge); box-shadow: 8px 8px 0 color-mix(in srgb, var(--shadow) 75%, transparent); background: var(--box); font: 16px/28px var(--font-plex), monospace; }
+  .install { width: fit-content; max-width: 100%; margin-top: 24px; }
+  .install-tabs { display: flex; }
+  .install-tabs button { min-height: 44px; padding: 0 20px; border: 2px solid transparent; border-bottom: 0; color: var(--pale); font: 16px/22px var(--font-plex), monospace; cursor: pointer; }
+  .install-tabs button[aria-selected="true"] { position: relative; z-index: 1; margin-bottom: -2px; border-color: var(--edge); background: var(--box); color: var(--white); }
+  .hero .install-command { margin-top: 0; }
   .command code { min-width: 0; overflow-wrap: anywhere; font: inherit; }
   .meter pre code { font: inherit; }
   .command button { min-height: 44px; padding: 0 16px; background: var(--pale); color: var(--brand); cursor: pointer; }

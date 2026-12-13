@@ -1,0 +1,30 @@
+#!/bin/sh
+# Install the Spyglass CLI. Requires Node.js 20 or newer.
+# Usage: curl -fsSL https://spyglass-roan.vercel.app/install | sh
+set -eu
+
+if ! command -v node >/dev/null 2>&1; then
+  echo "Spyglass needs Node.js 20 or newer, and node was not found." >&2
+  echo "Install it from https://nodejs.org and run this again." >&2
+  exit 1
+fi
+
+major=$(node -p 'process.versions.node.split(".")[0]')
+if [ "$major" -lt 20 ]; then
+  echo "Spyglass needs Node.js 20 or newer; found $(node --version)." >&2
+  echo "Update Node.js from https://nodejs.org and run this again." >&2
+  exit 1
+fi
+
+if ! command -v npm >/dev/null 2>&1; then
+  echo "npm was not found. It normally comes with Node.js: https://nodejs.org" >&2
+  exit 1
+fi
+
+echo "Installing @spyglass-ai/cli..."
+npm install -g @spyglass-ai/cli
+
+echo
+echo "Installed: $(spyglass --version 2>/dev/null || echo spyglass)"
+echo "Next: spyglass join \"<your invite link>\""
+echo "Or paste your invite link to your coding agent and ask it to set Spyglass up."

@@ -8,6 +8,7 @@ import { CopyButton } from "@/components/copy-button";
 import { CostEstimator } from "@/components/cost-estimator";
 import { OutputExplorer } from "@/components/output-explorer";
 import { HeroScene } from "@/components/hero-scene";
+import { InstallTabs } from "@/components/install-tabs";
 import { Opening } from "@/components/opening";
 import { ShoreScene } from "@/components/shore-scene";
 import { SiteFooter } from "@/components/site-footer";
@@ -19,7 +20,6 @@ const CONTACT = process.env.NEXT_PUBLIC_CONTACT_EMAIL ?? "";
 const MAILTO = `mailto:${CONTACT}?subject=${encodeURIComponent("Spyglass beta access")}&body=${encodeURIComponent("Name:\nOrganization:\nWhat do you want to annotate?\n")}`;
 
 const AGENT_PROMPT = "Read https://spyglass-roan.vercel.app/skill.md and help me set up Spyglass.";
-const COMMAND = 'spyglass annotate ./video.mp4 --objects "hand" --max-credits 100';
 const LD = {
   "@context": "https://schema.org", "@type": "SoftwareApplication", name: "Spyglass", url: "https://spyglass-roan.vercel.app",
   applicationCategory: "DeveloperApplication", operatingSystem: "Linux, macOS, Windows",
@@ -65,10 +65,7 @@ export default function Home() {
             </header>
             <h1>Name what to find. Get a labeled dataset.</h1>
             <p>Spyglass turns your images and video into boxes and masks in COCO or YOLO. You run it from a terminal, or your agent does.</p>
-            <div className="command">
-              <code>$ {COMMAND}</code>
-              <CopyButton text={COMMAND} label="Copy" />
-            </div>
+            <InstallTabs />
             <a className="hero-cta" href="#demo">
               Request access ▷
             </a>
