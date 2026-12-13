@@ -10,7 +10,7 @@ export function CostEstimator() {
       <div className="wrap cost">
         <div>
           <h2>Know the most it can cost</h2>
-          <p>One credit is one labeled image. You set the ceiling, and a job never goes over it.</p>
+          <p>One credit is one labeled image; object discovery is 10 credits per sampled frame. You set the ceiling, and a job never goes over it.</p>
           <p className="kicker">Failed jobs are free. There are no payments yet: invited teams receive credits.</p>
         </div>
         <div className="meter">
