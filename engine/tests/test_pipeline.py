@@ -209,3 +209,38 @@ def test_each_sample_gets_the_frame_on_screen(tmp_path, monkeypatch, name, optio
     # Matroska stores whole milliseconds, so there a frame starts at its rounded time.
     start = (lambda n: round(n / 30, 3)) if name.endswith(".mkv") else (lambda n: n / 30)
     assert [number_of(t) for t in targets] == [max(n for n in shown if start(n) <= s + 1e-6) for s in times]
+
+
+def test_large_avi_with_b_frames_is_extracted_in_batches_without_seeking(tmp_path, monkeypatch):
+    from spyglass_engine import frames
+    video = tmp_path / "long.avi"
+    numbered_video(video, 5000, "25", "-c:v", "libx264")
+    monkeypatch.setattr(frames, "extract", lambda *_: pytest.fail("seeked in an AVI"))
+    times = frames.sample_times(200.0, 5000)
+    targets = [tmp_path / f"00000_{i:06d}.jpg" for i in range(len(times))]
+    assert all(frames.extract_frames(video, times, targets, 200.0, 25.0))
+    assert [number_of(t) for t in targets] == [i % 1024 for i in range(5000)]  # the blocks hold ten bits
+
+
+def test_avi_with_dropped_frames_keeps_their_time(tmp_path):
+    from spyglass_engine import frames
+    video = tmp_path / "dropped.avi"
+    numbered_video(video, 150, "25", "-vf", "select='not(between(n,40,49))'", "-fps_mode", "vfr", "-c:v", "mjpeg")
+    times = [1.5, 1.8, 4.5]  # before, inside and after the hole
+    targets = [tmp_path / f"00000_{i:06d}.jpg" for i in range(len(times))]
+    assert all(frames.extract_frames(video, times, targets, 6.0, 25.0))
+    assert [number_of(t) for t in targets] == [37, 39, 112]
+
+
+@pytest.mark.parametrize("count", [3, 20])  # seeks, then a single pass
+def test_the_first_video_stream_is_the_one_extracted(tmp_path, monkeypatch, count):
+    from spyglass_engine import frames
+    first, second, video = tmp_path / "a.mp4", tmp_path / "b.mp4", tmp_path / "both.mp4"
+    numbered_video(first, 90, "30")
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=gray:s=176x32:r=25:d=3", str(second)], check=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-i", str(first), "-i", str(second), "-map", "0:v", "-map", "1:v",
+                    "-c", "copy", str(video)], check=True)
+    times = [0.15 + 0.1 * i for i in range(count)]
+    targets = [tmp_path / f"00000_{i:06d}.jpg" for i in range(count)]
+    assert all(frames.extract_frames(video, times, targets, 3.0, 30.0))
+    assert [number_of(t) for t in targets] == [int(s * 30 + 1e-6) for s in times]

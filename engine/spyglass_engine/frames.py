@@ -16,6 +16,10 @@ MAX_SIDE = 8192
 MAX_IMAGE_BYTES = 50 * 1024**2
 MAX_VIDEO_BYTES = 2 * 1024**3
 MAX_VIDEO_SECONDS = 2 * 3600
+# The one stream that is measured, indexed and extracted: the first video, cover art aside. Left to itself,
+# ffmpeg decodes the largest one, whose frames and size limits nobody checked.
+STREAM = "V:0"
+BATCH = 2000  # samples per decode pass: the select expression has to fit in one command line argument
 
 
 # Containers only: playlist formats would let an uploaded file make ffmpeg read other files.
@@ -60,7 +64,7 @@ def probe_video(path):
     if path.stat().st_size > MAX_VIDEO_BYTES:
         raise InputError(f"video larger than {MAX_VIDEO_BYTES} bytes")
     result = subprocess.run(
-        ["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", CONTAINERS, "-select_streams", "v:0",
+        ["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", CONTAINERS, "-select_streams", STREAM,
          "-show_entries", "stream=width,height,avg_frame_rate:format=duration", "-of", "json", str(path.resolve())],
         capture_output=True, text=True, timeout=60)
     try:
@@ -92,34 +96,33 @@ def sample_times(duration, max_frames, interval=None):
 def extract(video, seconds, target):
     result = subprocess.run(
         ["ffmpeg", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", CONTAINERS, "-ss", str(seconds), "-i", str(video.resolve()),
-         "-frames:v", "1", "-q:v", "2", "-y", str(target)],
+         "-map", f"0:{STREAM}", "-frames:v", "1", "-q:v", "2", "-y", str(target)],
         capture_output=True, text=True, timeout=120)
     return result.returncode == 0 and target.exists()
 
 
 def frame_times(video, fps):
-    """Presentation time of every frame, in order, on the clock that ffmpeg's -ss and select use.
+    """(presentation time of every frame in order, on the clock of ffmpeg's -ss and select; is it AVI).
 
-    Read from the packets, so nothing is decoded. AVI stores no presentation times (with B-frames
-    ffmpeg's are frames off), but its frame slots are evenly spaced: position is time there.
+    Read from the packets, so nothing is decoded. AVI stores only decoding times. Sorted, they are still the
+    times at which the frames are shown, including the slots a recorder left empty when it dropped frames.
     """
     result = subprocess.run(
-        ["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", CONTAINERS, "-select_streams", "v:0",
-         "-show_entries", "packet=pts_time,flags:format=start_time,format_name", "-of", "json", str(video.resolve())],
+        ["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", CONTAINERS, "-select_streams", STREAM,
+         "-show_entries", "packet=pts_time,dts_time,flags:format=start_time,format_name", "-of", "json", str(video.resolve())],
         capture_output=True, text=True, timeout=600)
     try:
         data = json.loads(result.stdout)
-        packets = [p for p in data["packets"] if "D" not in p.get("flags", "")]  # D: decoded but never shown
-        if data["format"]["format_name"] == "avi":
-            times = [i / fps for i in range(len(packets))]
-        else:
-            start = float(data["format"].get("start_time", 0))
-            times = sorted(float(p["pts_time"]) - start for p in packets if "pts_time" in p)
+        avi = data["format"]["format_name"] == "avi"
+        clock = "dts_time" if avi else "pts_time"
+        times = sorted(float(p[clock]) for p in data["packets"]
+                       if clock in p and "D" not in p.get("flags", ""))  # D: decoded but never shown
+        start = times[0] if avi and times else float(data["format"].get("start_time", 0))
     except (ValueError, KeyError) as error:
         raise InputError(f"unreadable video: {result.stderr.strip()[:200]}") from error
     if not times:
         raise InputError("unreadable video: no frame timestamps")
-    return times
+    return [t - start for t in times], avi
 
 
 def shown_at(frames, seconds):
@@ -130,41 +133,45 @@ def shown_at(frames, seconds):
 def _lookup(values, low, high):
     """values[selected_n] as an ffmpeg expression: a binary search, so each decoded frame costs O(log n)."""
     if high - low == 1:
-        return f"{values[low]:.6f}"
+        return values[low]
     middle = (low + high) // 2
     return f"if(lt(selected_n\\,{middle})\\,{_lookup(values, low, middle)}\\,{_lookup(values, middle, high)})"
 
 
-def _extract_single_pass(video, starts, targets, duration, fps):
-    """Decode the video once, keeping the frames that start at `starts` (ascending, repeats allowed).
+def _extract_single_pass(video, wanted, targets, duration, by_index=False):
+    """Decode the video once per BATCH samples, keeping the frames named by `wanted` (ascending, repeats allowed).
 
-    These are the same frames a seek would return. (The fps filter is not used: it resamples and can
-    repeat or shift frames; one eq() term per sample measured 39 s.) Returns False without keeping
-    partial output when a frame is missing; the caller then seeks.
+    `wanted` holds start times, the same frames a seek would return, or with by_index positions in decoding
+    output, for AVI, whose decoded timestamps cannot be trusted. (The fps filter is not used: it resamples and
+    can repeat or shift frames; one eq() term per sample measured 39 s.) Returns False without keeping partial
+    output when a frame is missing.
     """
-    unique = sorted(set(starts))
-    # 10 us of slack absorbs printing precision; frames are much further apart than that.
-    expression = f"st(0\\,{_lookup([u - 0.00001 for u in unique], 0, len(unique))});gte(t\\,ld(0))*(isnan(prev_pts)+lt(prev_pts*TB\\,ld(0)))"
-    if len(expression) > 120_000:  # the operating system limits the length of one argument
-        return False
-    filters = f"select='{expression}'"
-    if video.suffix.lower() == ".avi":
-        filters = f"setpts=N/({fps:.17g}*TB),{filters}"
+    unique = sorted(set(wanted))
     # Targets are "<prefix>_%06d.jpg" in one directory; ffmpeg writes the same pattern.
     pattern = str(targets[0].with_name(targets[0].name.rsplit("_", 1)[0] + "_%06d.jpg"))
-    result = subprocess.run(
-        ["ffmpeg", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", CONTAINERS,
-         "-i", str(video.resolve()), "-vf", filters, "-vsync", "vfr",
-         "-frames:v", str(len(unique)), "-q:v", "2", "-start_number", "0", "-y", pattern],
-        capture_output=True, text=True, timeout=min(1500, max(180, 2 * duration)))
     written = targets[:len(unique)]
-    if result.returncode != 0 or not all(target.exists() for target in written):
-        for target in written:
-            target.unlink(missing_ok=True)
-        return False
+    for first in range(0, len(unique), BATCH):
+        batch = unique[first:first + BATCH]
+        if by_index:
+            expression = f"st(0\\,{_lookup([str(n) for n in batch], 0, len(batch))});eq(n\\,ld(0))"
+            filters = f"select='{expression}',setpts=N/TB"  # the file's own timestamps may repeat
+        else:
+            # 10 us of slack absorbs printing precision; frames are much further apart than that.
+            table = _lookup([f"{t - 0.00001:.6f}" for t in batch], 0, len(batch))
+            expression = f"st(0\\,{table});gte(t\\,ld(0))*(isnan(prev_pts)+lt(prev_pts*TB\\,ld(0)))"
+            filters = f"select='{expression}'"
+        result = subprocess.run(
+            ["ffmpeg", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", CONTAINERS,
+             "-i", str(video.resolve()), "-map", f"0:{STREAM}", "-vf", filters, "-vsync", "vfr",
+             "-frames:v", str(len(batch)), "-q:v", "2", "-start_number", str(first), "-y", pattern],
+            capture_output=True, text=True, timeout=min(1500, max(180, 2 * duration)))
+        if result.returncode != 0 or not all(target.exists() for target in written[first:first + len(batch)]):
+            for target in written:
+                target.unlink(missing_ok=True)
+            return False
     # Several samples can fall on one frame. Fill from the end so no source is overwritten before use.
-    for index in range(len(starts) - 1, -1, -1):
-        source = targets[bisect_right(unique, starts[index]) - 1]
+    for index in range(len(wanted) - 1, -1, -1):
+        source = targets[bisect_right(unique, wanted[index]) - 1]
         if source != targets[index]:
             shutil.copyfile(source, targets[index])
     return True
@@ -177,18 +184,21 @@ def extract_frames(video, times, targets, duration, fps):
     more than seeking: at the measured rates (parallel seeks ~0.045 s/frame, single-pass decode
     ~4,400 fps at 720p) the crossover is roughly 200 video frames per sampled frame. Measured
     2026-12-13 on Modal (L4 container, 600 s 720p30, 500 frames): single pass ~4 s, against
-    172.7 s for one seek per frame and 37.2 s for 16 parallel seeks. AVI always takes the single
-    pass, because seeking in it lands on the wrong frame.
+    172.7 s for one seek per frame and 37.2 s for 16 parallel seeks. AVI never seeks, because
+    seeking in it can land on the wrong frame: if its decode pass fails, the frames are reported failed.
     """
-    frames = frame_times(video, fps)
+    frames, avi = frame_times(video, fps)
     starts = [shown_at(frames, seconds) for seconds in times]
-    if video.suffix.lower() == ".avi" or (len(times) >= 8 and duration * fps <= 200 * len(times)):
+    if avi or (len(times) >= 8 and duration * fps <= 200 * len(times)):
+        wanted = [bisect_right(frames, start) - 1 for start in starts] if avi else starts
         try:
-            if _extract_single_pass(video, starts, targets, duration, fps):
+            if _extract_single_pass(video, wanted, targets, duration, avi):
                 return [True] * len(times)
         except subprocess.TimeoutExpired:
             for target in targets:
                 target.unlink(missing_ok=True)
+        if avi:
+            return [False] * len(times)
     with ThreadPoolExecutor(min(8, len(times))) as pool:
         return list(pool.map(
             lambda pair: extract(video, f"{max(0, pair[0] - 0.00001):.6f}", pair[1]),
