@@ -1,12 +1,13 @@
 """The model is faked here on purpose: these tests cover everything around it."""
 
 import json
+import shutil
 import subprocess
 
 import numpy as np
 import pytest
 import supervision as sv
-from PIL import Image
+from PIL import Image, ImageChops
 from pycocotools.coco import COCO
 
 from spyglass_engine import frames
@@ -83,6 +84,39 @@ def test_model_failure_on_every_frame_is_an_error(images, tmp_path):
 
     with pytest.raises(RuntimeError, match="every frame failed"):
         annotate([images], ["hand"], tmp_path / "out", broken)
+
+
+def test_frames_are_prepared_ahead_without_changing_results(images, tmp_path):
+    """The same frames, pixels, order and report whether frames are decoded ahead or in the loop."""
+    report = annotate([images], ["hand", "screwdriver"], tmp_path / "loop", fake, "coco", prefetch=0)
+    ahead = annotate([images], ["hand", "screwdriver"], tmp_path / "ahead", fake, "coco", prefetch=8)
+    for key in ("images", "objects", "objects_per_class", "images_without_detections", "failures"):
+        assert ahead[key] == report[key]
+    # Same files and pixel content: annotations (with scores and masks) and the frame list.
+    assert json.loads((tmp_path / "loop" / "annotations.json").read_text()) == \
+        json.loads((tmp_path / "ahead" / "annotations.json").read_text())
+    manifest = lambda where: json.loads((tmp_path / where / "manifest.json").read_text())["images"]
+    assert manifest("loop") == manifest("ahead")
+
+
+def test_a_predictor_can_receive_the_model_input_ready(images, tmp_path):
+    seen = []
+
+    def prepared(image, concepts):
+        seen.append((type(image).__name__, image.pixels.shape, (image.width, image.height)))
+        return []
+
+    prepared.prepared_input = True
+    report = annotate([images], ["hand"], tmp_path / "out", prepared, prefetch=4)
+    assert report["images"] == 2 and report["objects"] == 0
+    assert seen == [("ModelInput", (1008, 1008, 3), (100, 80))] * 2
+
+
+def test_a_broken_frame_is_reported_where_it_would_have_been_read(images, tmp_path):
+    (images / "broken.jpg").write_bytes(b"not an image")
+    report = annotate([images], ["hand"], tmp_path / "out", fake, prefetch=8)
+    assert report["images"] == 2
+    assert report["failures"][0]["source"] == "broken.jpg"
 
 
 def test_preselected_frames_are_reused_without_decoding_twice(images, tmp_path, monkeypatch):
@@ -338,3 +372,68 @@ def test_frames_less_than_a_millisecond_apart_are_each_exported_once(tmp_path):
     selected, failures, _, workdir = frames.select([video], 100)
     with workdir:
         assert failures == [] and [number_of(path) for path, *_ in selected] == list(range(10))
+
+
+def test_single_pass_extraction_returns_the_frames_seeking_would(tmp_path):
+    """The select expression on a real decoder: one decode pass against one seek per time.
+
+    The two paths must name the same frames -- same pixels, not merely the same times --
+    on a video with a repeated sample (two times on one frame) and a tie (a time between
+    two frames). Skipped where ffmpeg or ffprobe is missing; the fake-model tests above
+    run everywhere.
+    """
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("needs ffmpeg and ffprobe")
+    video = tmp_path / "clip.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=160x120:rate=10:duration=6",
+                    "-pix_fmt", "yuv420p", str(video)], check=True)
+    duration = 6.0
+    times = [0.0, 0.05, 0.35, 0.35, 1.1, 1.95, 2.7, 3.3, 4.05, 4.85, 5.5, 5.9]  # ordered, one repeat
+    one_pass = [tmp_path / f"pass_{index:03d}.jpg" for index in range(len(times))]
+    seeks = [tmp_path / f"seek_{index:03d}.jpg" for index in range(len(times))]
+    assert frames.extract_frames(video, times, one_pass, duration, 10.0) == [True] * len(times)
+    starts = [frames.shown_at(frames.frame_times(video, 10.0)[0], seconds) for seconds in times]
+    for start, target in zip(starts, seeks):
+        assert frames.extract(video, f"{max(0, start - 0.00001):.6f}", target)
+    for selected, sought in zip(one_pass, seeks):
+        with Image.open(selected) as a, Image.open(sought) as b:
+            assert ImageChops.difference(a.convert("RGB"), b.convert("RGB")).getbbox() is None
+
+
+def test_single_pass_extraction_ignores_whatever_the_target_names_are(tmp_path):
+    """ffmpeg numbers its own output; the caller's targets must come back under their own
+    names, whatever their spelling, and no intermediate file may be left behind. The full
+    job path survived this once only because its names happened to be six digits wide."""
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("needs ffmpeg and ffprobe")
+    video = tmp_path / "clip.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=160x120:rate=10:duration=3",
+                    "-pix_fmt", "yuv420p", str(video)], check=True)
+    targets = [tmp_path / f"frame_{index}.jpg" for index in range(3)]  # one digit, no padding
+    assert frames._extract_single_pass(video, [0.0, 1.0, 1.5], targets, 3.0) is True
+    assert all(target.exists() for target in targets)
+    assert sorted(path.name for path in tmp_path.iterdir() if path.name.startswith("frame_")) == \
+        ["frame_0.jpg", "frame_1.jpg", "frame_2.jpg"]
+
+
+def test_index_mode_extraction_returns_the_frames_a_full_decode_names(tmp_path):
+    """AVI stores only decoding times, so it is sampled by decoding index (no seeking)."""
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("needs ffmpeg and ffprobe")
+    video = tmp_path / "clip.avi"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=160x120:rate=30:duration=8",
+                    "-c:v", "mjpeg", str(video)], check=True)
+    _, is_avi, duration = frames.frame_times(video, 30.0)
+    assert is_avi
+    times = [0.0, 0.5, 1.25, 2.0, 3.3333, 5.0, 7.9]
+    targets = [tmp_path / f"frame_{index:03d}.jpg" for index in range(len(times))]
+    assert frames.extract_frames(video, times, targets, duration, 30.0) == [True] * len(times)
+    starts, = frames.frame_times(video, 30.0)[0],
+    indices = [starts.index(frames.shown_at(starts, seconds)) for seconds in times]
+    all_frames = tmp_path / "all"
+    all_frames.mkdir()
+    subprocess.run(["ffmpeg", "-v", "error", "-i", str(video), "-vsync", "passthrough", "-q:v", "2",
+                    str(all_frames / "%06d.jpg")], check=True)
+    for target, index in zip(targets, indices):
+        with Image.open(target) as got, Image.open(all_frames / f"{index + 1:06d}.jpg") as want:
+            assert ImageChops.difference(got.convert("RGB"), want.convert("RGB")).getbbox() is None

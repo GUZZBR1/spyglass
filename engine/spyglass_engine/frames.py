@@ -1,6 +1,7 @@
 """Input validation and frame selection. CPU only: nothing here needs a GPU."""
 
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -93,12 +94,34 @@ def sample_times(duration, max_frames, interval=None):
     return [round((i + 0.5) * step, 3) for i in range(count)]
 
 
-def extract(video, seconds, target):
-    result = subprocess.run(
-        ["ffmpeg", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", CONTAINERS, "-ss", str(seconds), "-i", str(video.resolve()),
+def decode_threads():
+    """Threads one ffmpeg decode may use: every core by default, as ffmpeg would choose for itself.
+
+    Named so a host can hand the CPU to something else with SPYGLASS_FFMPEG_THREADS; 0 or
+    empty leaves ffmpeg's own choice in place. Decoding is CPU bound while the GPU runs the
+    model, so the two proceed at once: the pipeline decodes frames ahead while inference runs.
+    """
+    raw = os.environ.get("SPYGLASS_FFMPEG_THREADS", "").strip()
+    return int(raw) if raw.isdigit() and int(raw) > 0 else os.cpu_count()
+
+
+def hardware_decoder():
+    """The value for ffmpeg's -hwaccel, before -i: "auto" (the default) picks a device decoder
+    when the machine has one the codec can use and falls back to software on its own.
+    Hardware decoders emit the same frames and keep decoding off the CPU the model uses.
+    SPYGLASS_FFMPEG_HW=0 (or "software", "none", "false", "no") forces software decoding."""
+    raw = os.environ.get("SPYGLASS_FFMPEG_HW", "").strip().lower()
+    return "none" if raw in ("0", "software", "none", "false", "no") else "auto"
+
+
+def extract(video, seconds, target, threads=None):
+    """Seek to one timestamp and write the frame on screen there."""
+    return subprocess.run(
+        ["ffmpeg", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", CONTAINERS,
+         *(["-threads", str(threads)] if threads else ()), "-hwaccel", hardware_decoder(),
+         "-ss", str(seconds), "-i", str(video.resolve()),
          "-map", f"0:{STREAM}", "-frames:v", "1", "-q:v", "2", "-y", str(target)],
-        capture_output=True, text=True, timeout=120)
-    return result.returncode == 0 and target.exists()
+        capture_output=True, text=True, timeout=120).returncode == 0 and target.exists()
 
 
 def frame_times(video, fps):
@@ -188,9 +211,14 @@ def _extract_single_pass(video, wanted, targets, duration, by_index=False):
     output when a frame is missing.
     """
     unique = sorted(set(wanted))
-    # Targets are "<prefix>_%06d.jpg" in one directory; ffmpeg writes the same pattern.
+    # One output file per unique frame, numbered from 0, in the targets' directory. The
+    # caller's own names are written at the end (a frame two samples share is copied), so
+    # they need not be numbered the way ffmpeg numbers its output.
     pattern = str(targets[0].with_name(targets[0].name.rsplit("_", 1)[0] + "_%06d.jpg"))
-    written = targets[:len(unique)]
+    written = [Path(pattern % k) for k in range(len(unique))]
+    workers = ["-threads", str(decode_threads())] if decode_threads() else []
+    # -hwaccel comes before -i: it asks the decoder, not the encoder (where it would be ignored).
+    hardware = ["-hwaccel", hardware_decoder()]
     for first in range(0, len(unique), BATCH):
         batch = unique[first:first + BATCH]
         if by_index:
@@ -203,7 +231,7 @@ def _extract_single_pass(video, wanted, targets, duration, by_index=False):
             filters = f"select='{expression}'"
         result = subprocess.run(
             ["ffmpeg", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", CONTAINERS,
-             "-i", str(video.resolve()), "-map", f"0:{STREAM}",
+             *hardware, *workers, "-i", str(video.resolve()), "-map", f"0:{STREAM}",
              # One output tick per selected frame. On the video's own clock, frames that are close together
              # (or, in AVI, under one per second) can land on the same tick and be dropped.
              "-vf", f"{filters},settb=1,setpts=N", "-vsync", "passthrough", "-enc_time_base", "1",
@@ -213,11 +241,16 @@ def _extract_single_pass(video, wanted, targets, duration, by_index=False):
             for target in written:
                 target.unlink(missing_ok=True)
             return False
-    # Several samples can fall on one frame. Fill from the end so no source is overwritten before use.
+    # Several samples can fall on one frame; each sample gets the file of the frame it lands on.
+    # Back to front, so no source is overwritten before it has been copied.
     for index in range(len(wanted) - 1, -1, -1):
-        source = targets[bisect_right(unique, wanted[index]) - 1]
+        source = written[bisect_right(unique, wanted[index]) - 1]
         if source != targets[index]:
             shutil.copyfile(source, targets[index])
+    keep = set(targets)
+    for path in written:
+        if path not in keep:  # the last sample on a frame may be the file ffmpeg wrote itself
+            path.unlink(missing_ok=True)
     return True
 
 
@@ -243,9 +276,12 @@ def extract_frames(video, times, targets, duration, fps):
                 target.unlink(missing_ok=True)
         if avi:
             return [False] * len(times)
+    # Eight processes share the machine, so each decoder gets a small slice of the threads a
+    # single-pass decode uses; more would only make them fight for cores.
+    threads = max(1, decode_threads() // 8)
     with ThreadPoolExecutor(min(8, len(times))) as pool:
         return list(pool.map(
-            lambda pair: extract(video, f"{max(0, pair[0] - 0.00001):.6f}", pair[1]),
+            lambda pair: extract(video, f"{max(0, pair[0] - 0.00001):.6f}", pair[1], threads),
             zip(starts, targets)))
 
 

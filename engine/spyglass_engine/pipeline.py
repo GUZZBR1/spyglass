@@ -1,7 +1,12 @@
 """Input -> validation -> frame selection -> model -> export."""
 
+import os
+import queue
+import threading
 import time
+from collections import deque
 from pathlib import Path
+from typing import NamedTuple
 
 from PIL import Image, ImageOps
 
@@ -9,6 +14,22 @@ from . import frames
 
 MAX_CONCEPTS = 10
 MAX_FRAMES = 5000
+DEFAULT_PREFETCH = 32
+MODEL_SIZE = 1008  # Sam3Processor's resolution
+
+
+class ModelInput(NamedTuple):
+    """One frame already resized exactly as the model's own transform would resize it.
+
+    `pixels` is a uint8 HWC array, `width`/`height` are the original image's size (the
+    coordinates annotations use). Predictors that set `prepared_input = True` receive
+    this instead of the PIL image, so the resize and normalisation happen on a decode
+    thread while the GPU is busy with the previous frame, not while it waits.
+    """
+
+    pixels: object
+    width: int
+    height: int
 
 
 def clean_concepts(concepts):
@@ -20,8 +41,107 @@ def clean_concepts(concepts):
     return cleaned
 
 
-def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, interval=None, dedup=None, selection=None):
-    """predict(image, concepts) -> detections. Returns the report."""
+def prefetch_depth():
+    """Frames decoded ahead of the model, so the GPU never waits on ffmpeg, disk or JPEG.
+
+    Each queued frame holds a 1008x1008 model input (about 3 MB), so depth is bounded:
+    an explicit SPYGLASS_PREFETCH wins, then the CPU count (ffmpeg uses every core while
+    it extracts), capped at DEFAULT_PREFETCH. 0 or 1 turns pipelining off.
+    """
+    raw = os.environ.get("SPYGLASS_PREFETCH", "").strip()
+    if raw:
+        try:
+            return max(0, int(raw))
+        except ValueError:
+            pass
+    return min(DEFAULT_PREFETCH, os.cpu_count() or 1)
+
+
+def _resize_hwc(image):
+    """The processor's own transform, up to the normalisation: uint8 RGB HWC at 1008x1008.
+
+    The processor does `v2.Resize([1008, 1008], antialias=True)` in float, then scales to
+    [-1, 1]; only the resize depends on the frame. Doing it here, on the decode threads,
+    keeps it off the GPU's critical path, and keeping the result uint8 keeps a queued
+    frame at 3 MB. Pillow's bilinear filter is the fallback when torchvision is not
+    importable: it scales its filter for downscaling too, so it antialiases as well.
+    """
+    try:
+        from torchvision.transforms import v2
+
+        return v2.functional.resize(v2.functional.to_image(image), [MODEL_SIZE, MODEL_SIZE],
+                                    antialias=True).permute(1, 2, 0).numpy()
+    except Exception:
+        import numpy as np
+
+        return np.asarray(image.resize((MODEL_SIZE, MODEL_SIZE), Image.Resampling.BILINEAR))
+
+
+def _prepared(path, with_model_input):
+    """(original RGB image, ModelInput or None) for one selected frame."""
+    with Image.open(path) as opened:
+        # Upright, as the camera meant it. Coordinates refer to the pixels exactly as saved later.
+        image = ImageOps.exif_transpose(opened).convert("RGB")
+    if not with_model_input:
+        return image, None
+    return image, ModelInput(_resize_hwc(image), *image.size)
+
+
+def _prefetch(selected, depth, with_model_input):
+    """Decode frames ahead of the inference loop, in order, on a few threads.
+
+    Yields one slot per selected frame: [ready event, value, error], in the same order
+    as `selected`, so a failed frame is reported exactly where the sequential loop
+    would report it. Bounded: producers block while `depth` slots are unconsumed, so
+    memory stays flat however long the job is.
+    """
+    slots = deque()
+    done = object()
+    work = queue.Queue()
+
+    def produce():
+        while True:
+            job = work.get()
+            if job is done:
+                return
+            path, slot = job
+            try:
+                slot[1] = _prepared(path, with_model_input)
+            except BaseException as error:  # reported at the frame's own position, like a sequential read
+                slot[2] = error
+            slot[0].set()
+
+    threads = [threading.Thread(target=produce, name=f"spyglass-decode-{i}", daemon=True)
+               for i in range(max(1, min(depth, 4)))]
+    for thread in threads:
+        thread.start()
+    try:
+        next_to_start, next_to_yield = 0, 0
+        while next_to_yield < len(selected):
+            while next_to_start < len(selected) and next_to_start - next_to_yield < depth:
+                slot = [threading.Event(), None, None]
+                work.put((selected[next_to_start][0], slot))
+                slots.append(slot)
+                next_to_start += 1
+            slot = slots.popleft()
+            slot[0].wait()
+            yield slot
+            next_to_yield += 1
+    finally:
+        for _ in threads:
+            work.put(done)
+
+
+def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, interval=None, dedup=None, selection=None,
+             prefetch=None):
+    """predict(image, concepts) -> detections. Returns the report.
+
+    Frames are decoded and prepared on worker threads while the previous frame runs
+    through `predict`, so video extraction, JPEG decoding, resizing and inference
+    overlap instead of taking turns. Outputs are identical to annotating one frame at
+    a time: same frames, same pixels to the model, same order, same error reporting.
+    Predictors that declare `prepared_input = True` receive a `ModelInput`.
+    """
     from . import export  # lazy: export needs cv2/pycocotools, discovery does not
 
     started = time.monotonic()
@@ -48,14 +168,19 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
         records, entries, empty, lossy = [], [], [], 0
         counts = dict.fromkeys(concepts, 0)
         inference_seconds = 0.0
-        for number, (path, source, source_index, timestamp) in enumerate(selected):
+        prepared_input = bool(getattr(predict, "prepared_input", False))
+        depth = prefetch if prefetch is not None else prefetch_depth()
+        frames_in_order = (_prefetch(selected, depth, prepared_input) if depth > 1
+                           else _sequential(selected, prepared_input))
+        for number, ((path, source, source_index, timestamp), slot) in enumerate(zip(selected, frames_in_order)):
             name = f"{number:06d}"
+            _, value, decoding_error = slot
             try:
-                with Image.open(path) as opened:
-                    # Upright, as the camera meant it. Coordinates refer to the pixels exactly as saved here.
-                    image = ImageOps.exif_transpose(opened).convert("RGB")
+                if decoding_error is not None:
+                    raise decoding_error
+                image, model_input = value
                 before = time.monotonic()
-                detections = predict(image, concepts)
+                detections = predict(model_input if prepared_input else image, concepts)
                 inference_seconds += time.monotonic() - before
             except Exception as error:  # one bad frame must not silently sink or pass the whole job
                 failures.append({"source": source, "timestamp": timestamp, "error": f"{type(error).__name__}: {error}"})
@@ -104,3 +229,14 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
     }
     export.write_json(output / "report.json", report)
     return report
+
+
+def _sequential(selected, with_model_input):
+    """The no-prefetch path: decode in the loop, exactly as before pipelining."""
+    for path, *_ in selected:
+        try:
+            value = _prepared(path, with_model_input)
+        except BaseException as error:  # same reporting as the prefetch path
+            yield (None, None, error)
+            continue
+        yield (None, value, None)
