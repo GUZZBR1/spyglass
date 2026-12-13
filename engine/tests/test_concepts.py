@@ -162,3 +162,78 @@ def test_names_locations_and_ing_nouns(phrase, expected):
 def test_actions_do_not_split_the_count():
     concepts = aggregate_discoveries([["a dog"], ["a dog jumping over a fence"]])
     assert [(c.name, c.frames_seen) for c in concepts] == [("dog", 2)]
+
+
+# --- Span cleanup (GLiNER 2.5 Small output, measured 2026-12-13) ---
+
+from spyglass_engine.concepts import aggregate_span_discoveries, span_concept
+
+
+def test_span_cleanup_strips_attributes_keeps_compounds():
+    assert span_concept("black bowl") == "bowl"
+    assert span_concept("tabby cat") == "cat"
+    assert span_concept("red fire truck") == "fire truck"
+    assert span_concept("high chair") == "high chair"
+    assert span_concept("down jacket") == "down jacket"
+    assert span_concept("drinking fountain") == "drinking fountain"
+    assert span_concept("black stove top") == "stove top"
+
+
+def test_span_cleanup_drops_parts_and_bare_attributes():
+    assert span_concept("striped tail") is None
+    assert span_concept("front paw") is None
+    assert span_concept("curly hair") is None
+    assert span_concept("sleek") is None
+
+
+def test_span_aggregate_compound_wins_over_bare():
+    names = [c.name for c in aggregate_span_discoveries(
+        [["stove", "black stove top", "cat", "tabby cat", "fire truck", "truck"]])]
+    assert names == ["cat", "fire truck", "stove top", "truck"]
+
+
+def test_span_cleanup_ing_nouns_and_quantities():
+    assert span_concept("building") == "building"
+    assert span_concept("ring") == "ring"
+    assert span_concept("sleeping") is None
+    assert span_concept("a bunch of bananas") == "banana"
+    assert span_concept("a piece of dough") == "dough"
+    assert span_concept("a bowl of food") == "bowl"
+    assert span_concept("a pair of glasses") == "glasses"
+    assert span_concept("a pair of shoes") == "shoe"
+    assert span_concept("scissors") == "scissors"
+
+
+def test_span_aggregation_keeps_distinct_compound_heads():
+    concepts = aggregate_span_discoveries([["coffee", "coffee table"]])
+    assert {c.name for c in concepts} == {"coffee", "coffee table"}
+    concepts = aggregate_span_discoveries([["stove", "stove top", "truck", "fire truck"]])
+    assert {c.name for c in concepts} == {"stove top", "truck", "fire truck"}
+
+
+def test_span_aggregation_merges_wine_glass_forms():
+    concepts = aggregate_span_discoveries([["a wine glass", "two wine glasses"]])
+    assert [c.name for c in concepts] == ["wine glass"]
+    assert span_concept("a pair of glasses") == "glasses"
+
+
+def test_span_cleanup_food_parts_and_counts():
+    assert span_concept("fried chicken wings") == "fried chicken wing"
+    assert span_concept("striped tail") is None
+    assert span_concept("four cats") == "cat"
+    assert span_concept("five dogs") == "dog"
+
+
+def test_span_cleanup_numeral_compounds_and_live_parts():
+    assert span_concept("four wheeler") == "four wheeler"
+    assert span_concept("two four wheelers") == "four wheeler"
+    assert span_concept("four cats") == "cat"
+    assert span_concept("chicken wing") is None
+    assert span_concept("fried chicken wings") == "fried chicken wing"
+
+
+def test_span_cleanup_raw_food_parts():
+    assert span_concept("raw chicken wings") == "raw chicken wing"
+    assert span_concept("uncooked chicken wings") == "chicken wing"
+    assert span_concept("uncooked pie") == "pie"
+    assert span_concept("chicken wing") is None

@@ -15,7 +15,7 @@ image = (
     modal.Image.debian_slim(python_version="3.12")
     .apt_install("libgl1", "libglib2.0-0")
     .pip_install("torch==2.10.0", "torchvision==0.25.0", "transformers>=5.6",
-                 "accelerate", "pillow", "numpy")
+                 "accelerate", "pillow", "numpy", "gliner2[local]")
     .env({"HF_HOME": "/weights"})
     .add_local_python_source("spyglass_engine")
 )
@@ -30,9 +30,10 @@ app = modal.App("spyglass-discover", image=image)
 class Discover:
     @modal.enter()
     def load(self):
-        from spyglass_engine.discover import Discoverer
+        from spyglass_engine.discover import Discoverer, SpanExtractor
 
         self.discoverer = Discoverer()
+        self.extractor = SpanExtractor()
         weights.commit()
 
     @modal.method()
@@ -41,13 +42,13 @@ class Discover:
 
         from PIL import Image
 
-        from spyglass_engine.concepts import aggregate_discoveries
+        from spyglass_engine.concepts import aggregate_span_discoveries
 
         image = Image.open(io.BytesIO(image_bytes)).convert("RGB")
         result = self.discoverer.caption(image)
         result["concepts"] = [
             {"name": c.name, "example_phrases": c.example_phrases}
-            for c in aggregate_discoveries([result["phrases"]])
+            for c in aggregate_span_discoveries([self.extractor.spans(result["phrases"])])
         ]
         return result
 
