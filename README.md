@@ -20,7 +20,10 @@ its development dependencies and ffmpeg). `npm run typecheck:api` and `npm run t
 TypeScript packages. CI runs these checks independently alongside the landing-page lint and production build.
 
 The site deploys by itself: Vercel builds every commit on `main` as production, and other branches as previews.
-The API (`wrangler deploy`) and the GPU service (`modal deploy`) are still deployed by hand.
+The API and the GPU service deploy automatically from GitHub Actions on every push to
+`main` that touches `api/` or `engine/` (`.github/workflows/deploy.yml`). It needs four
+repository secrets: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `MODAL_TOKEN_ID` and
+`MODAL_TOKEN_SECRET`.
 
 What agents read is in `public/`: `llms.txt`, `skill.md` (same as `cli/SKILL.md`), `docs.md`, `index.md`,
 `robots.txt` and `sitemap.xml`.
