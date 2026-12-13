@@ -10,9 +10,9 @@
     "extraction_seconds_before": 180.4,
     "load_seconds": 23,
     "output_coco_mb": 46.3,
-    "cost_usd_estimate": 0.09
+    "cost_usd_estimate": 0.08
   },
   "repetitions": 2,
-  "notes": "Before: extraction roughly equaled inference and the GPU idled half the job. After: inference dominates. A 5000-frame job would have exceeded the old 30 min runner timeout; PR #5 raises the frame cap to 2000 and the runner timeout to 60 min. Cost is an estimate from Modal list prices (L4 USD 0.80/GPU-hour, Dec 2026), not an invoice.",
+  "notes": "Before: extraction roughly equaled inference and the GPU idled half the job. After: inference dominates. A 5000-frame job would have exceeded the old 30 min runner timeout; PR #5 raises the frame cap to 2000 and the runner timeout to 60 min. Cost is an estimate from Modal list prices (Dec 2026), not an invoice: 231 s (178 job + 23 load + 30 scaledown window) x (L4 USD 0.000222/s + 8 cores x USD 0.0000131/core/s) = USD 0.076, rounded to 0.08; memory not included. Corrects an earlier 0.09 recorded without its breakdown.",
   "source": "PR #4 and PR #5 (perf/throughput-and-frame-cap)"
 }
