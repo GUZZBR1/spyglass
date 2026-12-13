@@ -16,8 +16,8 @@
             },
             "measured": "2026-12-13",
             "metrics": {
-                "cost_basis": "Modal list prices, Dec 2026: L4 USD 0.000222/s plus 8 CPU cores at USD 0.0000131/core/s, over 231 billed seconds (178 job + 23 model load + 30 idle scaledown window); memory not included",
-                "cost_usd_estimate": 0.08,
+                "cost_basis": "Modal list prices, Dec 2026: L4 USD 0.000206/s (rate card read 2026-12-12) plus 8 CPU cores at USD 0.0000131/core/s, over 231 billed seconds (178 job + 23 model load + 30 idle scaledown window); memory not included",
+                "cost_usd_estimate": 0.07,
                 "inference_seconds": 165,
                 "output_coco_mb": 46.3,
                 "total_seconds": 178,
