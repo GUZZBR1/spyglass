@@ -18,9 +18,17 @@ function subscribe(callback: () => void) {
     window.removeEventListener("storage", callback);
   };
 }
+// Blocked site storage makes even touching localStorage throw; the choice
+// then lives in memory for the session and the system theme is the default.
+let memoryTheme: Theme | null = null;
 const readTheme = (): Theme => {
-  const saved = localStorage.getItem(KEY);
-  return saved === "light" || saved === "dark" ? saved : "system";
+  if (memoryTheme) return memoryTheme;
+  try {
+    const saved = window.localStorage.getItem(KEY);
+    return saved === "light" || saved === "dark" ? saved : "system";
+  } catch {
+    return "system";
+  }
 };
 const serverTheme = (): Theme => "system";
 
@@ -30,7 +38,12 @@ export function DocsShell({ children }: { children: ReactNode }) {
 
   const toggle = () => {
     const next = theme === "dark" ? "light" : "dark";
-    localStorage.setItem(KEY, next);
+    memoryTheme = next;
+    try {
+      window.localStorage.setItem(KEY, next);
+    } catch {
+      // Persistence is best-effort; the in-memory choice still applies.
+    }
     window.dispatchEvent(new Event(EVENT));
   };
 
