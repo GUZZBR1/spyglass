@@ -295,7 +295,10 @@ def span_concept(span: str) -> str | None:
             words = words[words.index("of") + 1:]
         else:
             words = words[:words.index("of")]
+    # "four wheeler" is one vehicle; "four cats" is a count.
     while words and words[0] in _SPAN_LEAD:
+        if len(words) > 1 and words[1] in {"wheeler", "wheel", "door", "legged", "poster"}:
+            break
         words.pop(0)
     while len(words) > 1 and words[0] in _SPAN_ATTRIBUTES:
         words.pop(0)
@@ -306,7 +309,7 @@ def span_concept(span: str) -> str | None:
         words[-1] = _singular(words[-1])
     # "fried chicken wings" is food, not a body part; "striped tail" is a part.
     food = words[-1] in {"wing", "leg", "breast", "thigh"} and any(
-        w in {"chicken", "fried", "grilled", "roasted", "buffalo"} for w in words[:-1])
+        w in {"fried", "grilled", "roasted", "buffalo", "baked", "barbecue"} for w in words[:-1])
     if (words[-1] in _SPAN_PARTS and not food) or words[-1] in _SPAN_ATTRIBUTES:
         return None
     if words[-1] in {"up", "down", "out", "off"} and len(words) > 1:

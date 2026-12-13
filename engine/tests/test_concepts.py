@@ -222,3 +222,11 @@ def test_span_cleanup_food_parts_and_counts():
     assert span_concept("striped tail") is None
     assert span_concept("four cats") == "cat"
     assert span_concept("five dogs") == "dog"
+
+
+def test_span_cleanup_numeral_compounds_and_live_parts():
+    assert span_concept("four wheeler") == "four wheeler"
+    assert span_concept("two four wheelers") == "four wheeler"
+    assert span_concept("four cats") == "cat"
+    assert span_concept("chicken wing") is None
+    assert span_concept("fried chicken wings") == "fried chicken wing"
