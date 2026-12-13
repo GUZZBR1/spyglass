@@ -234,3 +234,7 @@
   border-color: color-mix(in oklch, var(--edge) var(--hero-base), var(--hero-edge, var(--edge)));
   box-shadow: 8px 8px 0 color-mix(in srgb, color-mix(in oklch, var(--shadow) var(--hero-base), var(--hero-box, var(--shadow))) 75%, transparent);
 }
+.hero .install-tabs button[aria-selected="true"] {
+  background: color-mix(in oklch, var(--box) var(--hero-base), var(--hero-box, var(--box)));
+  border-color: color-mix(in oklch, var(--edge) var(--hero-base), var(--hero-edge, var(--edge)));
+}
