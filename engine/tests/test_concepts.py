@@ -133,6 +133,11 @@ def test_two_objects_in_one_phrase():
     ("dog sleeps on a couch", ["dog"]),
     ("a dog stands", ["dog"]),
     ("a row of bike stands", ["bike stand"]),
+    ("the microphone stands", ["microphone stand"]),
+    ("a set of ski jumps", ["ski jump"]),
+    # "high"/"down" before a location is not part of the name.
+    ("a bird high on a branch", ["bird"]),
+    ("a dog down on the ground", ["dog"]),
     ("a man stands near a car", ["man"]),
     ("an office building", ["office building"]),
     ("a swimming pool", ["swimming pool"]),

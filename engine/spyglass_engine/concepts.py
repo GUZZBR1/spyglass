@@ -126,9 +126,12 @@ def _is_action(tokens: list[str], i: int) -> bool:
         return following is not None
     if not after_noun or tokens[0] in _PLURAL_LEADS:
         return False
+    if following is None and "of" in tokens:
+        # "a set of ski jumps" ends in a noun.
+        return False
     if token in _NOUN_LIKE_S_VERBS:
-        # "a row of bike stands" ends in a noun.
-        return tokens[0] in _SINGULAR_SUBJECT and (following is not None or "of" not in tokens)
+        # "the microphone stands" is plural; only a/an/this/that mark singular.
+        return tokens[0] in _SINGULAR_SUBJECT - {"the"}
     return True
 
 
@@ -137,7 +140,10 @@ def _without_actions(tokens: list[str]) -> list[str]:
     result: list[str] = []
     for i, token in enumerate(tokens):
         previous = next((t for t in reversed(result) if t != "very"), None)
-        adverb = token in _ADVERBS and previous in _VERBS | {"is", "are"}
+        following = tokens[i + 1] if i + 1 < len(tokens) else None
+        adverb = token in _ADVERBS and (previous in _VERBS | {"is", "are"}
+                                        or (previous is not None and not _is_filler(previous)
+                                            and following in _TAIL_PREPS | _OTHER_PREPS))
         result.append("is" if adverb or _is_action(tokens, i) else token)  # "is" is filler
     return result
 
