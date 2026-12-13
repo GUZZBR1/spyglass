@@ -7,6 +7,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { createReadStream, createWriteStream, readFileSync, rmSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
+import { isIP } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
@@ -55,7 +56,7 @@ const apiUrl = async () => {
   const api = program.opts().api ?? process.env.SPYGLASS_API ?? (await saved()).api;
   if (!api) throw new CliError("No API address. Pass --api <url> or set SPYGLASS_API.", 2, "no_api");
   const url = new URL(api);
-  if (url.protocol !== "https:" && !["127.0.0.1", "localhost"].includes(url.hostname)) throw new CliError("The API must use https.", 2, "insecure_api");
+  if (url.protocol !== "https:" && !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)) throw new CliError("The API must use https.", 2, "insecure_api");
   return url.origin;
 };
 const jsonMode = () => program.opts().json ?? !process.stdout.isTTY;
@@ -445,23 +446,33 @@ program.command("limits").description("balance, active jobs and what to do next"
 });
 program.command("doctor").description("check version, API reachability and login").action(async () => {
   const checks: Record<string, unknown> = { version: program.version(), node: process.version, json_mode: jsonMode(), reachable: false, authenticated: false };
+  let dnsFailure: { hostname: string; code: string } | undefined;
   try {
     checks.api = await apiUrl();
-    const hostname = new URL(checks.api as string).hostname;
-    try {
-      const addresses = await lookup(hostname, { all: true });
-      checks.dns = { hostname, addresses: addresses.map((a) => a.address) };
-    } catch (error) {
-      const code = (error as { code?: string }).code ?? "unknown";
-      checks.dns = { hostname, error: code };
-      const failure = new CliError(`Cannot reach ${checks.api} (${code}: DNS lookup failed for ${hostname}).`, 1, "network");
-      failure.hint = `DNS could not resolve ${hostname}. Check DNS/VPN/proxy on this machine; the API itself may be fine.`;
-      throw failure;
+    // URL.hostname keeps IPv6 brackets ("[::1]"); lookup would treat them as part of the name.
+    const hostname = new URL(checks.api as string).hostname.replace(/^\[(.*)\]$/, "$1");
+    // Local DNS is diagnostic only, never the verdict: fetch may resolve through an env
+    // proxy while local lookup fails, so the HTTP probe below decides reachability.
+    if (isIP(hostname)) {
+      checks.dns = { hostname, addresses: [hostname] };
+    } else {
+      try {
+        const addresses = await lookup(hostname, { all: true });
+        checks.dns = { hostname, addresses: addresses.map((a) => a.address) };
+      } catch (error) {
+        const code = (error as { code?: string }).code ?? "unknown";
+        checks.dns = { hostname, error: code };
+        dnsFailure = { hostname, code };
+      }
     }
     await json("/", undefined, {}, true);
     checks.reachable = true;
+    if (dnsFailure)
+      checks.hint = `Local DNS could not resolve ${dnsFailure.hostname} (${dnsFailure.code}), but the API answered over HTTP — resolution is likely handled by a proxy. No action needed.`;
   } catch (error) {
     checks.problem = error instanceof Error ? error.message : String(error);
+    if (dnsFailure)
+      checks.problem += ` Local DNS lookup also failed (${dnsFailure.code} for ${dnsFailure.hostname}); check DNS/VPN/proxy on this machine.`;
     print(checks, `spyglass ${checks.version}: ${checks.problem}`);
     process.exitCode = error instanceof CliError && ["no_api", "insecure_api"].includes(error.code) ? error.exit : 1;
     return;
@@ -471,11 +482,11 @@ program.command("doctor").description("check version, API reachability and login
     checks.authenticated = true; checks.email = me.email;
   } catch (error) {
     checks.problem = error instanceof Error ? error.message : String(error);
-    print(checks, `spyglass ${checks.version}: ${checks.api} reachable, but ${checks.problem}`);
+    print(checks, `spyglass ${checks.version}: ${checks.api} reachable, but ${checks.problem}${checks.hint ? " " + checks.hint : ""}`);
     process.exitCode = error instanceof CliError ? error.exit : 1;
     return;
   }
-  print(checks, `spyglass ${checks.version} on node ${process.version}: ${checks.api} reachable, logged in as ${checks.email}.`);
+  print(checks, `spyglass ${checks.version} on node ${process.version}: ${checks.api} reachable, logged in as ${checks.email}.${checks.hint ? " " + checks.hint : ""}`);
 });
 program.command("jobs").description("recent jobs").action(async () => {
   const data = await json<{ jobs: Job[] }>("/v1/jobs");
