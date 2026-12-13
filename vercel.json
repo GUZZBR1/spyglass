@@ -1,1 +1,1 @@
-{"$schema":"https://openapi.vercel.sh/vercel.json","ignoreCommand":"sh scripts/vercel-ignore-build.sh"}
+{"$schema":"https://openapi.vercel.sh/vercel.json","git":{"deploymentEnabled":false}}
