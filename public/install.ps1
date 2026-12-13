@@ -32,9 +32,14 @@
   Write-Host ""
   $spyglass = Get-Command spyglass -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
   # Name the file, so typing it does not pick the blocked spyglass.ps1.
-  $path = $spyglass.Source
-  $command = $spyglass.Name
-  if (-not $spyglass) {
+  # Guard the reads: under the caller's strict mode, .Source on $null throws
+  # before the npm-prefix fallback below can run.
+  $path = $null
+  $command = $null
+  if ($spyglass) {
+    $path = $spyglass.Source
+    $command = $spyglass.Name
+  } else {
     # With only mise shims on PATH, npm installs into a prefix that is not on it.
     $prefix = & $npm.Source prefix -g
     $candidate = if ($prefix) { Join-Path $prefix "spyglass.cmd" }
