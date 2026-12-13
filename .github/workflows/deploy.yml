@@ -33,10 +33,10 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          npx wrangler d1 execute spyglass --remote --command "$(cat migrations/0002_multipart_uploads.sql)"
+          npx wrangler d1 execute spyglass --remote --command="$(cat migrations/0002_multipart_uploads.sql)"
           columns=$(npx wrangler d1 execute spyglass --remote --json --command "SELECT name FROM pragma_table_info('users')")
           if ! echo "$columns" | grep -q invite_ref; then
-            npx wrangler d1 execute spyglass --remote --command "$(cat migrations/0003_invite_revocation.sql)"
+            npx wrangler d1 execute spyglass --remote --command="$(cat migrations/0003_invite_revocation.sql)"
           fi
       - run: npx wrangler deploy
         env:
