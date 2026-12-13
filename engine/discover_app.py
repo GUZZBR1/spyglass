@@ -6,7 +6,7 @@ container would pay the SAMTok load on every labeling job. Scale-to-zero,
 nothing stays warm.
 
 Smoke test (costs about a cent):
-    modal run discover_app.py --url http://images.cocodataset.org/val2017/000000039769.jpg
+    modal run discover_app.py --url https://s3.amazonaws.com/images.cocodataset.org/val2017/000000039769.jpg
 """
 
 import modal
