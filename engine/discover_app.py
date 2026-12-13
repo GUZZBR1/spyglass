@@ -47,7 +47,8 @@ class Discover:
         image = Image.open(io.BytesIO(image_bytes)).convert("RGB")
         result = self.discoverer.caption(image)
         result["concepts"] = [
-            {"name": c.name, "example_phrases": c.example_phrases}
+            {"name": c.name, "categories": c.categories,
+             "example_phrases": c.example_phrases}
             for c in aggregate_span_discoveries([self.extractor.spans(result["phrases"])])
         ]
         return result

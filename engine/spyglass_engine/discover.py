@@ -88,17 +88,20 @@ class SpanExtractor:
 
         self.model = AutoExtractor.from_pretrained(SPAN_MODEL_ID)
 
-    def spans(self, phrases: list[str]) -> list[str]:
-        found: list[str] = []
+    def spans(self, phrases: list[str]) -> list:
+        """Spans with their GLiNER category preserved (concepts.Span)."""
+        from .concepts import Span
+
+        found: list[Span] = []
         for phrase in phrases:
             result = self.model.extract_entities(phrase, SPAN_LABELS)
             entities = result.get("entities", result) \
                 if isinstance(result, dict) else result
             if isinstance(entities, dict):
-                for group in entities.values():
-                    found += [e["text"] if isinstance(e, dict) else str(e)
-                              for e in group]
+                for category, group in entities.items():
+                    found += [Span(e["text"] if isinstance(e, dict) else str(e),
+                                   category) for e in group]
             else:
-                found += [e["text"] if isinstance(e, dict) else str(e)
+                found += [Span(e["text"] if isinstance(e, dict) else str(e))
                           for e in entities]
         return found
