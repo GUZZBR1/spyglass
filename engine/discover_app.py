@@ -15,7 +15,8 @@ image = (
     modal.Image.debian_slim(python_version="3.12")
     .apt_install("ffmpeg", "libgl1", "libglib2.0-0")  # ffmpeg samples video frames
     .pip_install("torch==2.10.0", "torchvision==0.25.0", "transformers>=5.6",
-                 "accelerate", "pillow", "numpy", "gliner2[local]", "fastapi[standard]==0.119.0")
+                 "accelerate", "pillow", "numpy", "gliner2[local]", "fastapi[standard]==0.119.0",
+                 "opencv-python-headless==4.11.0.86")  # same pin as requirements.txt; runner imports must not need it, belt and braces
     .env({"HF_HOME": "/weights"})
     .add_local_python_source("spyglass_engine")
 )

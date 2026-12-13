@@ -16,8 +16,6 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from .pipeline import annotate
-
 
 def _call(job, method, path, data=None, headers=None):
     request = urllib.request.Request(f"{job['api']}/internal/jobs/{job['id']}/{path}", data=data, method=method,
@@ -65,6 +63,10 @@ def _execute(job, produce):
 
 
 def run_job(job, predict):
+    # Lazy: the discover app imports this module for run_discover_job, and its
+    # image must not need the annotate/export stack (cv2, pycocotools).
+    from .pipeline import annotate
+
     config = job["config"]
     _execute(job, lambda inputs, output: annotate(
         [inputs], config["objects"], output, predict, config["format"],
