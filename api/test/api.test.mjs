@@ -234,22 +234,34 @@ test("the join page is one onboard-your-agent pill that copies the prompt", asyn
   assert.match(page, /Onboard your agent/);
   assert.doesNotMatch(page, /Prefer the terminal|Install the CLI|Try it on your video/);
   const script = page.match(/<script>([\s\S]*?)<\/script>/)[1];
-  const elements = {};
-  const el = (id) => elements[id] ??= { id, textContent: "", hidden: false, dataset: {} };
   const code = "inv_" + "a".repeat(32);
+  const run = (navigator) => {
+    const elements = {};
+    const el = (id) => elements[id] ??= { id, textContent: "", value: "", hidden: id === "fallback", dataset: {}, focus() {}, select() { this.selected = true; } };
+    vm.runInNewContext(script, {
+      location: { hash: "#" + code, href: API + "/join#" + code },
+      document: { getElementById: el },
+      navigator,
+      setTimeout: () => {},
+    });
+    return elements;
+  };
   let copied = "";
-  vm.runInNewContext(script, {
-    location: { hash: "#" + code, href: API + "/join#" + code },
-    document: { getElementById: el },
-    navigator: { clipboard: { writeText: async (text) => { copied = text; } } },
-    setTimeout: () => {},
-  });
+  const elements = run({ clipboard: { writeText: async (text) => { copied = text; } } });
   await elements.onboard.onclick();
   assert.match(copied, /npm install -g @spyglass-ai\/cli/);
   assert.match(copied, /spyglass join "/);
   assert.match(copied, /--objects auto --discover-frames 5 --frames 50 --max-credits 100/);
   assert.match(elements["onboard-label"].textContent, /Copied/);
+  assert.equal(elements.fallback, undefined, "fallback stays hidden when copy succeeds");
   assert.equal(elements.bad, undefined, "valid link must not show the incomplete message");
+  for (const navigator of [{}, { clipboard: { writeText: async () => { throw new Error("blocked"); } } }]) {
+    const failed = run(navigator);
+    await failed.onboard.onclick();
+    assert.equal(failed.fallback.hidden, false, "blocked copy reveals the selectable prompt");
+    assert.match(failed["fallback-text"].value, /spyglass join "/);
+    assert.equal(failed["fallback-text"].selected, true);
+  }
 });
 
 test("cancelling a queued job is charged: the GPU was already called", async () => {

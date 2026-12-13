@@ -268,6 +268,9 @@ h1{font-size:40px;letter-spacing:-.02em;margin:0 0 6px}
 .under{color:var(--muted);font-size:15px;margin:18px auto 0;max-width:440px}
 .note{color:var(--muted);font-size:13px;margin-top:56px}
 .bad{background:var(--panel);border-radius:12px;padding:16px;max-width:440px;margin:0 auto}
+#fallback{margin:22px auto 0;max-width:560px;text-align:left}
+#fallback p{color:var(--muted);font-size:15px;margin:0 0 8px}
+#fallback textarea{width:100%;box-sizing:border-box;min-height:120px;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:12px;padding:14px;font:14px ui-monospace,monospace;resize:vertical}
 </style>
 <p class="lede">You are invited to the private beta. Turn any video into a labeled dataset.</p>
 <div id="onboard-wrap">
@@ -277,13 +280,14 @@ h1{font-size:40px;letter-spacing:-.02em;margin:0 0 6px}
 <svg class="copyicon" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
 </button>
 <p class="under">Copies the whole setup. Paste it into Claude Code, Codex, Cursor, or any coding agent.</p>
+<div id="fallback" hidden><p>Copy was blocked by your browser. Select this text and copy it to your agent:</p><textarea id="fallback-text" readonly></textarea></div>
 </div>
 <p class="bad" id="bad" hidden>This link is incomplete. Ask for a new one.</p>
 <p class="note">This link is yours; do not share it.</p>
 <script>const code=location.hash.slice(1),ok=/^inv_[a-f0-9]{32}$/.test(code);
 const prompt='Install the Spyglass CLI (npm install -g ${PACKAGE}), join with my invite: spyglass join "'+location.href+'" — then ask me what dataset I want and build it with spyglass annotate --objects auto --discover-frames 5 --frames 50 --max-credits 100. Docs: https://spyglass-roan.vercel.app/docs.md';
 const label=document.getElementById("onboard-label");
-document.getElementById("onboard").onclick=()=>navigator.clipboard.writeText(prompt).then(()=>{label.textContent="Copied — paste it to your agent";setTimeout(()=>label.textContent="Onboard your agent",3000)});
+document.getElementById("onboard").onclick=async()=>{try{if(!navigator.clipboard)throw new Error("no clipboard");await navigator.clipboard.writeText(prompt);label.textContent="Copied — paste it to your agent";setTimeout(()=>label.textContent="Onboard your agent",3000)}catch{const f=document.getElementById("fallback"),t=document.getElementById("fallback-text");t.value=prompt;f.hidden=false;t.focus();t.select()}};
 if(!ok){document.getElementById("onboard-wrap").hidden=true;document.getElementById("bad").hidden=false}</script>`;
 
 const LOGIN = `<form method="post" action="/admin"><input name="secret" type="password" placeholder="Admin password" autocomplete="current-password" required><button>Sign in</button></form>`;
