@@ -8,7 +8,7 @@ Deployed at https://spyglass-api.reforma-ai-lucas-coimbra.workers.dev. Invites a
 ```bash
 npm ci
 printf 'ADMIN_SECRET=%s\nRUNNER_SECRET=%s\nRUNNER_URL=http://127.0.0.1:8788/\n' "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" > .dev.vars
-npm run dev -- --port 8787   # first creates or upgrades the local database
+npm run dev -- --local --port 8787   # first creates or upgrades the local database; --local keeps the AI binding offline
 ```
 
 The `.dev.vars` file is local-only and ignored by Git. To run the integration tests instead of starting the dev
@@ -42,6 +42,8 @@ remain fetchable without leaving the endpoint unlimited.
 | `ADMIN_SECRET` | secret | yes | Password for `/admin` and the admin API |
 | `RUNNER_SECRET` | secret | yes | Shared with the engine runner, so only the API can start jobs |
 | `RUNNER_URL` | secret | yes | Where the engine runner listens (Modal URL, or `http://127.0.0.1:8788/` locally) |
+| `DISCOVER_URL` | secret | no | Modal discover submit URL. Without it, discover jobs fail cleanly and nothing is charged |
+| `AI` | binding | no | Workers AI (`[ai]` in `wrangler.toml`); Clef-2 verifies ambiguous discovered concepts. Without it, concepts return unverified |
 | `INVITE_SECRET` | secret | no | Signs invite links. Without it, `ADMIN_SECRET` is used and changing the password breaks retries |
 | `RESEND_API_KEY`, `MAIL_FROM` | secret | no | Both set: invites are emailed. Otherwise the admin copies the link. `MAIL_FROM` needs a domain verified in Resend |
 | `DAILY_UNIT_CAP`, `MONTHLY_UNIT_CAP` | var | yes | Most images per account per day and per 30 days (`wrangler.toml`) |
@@ -61,7 +63,8 @@ Locally, secrets go in `.dev.vars`; in production, `wrangler secret put <name>`.
    multipart uploads; the Worker tracks and aborts uploads on normal cancellation/expiry, but a bucket-level
    cleanup policy is still needed for crashes between R2 session creation and D1 recording.
 3. `modal secret create spyglass-runner RUNNER_SECRET=...` and `modal deploy modal_service.py` (in `../engine`).
-4. `wrangler secret put ADMIN_SECRET`, `RUNNER_SECRET`, `RUNNER_URL`; set the ordinary
+4. `wrangler secret put ADMIN_SECRET`, `RUNNER_SECRET`, `RUNNER_URL`, `DISCOVER_URL` (the Modal
+   discover app's submit URL, printed by `modal deploy discover_app.py`); set the ordinary
    `RESULT_FILE_RATE_LIMIT` variable (default 5000), then `wrangler deploy`.
 
 ## Not done yet

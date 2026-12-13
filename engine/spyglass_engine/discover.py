@@ -105,3 +105,90 @@ class SpanExtractor:
                 found += [Span(e["text"] if isinstance(e, dict) else str(e))
                           for e in entities]
         return found
+
+
+CREDITS_PER_FRAME = 10
+MAX_SAMPLED_FRAMES = 20
+
+
+def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES):
+    """Sample frames, caption each, aggregate concepts. Returns the report.
+
+    caption(image) -> phrases; extract(phrases) -> spans with category.
+    Sampled frames are written to output/frames/ so the API can verify
+    ambiguous concepts against the exact pixels the caption came from.
+    One frame failing never sinks the job; it is recorded in failures.
+    Only frames decoded and prepared for captioning are charged: a file
+    that passes header checks but does not decode (truncated JPEG) is a
+    failure, not a sampled frame. A frame that reaches captioning and
+    fails there is charged — the work was attempted. If no frame reaches
+    captioning the job fails and nothing is charged.
+    """
+    import json
+    from pathlib import Path
+
+    from PIL import Image, ImageOps
+
+    from . import frames
+    from .concepts import aggregate_span_discoveries, span_concept
+
+    max_frames = max(1, min(MAX_SAMPLED_FRAMES, int(max_frames)))
+    output = Path(output)
+    (output / "frames").mkdir(parents=True, exist_ok=True)
+    selected, failures, _duplicates, workdir = frames.select([inputs], max_frames)
+    per_frame_spans = []
+    frame_names = []
+    sampled = 0
+    with workdir:
+        if not selected:
+            raise frames.InputError(f"no usable input: {failures}")
+        for index, (path, source, _source_index, timestamp) in enumerate(selected):
+            name = f"frames/frame_{index:03d}.jpg"
+            try:
+                with Image.open(path) as opened:
+                    image = ImageOps.exif_transpose(opened).convert("RGB")
+                    image.load()  # decode fully: verify() alone passes truncated files
+            except Exception as error:  # never reached captioning: not charged
+                failures.append({"source": source, "timestamp": timestamp,
+                                 "frame": index,
+                                 "error": f"{type(error).__name__}: {error}"})
+                per_frame_spans.append([])
+                frame_names.append(None)
+                continue
+            sampled += 1
+            try:
+                image.save(output / name, quality=90)
+                phrases = caption(image)
+                per_frame_spans.append(extract(phrases))
+                frame_names.append(name)
+            except Exception as error:  # reached captioning: charged, recorded
+                failures.append({"source": source, "timestamp": timestamp,
+                                 "frame": index,
+                                 "error": f"{type(error).__name__}: {error}"})
+                per_frame_spans.append([])
+                frame_names.append(name if (output / name).exists() else None)
+    if not sampled:
+        raise frames.InputError(f"no frame could be decoded: {failures}")
+    concepts = []
+    for concept in aggregate_span_discoveries(per_frame_spans):
+        indices = [i for i, spans in enumerate(per_frame_spans)
+                   if any(span_concept(s.text if hasattr(s, "text") else s) == concept.name
+                          for s in spans)]
+        concepts.append({
+            "name": concept.name,
+            "categories": concept.categories,
+            "frames_seen": concept.frames_seen,
+            "example_phrases": concept.example_phrases,
+            "frame_indices": indices,
+        })
+    (output / "concepts.json").write_text(
+        json.dumps({"concepts": concepts}, indent=2, ensure_ascii=False))
+    return {
+        "kind": "discover",
+        "sampled_frames": sampled,
+        "credits": sampled * CREDITS_PER_FRAME,
+        "images": sampled * CREDITS_PER_FRAME,  # billing compat with annotate
+        "concepts": concepts,
+        "frames": frame_names,
+        "failures": failures,
+    }

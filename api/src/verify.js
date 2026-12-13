@@ -1,0 +1,115 @@
+/** Selective visual verification of discovered concepts with Clef-2 (Workers AI).
+ *
+ * Only ambiguous concepts are checked: a category conflict (the extractor
+ * assigned more than one category) or a head word that is a body part / food
+ * cut, where text alone cannot decide ("chicken wing" the food vs the wing
+ * of a live chicken). Measured 2026-12-13: absent concepts score 0.006-0.010,
+ * present ones mostly above 0.77, so 0.05 separates them with a wide margin.
+ * Verification never fails the job: no AI binding or any error leaves the
+ * concept in place with verified: null.
+ */
+
+const AMBIGUOUS_HEADS = new Set([
+  "wing", "leg", "breast", "thigh", "tail", "paw", "head", "eye", "ear",
+  "hand", "foot", "arm", "neck", "nose", "mouth", "finger", "toe", "horn",
+  "glasses", "glass",
+]);
+const THRESHOLD = 0.05;
+const MAX_VERIFIED = 20;
+const MAX_FRAMES_PER_CONCEPT = 3;
+
+export function isAmbiguous(concept) {
+  const categories = concept.categories ?? {};
+  if (Object.keys(categories).length > 1) return true;
+  const head = String(concept.name ?? "").trim().toLowerCase().split(/\s+/).at(-1);
+  return AMBIGUOUS_HEADS.has(head);
+}
+
+function base64(bytes) {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000)
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+}
+
+/**
+ * Mutates report.concepts: drops concepts verified absent in every frame
+ * they were associated with, marks the rest verified true (checked, present
+ * in some frame) or null (not checked / inconclusive / check failed).
+ * A negative is evidence about that frame only: other candidate frames are
+ * checked (up to MAX_FRAMES_PER_CONCEPT per concept, grouped one Clef call
+ * per frame per round), any positive keeps the concept, and if the cap or
+ * an error leaves frames unchecked the concept stays, verified null.
+ * `readFrame(index)` returns the sampled frame bytes or null.
+ */
+export async function verifyConcepts(ai, report, readFrame) {
+  const concepts = Array.isArray(report.concepts) ? report.concepts : [];
+  for (const concept of concepts) concept.verified = null;
+  if (!ai || typeof ai.run !== "function") return report;
+
+  const ambiguous = concepts.filter(isAmbiguous)
+    .sort((a, b) => (b.frames_seen ?? 0) - (a.frames_seen ?? 0))
+    .slice(0, MAX_VERIFIED)
+    .map((concept) => ({
+      concept,
+      candidates: [...new Set(
+        Array.isArray(concept.frame_indices) && concept.frame_indices.length
+          ? concept.frame_indices : [0])],
+      checked: 0,
+      negatives: 0,
+      present: false,
+    }));
+
+  for (let round = 0; round < MAX_FRAMES_PER_CONCEPT; round++) {
+    const byFrame = new Map();
+    for (const entry of ambiguous) {
+      if (entry.present || round >= entry.candidates.length) continue;
+      const frame = entry.candidates[round];
+      if (!byFrame.has(frame)) byFrame.set(frame, []);
+      byFrame.get(frame).push(entry);
+    }
+    if (!byFrame.size) break;
+    for (const [frame, group] of byFrame) {
+      try {
+        const bytes = await readFrame(frame);
+        if (!bytes) continue;
+        const questions = {};
+        group.forEach((entry, i) => {
+          questions[`q${i}`] = {
+            type: "noul",
+            instructions: `Is there a ${entry.concept.name} visible in this image?`,
+          };
+        });
+        const response = await ai.run("@cf/cloudflare/clef-2", {
+          model: "clef-2",
+          state: "A sampled frame from the user's input.",
+          images: [`data:image/jpeg;base64,${base64(bytes)}`],
+          questions,
+        });
+        group.forEach((entry, i) => {
+          const answer = response?.answers?.[`q${i}`];
+          const probability = typeof answer === "number" ? answer : answer?.noul;
+          if (typeof probability !== "number") return;
+          entry.checked += 1;
+          if (probability < THRESHOLD) entry.negatives += 1;
+          else entry.present = true;
+        });
+      } catch {
+        // Verification is best-effort evidence, never a reason to fail a paid job.
+      }
+    }
+  }
+
+  const absent = new Set();
+  for (const entry of ambiguous) {
+    if (entry.present) entry.concept.verified = true;
+    // Drop only on a complete negative: every associated frame was checked
+    // and none contained the concept. A cap- or error-truncated check is
+    // inconclusive, so the concept stays unverified.
+    else if (entry.checked > 0 && entry.negatives === entry.checked
+        && entry.checked === entry.candidates.length)
+      absent.add(entry.concept);
+  }
+  report.concepts = concepts.filter((concept) => !absent.has(concept));
+  return report;
+}

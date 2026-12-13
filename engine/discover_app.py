@@ -13,9 +13,9 @@ import modal
 
 image = (
     modal.Image.debian_slim(python_version="3.12")
-    .apt_install("libgl1", "libglib2.0-0")
+    .apt_install("ffmpeg", "libgl1", "libglib2.0-0")  # ffmpeg samples video frames
     .pip_install("torch==2.10.0", "torchvision==0.25.0", "transformers>=5.6",
-                 "accelerate", "pillow", "numpy", "gliner2[local]")
+                 "accelerate", "pillow", "numpy", "gliner2[local]", "fastapi[standard]==0.119.0")
     .env({"HF_HOME": "/weights"})
     .add_local_python_source("spyglass_engine")
 )
@@ -26,7 +26,7 @@ app = modal.App("spyglass-discover", image=image)
 @app.cls(gpu="T4", cpu=4, volumes={"/weights": weights},
          secrets=[modal.Secret.from_name("huggingface-secret")],
          min_containers=0, max_containers=10, scaledown_window=30,
-         timeout=5 * 60, retries=0)
+         timeout=20 * 60, retries=0)  # 20 sampled frames x ~30 s caption + model load
 class Discover:
     @modal.enter()
     def load(self):
@@ -35,6 +35,16 @@ class Discover:
         self.discoverer = Discoverer()
         self.extractor = SpanExtractor()
         weights.commit()
+
+    @modal.method()
+    def run(self, job):
+        from spyglass_engine.runner import run_discover_job
+
+        run_discover_job(
+            job,
+            caption=lambda image: self.discoverer.caption(image)["phrases"],
+            extract=self.extractor.spans,
+        )
 
     @modal.method()
     def caption(self, image_bytes: bytes) -> dict:
@@ -52,6 +62,26 @@ class Discover:
             for c in aggregate_span_discoveries([self.extractor.spans(result["phrases"])])
         ]
         return result
+
+
+@app.function(secrets=[modal.Secret.from_name("spyglass-runner")], max_containers=10)
+@modal.asgi_app()
+def submit():
+    import hmac
+    import os
+
+    from fastapi import FastAPI, HTTPException, Request
+
+    web = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+    @web.post("/", status_code=202)
+    async def accept(request: Request):
+        if not hmac.compare_digest(request.headers.get("authorization", ""), f"Bearer {os.environ['RUNNER_SECRET']}"):
+            raise HTTPException(401)
+        call = await Discover().run.spawn.aio(await request.json())
+        return {"call_id": call.object_id}
+
+    return web
 
 
 @app.local_entrypoint()
