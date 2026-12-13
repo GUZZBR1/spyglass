@@ -317,7 +317,7 @@ program.command("doctor").description("check version, API reachability and login
   } catch (error) {
     checks.problem = error instanceof Error ? error.message : String(error);
     print(checks, `spyglass ${checks.version}: ${checks.problem}`);
-    process.exitCode = error instanceof CliError && error.code === "no_api" ? error.exit : 1;
+    process.exitCode = error instanceof CliError && ["no_api", "insecure_api"].includes(error.code) ? error.exit : 1;
     return;
   }
   try {
