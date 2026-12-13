@@ -7,7 +7,7 @@ Run a complete job from code. The steps are the same as the CLI: create the job,
 :::tabs
 ::tab[curl]
 ```bash
-# 1. Create the job. Use a unique key per run.
+# 1. Create the job. Use a unique key per run; the same key resumes the same job.
 JOB=$(curl -s -X POST "$SPYGLASS_API/v1/jobs" \
   -H "authorization: Bearer $SPYGLASS_TOKEN" \
   -H "content-type: application/json" \
@@ -56,3 +56,7 @@ Results are kept for 24 hours after the job completes. Download every file in `G
 ## Handle errors
 
 Read the `error.code` field of every failed response. See [Limits and errors](/docs/limits-and-errors).
+
+## Idempotency keys
+
+Keys match exactly: a fresh key always creates a new job, whatever its shape. Clients that number retries of one run as `<key>`, `<key>-1`, `<key>-2`, … (the CLI does, with a 64-hex hash key) can send `x-spyglass-resume-sequence: 1` on `POST /v1/jobs` and on the `GET /v1/jobs?request_key=` lookup. With that header, if an earlier attempt was already deleted by retention, the request resumes the latest later attempt instead of creating and charging a new job. Without the header, no sequence resolution happens.

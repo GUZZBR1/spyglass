@@ -69,8 +69,8 @@ Example body:
 
 | Method and path | Does |
 |---|---|
-| `POST /v1/jobs` | Creates a job. Same body as an estimate, plus `max_credits`. Send an `idempotency-key` header. |
-| `GET /v1/jobs` | The 20 most recent jobs. With `?active=1`, the jobs that are still active. |
+| `POST /v1/jobs` | Creates a job. Same body as an estimate, plus `max_credits`. Send an `idempotency-key` header; keys match exactly. Retry-sequence clients may add `x-spyglass-resume-sequence: 1` (see [Integration guides](/docs/integration-guides#idempotency-keys)). |
+| `GET /v1/jobs` | The 20 most recent jobs. With `?active=1`, the jobs that are still active. With `?request_key=`, the job for that idempotency key, or `null`. |
 | `GET /v1/jobs/:id` | The state of a job, its report and its error. |
 | `PUT /v1/jobs/:id/files/:name` | Uploads a file. The body is the raw file. |
 | `POST /v1/jobs/:id/start` | Starts a job after all its files are uploaded. |

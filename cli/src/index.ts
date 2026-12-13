@@ -89,7 +89,7 @@ async function request(path: string, init: RequestInit & { duplex?: "half" } = {
   return response;
 }
 const json = async <T>(path: string, data?: unknown, headers: Record<string, string> = {}, anonymous = false) =>
-  (await request(path, data === undefined ? {} : { method: "POST", body: JSON.stringify(data), headers: { "content-type": "application/json", ...headers } }, anonymous)).json() as Promise<T>;
+  (await request(path, data === undefined ? { headers } : { method: "POST", body: JSON.stringify(data), headers: { "content-type": "application/json", ...headers } }, anonymous)).json() as Promise<T>;
 
 type Concept = { name: string; categories: Record<string, number>; frames_seen: number; example_phrases: string[]; verified: boolean | null };
 type Job = { id: string; state: string; reserved: number; used: number | null; error: string | null;
@@ -268,7 +268,7 @@ const annotation = (command: Command) => command
 async function submit(config: object, files: Awaited<ReturnType<typeof collect>>, key: string, maxCredits: number) {
   let job!: Job;
   for (let attempt = 0; attempt < 50; attempt++) {
-    job = await json<Job>("/v1/jobs", { ...config, max_credits: maxCredits }, { "idempotency-key": attempt ? `${key}-${attempt}` : key });
+    job = await json<Job>("/v1/jobs", { ...config, max_credits: maxCredits }, { "idempotency-key": attempt ? `${key}-${attempt}` : key, "x-spyglass-resume-sequence": "1" });
     if (job.state === "failed" || job.state === "cancelled") continue;
     if (job.state !== "completed") break;
     const gone = await request(`/v1/jobs/${job.id}/result`).then(() => false, (error) => { if (error.code === "expired") return true; throw error; });
@@ -296,7 +296,8 @@ const estimate = (config: object) => json<{ max_credits: number; balance: number
 async function resumableJob(key: string): Promise<Job | null> {
   for (let attempt = 0; attempt < 50; attempt++) {
     const { job } = await json<{ job: Job | null }>(
-      `/v1/jobs?request_key=${encodeURIComponent(attempt ? `${key}-${attempt}` : key)}`);
+      `/v1/jobs?request_key=${encodeURIComponent(attempt ? `${key}-${attempt}` : key)}`, undefined,
+      { "x-spyglass-resume-sequence": "1" });
     if (!job) return null;
     if (job.state === "failed" || job.state === "cancelled") continue;
     if (job.state === "completed") {

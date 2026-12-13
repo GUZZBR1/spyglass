@@ -47,7 +47,8 @@ async function account(name, credits) {
 }
 
 const request = { files: [{ name: "a.jpg", size: 3 }], objects: ["cat"], max_credits: 5 };
-const create = (token, key, extra = {}) => call("/v1/jobs", { method: "POST", token, json: { ...request, ...extra }, headers: { "idempotency-key": key } });
+const create = (token, key, extra = {}, headers = {}) => call("/v1/jobs", { method: "POST", token, json: { ...request, ...extra }, headers: { "idempotency-key": key, ...headers } });
+const resume = { "x-spyglass-resume-sequence": "1" };
 const balance = async (token) => (await call("/v1/credits", { token })).data.balance;
 const upload = (token, id) => call(`/v1/jobs/${id}/files/a.jpg`, { method: "PUT", token, body: "abc" });
 const start = (token, id) => call(`/v1/jobs/${id}/start`, { method: "POST", token });
@@ -383,9 +384,9 @@ test("discover jobs reserve per sampled frame and settle on the actual count", a
 test("a purged early attempt does not hide or re-charge the paid later attempt", async () => {
   const { token } = await account("sequence", 10);
   const base = "a".repeat(64);
-  const first = (await create(token, base)).data;
+  const first = (await create(token, base, {}, resume)).data;
   await cancel(token, first.id);
-  const secondReply = await create(token, `${base}-1`);
+  const secondReply = await create(token, `${base}-1`, {}, resume);
   assert.equal(secondReply.status, 201, JSON.stringify(secondReply.data));
   const second = secondReply.data;
   assert.notEqual(second.id, first.id);
@@ -399,12 +400,30 @@ test("a purged early attempt does not hide or re-charge the paid later attempt",
   sql(`UPDATE jobs SET updated_at = ${Math.floor(Date.now() / 1000) - 4 * 86400} WHERE id = '${first.id}'`);
   assert.equal((await fetch(`${API}/cdn-cgi/local/scheduled`)).status, 200);
   assert.equal((await call(`/v1/jobs/${first.id}`, { token })).status, 404);
-  const repeat = await create(token, base);
+  const repeat = await create(token, base, {}, resume);
   assert.equal(repeat.data.id, second.id, "repeating the command resumes the later attempt");
   assert.equal(repeat.data.state, "completed");
   assert.equal(await balance(token), 9, "no second charge");
-  const lookup = await call(`/v1/jobs?request_key=${base}`, { token });
+  const lookup = await call(`/v1/jobs?request_key=${base}`, { token, headers: resume });
   assert.equal(lookup.data.job.id, second.id, "no-charge lookup resolves the sequence too");
+});
+
+test("sequence-shaped keys stay distinct without the resume opt-in", async () => {
+  const { token } = await account("distinct-keys", 10);
+  const base = "b".repeat(64);
+  const suffixed = (await create(token, `${base}-1`)).data;
+  const fresh = await create(token, base);
+  assert.equal(fresh.status, 201, JSON.stringify(fresh.data));
+  assert.notEqual(fresh.data.id, suffixed.id, "fresh H creates its own job, not H-1's");
+  assert.equal(fresh.data.state, "uploading");
+  assert.equal((await upload(token, fresh.data.id)).status, 200, "upload is accepted, no 409");
+  const lookup = await call(`/v1/jobs?request_key=${"c".repeat(64)}`, { token });
+  assert.equal(lookup.data.job, null);
+  const other = (await create(token, `${"c".repeat(64)}-1`)).data;
+  const exactOnly = await call(`/v1/jobs?request_key=${"c".repeat(64)}`, { token });
+  assert.equal(exactOnly.data.job, null, "lookup without opt-in does not resolve the sequence");
+  const optedIn = await call(`/v1/jobs?request_key=${"c".repeat(64)}`, { token, headers: resume });
+  assert.equal(optedIn.data.job.id, other.id, "lookup with opt-in resolves the later attempt");
 });
 
 test("monthly cap counts purged jobs through the ledger", async () => {

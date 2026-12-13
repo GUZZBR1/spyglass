@@ -35,6 +35,11 @@ returns `409`; use a new ref with 0 credits to send a new link. 1 credit =
 (configurable with `RESULT_FILE_RATE_LIMIT`) so large datasets
 remain fetchable without leaving the endpoint unlimited.
 
+Job creation idempotency keys match exactly. Clients that number retries as `<64-hex>`, `<64-hex>-1`, … opt into
+sequence resolution with the `x-spyglass-resume-sequence: 1` header on `POST /v1/jobs` and the
+`GET /v1/jobs?request_key=` lookup; only then does a request whose earlier attempt was purged by retention resume
+the latest later attempt instead of creating (and charging) a new job. The CLI sends this header.
+
 ## Settings
 
 | Name | Kind | Required | What it does |

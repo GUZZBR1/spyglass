@@ -147,8 +147,10 @@ async function reconcile(env: Env, job: Job) {
  * CLI idempotency keys are a hash, then hash-1, hash-2... for retries after a
  * dead attempt. Retention purges terminal job rows, so an early attempt can
  * vanish while a later one still holds paid results; resolving only the exact
- * key would then recreate (and re-charge) the work. Resolve the sequence:
- * the exact key if present, otherwise the highest later attempt that exists.
+ * key would then recreate (and re-charge) the work. Sequence resolution —
+ * exact key if present, otherwise the highest later attempt — is opt-in via
+ * the x-spyglass-resume-sequence header: key shape alone must never hijack a
+ * distinct API client's job (H-1 created, fresh H must create its own).
  */
 const sequence = (key: string) => {
   const match = key.match(/^([0-9a-f]{64})(?:-(\d{1,2}))?$/);
@@ -162,9 +164,10 @@ const laterAttempt = (user: string, base: string, attempt: string) =>
     AND substr(s.request_key, 66) NOT GLOB '*[^0-9]*'
     AND CAST(substr(s.request_key, 66) AS INTEGER) > ${attempt})`;
 
-async function attemptJob(env: Env, userId: string, key: string): Promise<Job | null> {
+async function attemptJob(env: Env, userId: string, key: string, resumeSequence = false): Promise<Job | null> {
   const exact = await env.DB.prepare("SELECT * FROM jobs WHERE user_id = ? AND request_key = ?").bind(userId, key).first<Job>();
   if (exact) return exact;
+  if (!resumeSequence) return null;
   const seq = sequence(key);
   if (!seq) return null;
   const siblings = await env.DB.prepare("SELECT * FROM jobs WHERE user_id = ? AND substr(request_key, 1, 65) = ?")
@@ -447,13 +450,14 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     const input = await body<Parameters<typeof plan>[0] & { max_credits?: number }>(request);
     const key = request.headers.get("idempotency-key");
     if (!key || key.length > 100) throw new Fail(400, "missing_key", "Send an Idempotency-Key header.");
-    const existing = await attemptJob(env, me.id, key);
+    const resumeSequence = request.headers.get("x-spyglass-resume-sequence") === "1";
+    const existing = await attemptJob(env, me.id, key, resumeSequence);
     if (existing) return Response.json(view(await reconcile(env, existing)));
     const { files, config, units } = plan(input);
     if (!Number.isInteger(input.max_credits) || units > input.max_credits!) throw new Fail(402, "over_max_cost", `This job can use ${units} credits, above the authorized maximum.`);
     const jobId = id("job");
     const at = now();
-    const seq = sequence(key) ?? { base: "", attempt: 999 };
+    const seq = (resumeSequence ? sequence(key) : null) ?? { base: "", attempt: 999 };
     // Caps read the durable ledger, not jobs: retention purges terminal job
     // rows after ~24h, long before the 30-day window closes. A reservation
     // counts its captured units once settled, its reserved units until then.
@@ -475,14 +479,14 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     try {
       [reserved] = await env.DB.batch([reserve, insert]);
     } catch (error) {
-      const winner = await attemptJob(env, me.id, key);
+      const winner = await attemptJob(env, me.id, key, resumeSequence);
       if (!winner) throw error;
       return Response.json(view(winner));
     }
     if (!reserved.meta.changes) {
       // A later attempt appeared between the check above and the reservation:
       // resume it instead of charging again.
-      const later = await attemptJob(env, me.id, key);
+      const later = await attemptJob(env, me.id, key, resumeSequence);
       if (later) return Response.json(view(await reconcile(env, later)));
       if ((await balance(env, me.id)) < units) throw new Fail(402, "insufficient_credits", `Needs ${units} credits.`);
       throw new Fail(429, "limit_reached", "Too many active jobs, or the service budget is used up for now.");
@@ -495,9 +499,9 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     // for a fresh one.
     const requestKey = url.searchParams.get("request_key");
     if (requestKey) {
-      // Same sequence resolution as job creation, so a purged early attempt
-      // does not hide the paid later attempt this lookup exists to find.
-      const row = await attemptJob(env, me.id, requestKey);
+      // Same opt-in sequence resolution as job creation, so a purged early
+      // attempt does not hide the paid later attempt this lookup exists to find.
+      const row = await attemptJob(env, me.id, requestKey, request.headers.get("x-spyglass-resume-sequence") === "1");
       return Response.json({ job: row ? view(await reconcile(env, row)) : null });
     }
     const activeOnly = url.searchParams.get("active") === "1";
