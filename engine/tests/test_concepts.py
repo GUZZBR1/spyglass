@@ -1,0 +1,154 @@
+"""Concept normalization, tested on real SAMTok-v2-2B output.
+
+The phrases below are verbatim from a measured run on 2026-12-13
+(T4 on Modal, three COCO val2017 images, dense grounded caption prompt).
+"""
+
+import pytest
+
+from spyglass_engine.concepts import aggregate_discoveries, phrase_concepts
+
+CATS = [
+    "Two tabby cats",
+    "side-by-side on a bright pink couch",
+    "The cat on the left",
+    "head resting near a white remote",
+    "its striped tail",
+    "The second cat on the right",
+    "sleeping, with its striped tail",
+    "curled up and its front paws",
+    "A second white remote",
+    "vibrant pink fabric of the couch",
+    "part of a larger red couch",
+]
+
+KITCHEN = [
+    "clean, well-lit kitchen and dining area",
+    "a dark brown wooden table",
+    "holds a black bowl",
+    "filled with bright oranges",
+    "a bunch of bananas",
+    "is equipped with a white stove",
+    "a matching white refrigerator",
+    "Numerous wooden cabinets",
+]
+
+CHEF = [
+    "a chef with curly hair",
+    "a black apron",
+    "a brown leather strap",
+    "near a large black stove top",
+    "where a black pot",
+    "a black, cylindrical pot",
+    "a wooden table",
+    "ingredients, including a large, uncooked pie",
+    "a bowl of food",
+    "a piece of dough",
+    "A dark brown, cylindrical can",
+    "a person's hand",
+    "numerous hanging pots and pans",
+    "a vintage-style pendant lamp",
+    "a black, freestanding oven",
+    "a dark brown, rectangular wooden table",
+]
+
+
+def names(frames):
+    return [c.name for c in aggregate_discoveries(frames)]
+
+
+def test_cats_frame():
+    assert set(names([CATS])) == {"cat", "couch", "remote"}
+
+
+def test_kitchen_frame():
+    assert set(names([KITCHEN])) == {
+        "kitchen", "table", "bowl", "orange", "banana", "stove",
+        "refrigerator", "cabinet",
+    }
+
+
+def test_chef_frame():
+    assert set(names([CHEF])) == {
+        "chef", "apron", "strap", "stove", "pot", "table", "pie", "bowl",
+        "dough", "can", "hand", "pan", "pendant lamp", "oven",
+    }
+
+
+def test_parts_and_attributes_are_dropped():
+    assert phrase_concepts("its striped tail") == []
+    assert phrase_concepts("curled up and its front paws") == []
+    assert phrase_concepts("sleeping, with its striped tail") == []
+
+
+def test_frequency_ranks_and_counts_frames_not_phrases():
+    concepts = aggregate_discoveries([CATS, KITCHEN, CHEF])
+    by_name = {c.name: c for c in concepts}
+    # table and bowl appear in two frames each; cat is mentioned four
+    # times but in one frame, so it must not outrank them.
+    assert by_name["table"].frames_seen == 2
+    assert by_name["bowl"].frames_seen == 2
+    assert by_name["cat"].frames_seen == 1
+    assert concepts[0].frames_seen == 2
+    assert by_name["cat"].example_phrases  # evidence is kept for the caller
+
+
+def test_two_objects_in_one_phrase():
+    assert phrase_concepts("numerous hanging pots and pans") == ["pot", "pan"]
+
+
+@pytest.mark.parametrize("phrase, expected", [
+    # Compound names stay whole; descriptors still go.
+    ("a fire truck and a pickup truck", ["fire truck", "pickup truck"]),
+    ("a bright pink couch", ["couch"]),
+    ("a large blue fire truck", ["fire truck"]),
+    # Locations do not replace the object they locate.
+    ("a car in front of a house", ["car"]),
+    ("a traffic sign on the left side of the road", ["traffic sign"]),
+    ("a dog next to a bench", ["dog"]),
+    ("head resting in front of a white remote", ["remote"]),
+    ("in front of a house", ["house"]),
+    ("a bowl of food", ["bowl"]),
+    ("a piece of dough", ["dough"]),
+    # Nouns ending in "ing" are objects; verbs are not.
+    ("a ring", ["ring"]),
+    ("a building", ["building"]),
+    ("a building near a tree", ["building"]),
+    ("two buildings", ["building"]),
+    ("a cat sleeping on a couch", ["cat"]),
+    ("a man riding a horse", ["horse"]),
+    ("a person's hand", ["hand"]),
+    # What an object is doing is not part of its name.
+    ("a dog jumping over a fence", ["dog"]),
+    ("a dog jumping high", ["dog"]),
+    ("a dog jumping very high", ["dog"]),
+    ("a man sitting down", ["man"]),
+    # "high" and "down" are otherwise part of the name, as are "ing" modifiers.
+    ("a high chair", ["high chair"]),
+    ("a down jacket", ["down jacket"]),
+    ("a public drinking fountain", ["public drinking fountain"]),
+    ("a wicker rocking chair", ["wicker rocking chair"]),
+    # Present-tense verbs, at the end or without an article.
+    ("a dog sleeps", ["dog"]),
+    ("dog sleeps on a couch", ["dog"]),
+    ("a dog stands", ["dog"]),
+    ("a row of bike stands", ["bike stand"]),
+    ("a man stands near a car", ["man"]),
+    ("an office building", ["office building"]),
+    ("a swimming pool", ["swimming pool"]),
+    # "stands" is a noun unless a singular subject asks for a verb.
+    ("two microphone stands", ["microphone stand"]),
+    ("two microphone stands on a stage", ["microphone stand"]),
+    # Commas in a list separate objects; between adjectives they do not.
+    ("a fork, knife and spoon", ["fork", "knife", "spoon"]),
+    ("a black, cylindrical pot", ["pot"]),
+    ("a tall, slender vase", ["slender vase"]),
+    ("a large, black and white cat", ["cat"]),
+])
+def test_names_locations_and_ing_nouns(phrase, expected):
+    assert phrase_concepts(phrase) == expected
+
+
+def test_actions_do_not_split_the_count():
+    concepts = aggregate_discoveries([["a dog"], ["a dog jumping over a fence"]])
+    assert [(c.name, c.frames_seen) for c in concepts] == [("dog", 2)]
