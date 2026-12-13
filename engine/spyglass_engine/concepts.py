@@ -297,7 +297,7 @@ def span_concept(span: str) -> str | None:
             words = words[:words.index("of")]
     # "four wheeler" is one vehicle; "four cats" is a count.
     while words and words[0] in _SPAN_LEAD:
-        if len(words) > 1 and words[1] in {"wheeler", "wheel", "door", "legged", "poster"}:
+        if len(words) > 1 and _singular(words[1]) in {"wheeler", "wheel", "door", "legged", "poster"}:
             break
         words.pop(0)
     while len(words) > 1 and words[0] in _SPAN_ATTRIBUTES:
