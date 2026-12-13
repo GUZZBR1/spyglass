@@ -2,45 +2,57 @@ name: Deploy site to Vercel
 # Automatic Git deployments are off (vercel.json git.deploymentEnabled):
 # a cancelled ignoreCommand build still spends Hobby deployment quota, so
 # the site-path decision happens here, before any deployment exists.
-# Pushes touching only api/, cli/, engine/ or benchmarks/ never start this.
+#
+# Trigger is push only, on every branch: that covers PR branches and
+# branches without a PR with a single event, so a branch update can never
+# spend quota twice (push + pull_request). No paths filter: GitHub compares
+# PR paths three-dot against the base, which redeploys previews on API-only
+# pushes and misses reverts of site changes. Instead the triage job diffs
+# site paths against the last successful run of this branch.
 on:
   push:
-    branches: [main]
-    paths:
-      - "src/**"
-      - "public/**"
-      - "package.json"
-      - "package-lock.json"
-      - "next.config.*"
-      - "tsconfig.json"
-      - "vercel.json"
-      - ".github/workflows/vercel.yml"
-  pull_request:
-    paths:
-      - "src/**"
-      - "public/**"
-      - "package.json"
-      - "package-lock.json"
-      - "next.config.*"
-      - "tsconfig.json"
-      - "vercel.json"
-      - ".github/workflows/vercel.yml"
+    branches: ["**"]
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: vercel-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  triage:
+    if: ${{ !github.event.deleted }}
+    name: Decide whether the site changed
+    runs-on: ubuntu-latest
+    outputs:
+      deploy: ${{ steps.triage.outputs.deploy }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Compare site files with last successful deployment
+        id: triage
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.ref_name }}
+          FORCE_DEPLOY: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }}
+        run: |
+          PREV="$(gh api -X GET \
+            "repos/$GITHUB_REPOSITORY/actions/workflows/vercel.yml/runs" \
+            -f branch="$BRANCH" -f status=success -f per_page=1 \
+            --jq '.workflow_runs[0].head_sha // empty' 2>/dev/null || true)"
+          echo "Previous successful run of $BRANCH: ${PREV:-none}"
+          sh scripts/vercel-triage.sh "$PREV"
   deploy:
-    # Fork PRs get no secrets; skip instead of failing red.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    needs: triage
+    if: needs.triage.outputs.deploy == 'true'
     name: Deploy site to Vercel
     runs-on: ubuntu-latest
     env:
       VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
       VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
       VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+      PRODUCTION: ${{ github.ref_name == 'main' }}
     steps:
       - name: Check Vercel secrets
         run: |
@@ -63,8 +75,8 @@ jobs:
           cache: npm
       - run: npm install -g vercel@latest
       - name: Pull Vercel project settings
-        run: vercel pull --yes --environment=${{ github.ref == 'refs/heads/main' && 'production' || 'preview' }} --token="$VERCEL_TOKEN"
+        run: vercel pull --yes --environment=${{ env.PRODUCTION == 'true' && 'production' || 'preview' }} --token="$VERCEL_TOKEN"
       - name: Build
-        run: vercel build ${{ github.ref == 'refs/heads/main' && '--prod' || '' }} --token="$VERCEL_TOKEN"
+        run: vercel build ${{ env.PRODUCTION == 'true' && '--prod' || '' }} --token="$VERCEL_TOKEN"
       - name: Deploy
-        run: vercel deploy --prebuilt ${{ github.ref == 'refs/heads/main' && '--prod' || '' }} --token="$VERCEL_TOKEN"
+        run: vercel deploy --prebuilt ${{ env.PRODUCTION == 'true' && '--prod' || '' }} --token="$VERCEL_TOKEN"

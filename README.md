@@ -19,7 +19,11 @@ Local verification is split by component: `npm run test:api` starts a local Wran
 its development dependencies and ffmpeg). `npm run typecheck:api` and `npm run typecheck:cli` check the two
 TypeScript packages. CI runs these checks independently alongside the landing-page lint and production build.
 
-The site deploys by itself: Vercel builds every commit on `main` as production, and other branches as previews.
+The site deploys from GitHub Actions (`.github/workflows/vercel.yml`), not Vercel's Git
+integration, so pushes that don't change site files never spend deployment quota: `main`
+deploys as production, any other branch as a preview, and only when site files changed
+since that branch's last successful deployment. It needs three repository secrets:
+`VERCEL_TOKEN`, `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID`.
 The API and the GPU service deploy automatically from GitHub Actions on every push to
 `main` that touches `api/` or `engine/` (`.github/workflows/deploy.yml`). It needs four
 repository secrets: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `MODAL_TOKEN_ID` and
