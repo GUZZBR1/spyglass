@@ -15,7 +15,7 @@ Private beta, by invitation. No payments. To ask for access, use the "Email us f
 what you want to annotate. You receive an invite link with credits (1 credit = 1 image).
 
 ```
-npm install -g https://spyglass-roan.vercel.app/spyglass-cli.tgz
+npm install -g @spyglass-ai/cli
 spyglass join "<your invite link>"
 spyglass annotate ./video.mp4 --objects "hand,screwdriver" --frames 200 --format yolo-seg --max-credits 200
 ```

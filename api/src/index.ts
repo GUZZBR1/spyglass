@@ -224,7 +224,7 @@ async function adminPage(env: Env, notice = "") {
     people.results.map((u) => `<article><p>${escape(u.email)}: <b>${u.credits}</b> credits</p>${form(`<input type="hidden" name="email" value="${escape(u.email)}">`, "Add credits and new link")}</article>`).join(""));
 }
 
-const PACKAGE = "https://spyglass-roan.vercel.app/spyglass-cli.tgz";
+const PACKAGE = "@spyglass-ai/cli";
 
 function html(content: string, status = 200) {
   return new Response(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Spyglass</title><style>body{font:17px system-ui;max-width:640px;margin:10vh auto;padding:0 24px}input,button{font:inherit;padding:12px;width:100%;box-sizing:border-box;margin-top:8px}button{background:#263fa9;color:#fff;border:0;cursor:pointer}article{border-top:1px solid #ddd;padding:12px 0;overflow-wrap:anywhere}pre{background:#111;color:#fff;padding:16px;white-space:pre-wrap;word-break:break-all;font-size:14px}</style><h1>Spyglass</h1>${content}`,
