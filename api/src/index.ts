@@ -413,8 +413,12 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     return Response.json(view((await ownJob(env, me.id, jobId))), { status: 201 });
   }
   if (path === "/v1/jobs" && method === "GET") {
-    const rows = await env.DB.prepare("SELECT * FROM jobs WHERE user_id = ? ORDER BY created_at DESC LIMIT 20").bind(me.id).all<Job>();
-    return Response.json({ jobs: await Promise.all(rows.results.map(async (j) => view(await reconcile(env, j)))) });
+    const activeOnly = url.searchParams.get("active") === "1";
+    const rows = await env.DB.prepare(activeOnly
+      ? "SELECT * FROM jobs WHERE user_id = ? AND state IN ('uploading', 'queued', 'processing') ORDER BY created_at DESC LIMIT 100"
+      : "SELECT * FROM jobs WHERE user_id = ? ORDER BY created_at DESC LIMIT 20").bind(me.id).all<Job>();
+    const jobs = await Promise.all(rows.results.map(async (j) => view(await reconcile(env, j))));
+    return Response.json({ jobs: activeOnly ? jobs.filter((j) => ["uploading", "queued", "processing"].includes(j.state)) : jobs });
   }
 
   if ((match = path.match(/^\/v1\/jobs\/(job_\w+)(?:\/(files|start|cancel|result)(?:\/(.+))?)?$/))) {
