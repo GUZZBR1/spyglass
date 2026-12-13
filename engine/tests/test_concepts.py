@@ -118,6 +118,25 @@ def test_two_objects_in_one_phrase():
     ("a cat sleeping on a couch", ["cat"]),
     ("a man riding a horse", ["horse"]),
     ("a person's hand", ["hand"]),
+    # What an object is doing is not part of its name.
+    ("a dog jumping over a fence", ["dog"]),
+    ("a dog jumping high", ["dog"]),
+    ("a man stands near a car", ["man"]),
+    ("an office building", ["office building"]),
+    ("a swimming pool", ["swimming pool"]),
+    # "stands" is a noun unless a singular subject asks for a verb.
+    ("two microphone stands", ["microphone stand"]),
+    ("two microphone stands on a stage", ["microphone stand"]),
+    # Commas in a list separate objects; between adjectives they do not.
+    ("a fork, knife and spoon", ["fork", "knife", "spoon"]),
+    ("a black, cylindrical pot", ["pot"]),
+    ("a tall, slender vase", ["slender vase"]),
+    ("a large, black and white cat", ["cat"]),
 ])
 def test_names_locations_and_ing_nouns(phrase, expected):
     assert phrase_concepts(phrase) == expected
+
+
+def test_actions_do_not_split_the_count():
+    concepts = aggregate_discoveries([["a dog"], ["a dog jumping over a fence"]])
+    assert [(c.name, c.frames_seen) for c in concepts] == [("dog", 2)]

@@ -36,14 +36,24 @@ _ADJECTIVES = {
     "gray", "grey", "purple", "silver", "golden", "beige", "blonde",
     "colorful", "tall", "short", "big", "tiny", "little", "old", "new",
     "young", "modern", "round", "square", "metal", "plastic", "ceramic",
-    "empty", "open", "closed",
+    "empty", "open", "closed", "high", "down", "away", "together",
 }
-# Verbs and verbal modifiers. Listed one by one: "building" and "ring" are objects.
+# Verbs and verbal modifiers that can come before the noun or lead a clause.
 _VERBS = {
     "resting", "sleeping", "sitting", "standing", "lying", "laying", "hanging",
     "holding", "wearing", "matching", "including", "looking", "walking",
     "running", "playing", "eating", "leaning", "riding", "flying", "driving",
-    "sits", "stands", "lies", "rests", "sleeps", "wears", "holds", "hangs",
+}
+# Also plural nouns ("microphone stands"): verbs only where the grammar asks for one.
+_S_VERBS = {"sits", "stands", "lies", "rests", "sleeps", "wears", "holds",
+            "hangs", "jumps", "runs", "walks", "looks"}
+_SINGULAR_SUBJECT = {"a", "an", "the", "this", "that", "another"}
+# After a noun, a word in "ing" is what it is doing, unless it is one of these.
+_ING_NOUNS = {
+    "building", "ring", "earring", "ceiling", "awning", "railing", "clothing",
+    "painting", "frosting", "icing", "pudding", "dumpling", "string", "wing",
+    "swing", "sling", "stocking", "dressing", "topping", "seasoning", "filling",
+    "crossing", "siding", "bedding", "lighting", "opening", "king",
 }
 # "in front of a house", "on the left side of the road": where something is, not
 # what it is. Read as "near", so the object before it is kept.
@@ -94,6 +104,37 @@ def _is_filler(token: str) -> bool:
             or token.endswith("'s"))
 
 
+def _without_actions(tokens: list[str]) -> list[str]:
+    """Replace what an object is doing with a break, so it does not become part of its name."""
+    result = []
+    for i, token in enumerate(tokens):
+        after_noun = i > 0 and not _is_filler(tokens[i - 1])
+        ing = after_noun and token.endswith("ing") and token not in _ING_NOUNS
+        verb = (token in _S_VERBS and i + 1 < len(tokens)
+                and (i == 0 or (after_noun and tokens[0] in _SINGULAR_SUBJECT)))
+        result.append("is" if ing or verb else token)  # "is" is filler
+    return result
+
+
+def _list_items(segment: str) -> list[list[str]]:
+    """The comma-separated objects of an enumeration ("a fork, knife")."""
+    items: list[list[str]] = []
+    pending: list[str] = []
+    for piece in segment.split(","):
+        tokens = _tokens(piece)
+        if not tokens:
+            continue
+        # A clause about the previous item, not a new one.
+        if items and (tokens[0] in _VERBS | _TAIL_PREPS | _OTHER_PREPS or tokens[0] in {"curled", "where"}):
+            items[-1] += tokens
+            continue
+        pending += tokens  # adjectives before a comma belong to what follows
+        if _name_words(pending):
+            items.append(pending)
+            pending = []
+    return items + [pending] if pending else items
+
+
 def _name_words(tokens: list[str]) -> list[str]:
     """The noun and its modifiers: the last unbroken run of words that are not filler."""
     end = len(tokens)
@@ -108,6 +149,7 @@ def _name_words(tokens: list[str]) -> list[str]:
 def _segment_concept(tokens: list[str]) -> str | None:
     if not tokens or tokens[0] in _POSSESSIVE:
         return None
+    tokens = _without_actions(tokens)
     # "X of Y": generic heads defer to Y, containers keep X.
     if "of" in tokens:
         head = _name_words(tokens[: tokens.index("of")])
@@ -143,10 +185,14 @@ def phrase_concepts(phrase: str) -> list[str]:
     """Concepts named by one caption phrase (usually zero or one)."""
     concepts: list[str] = []
     # "hanging pots and pans" names two objects.
-    for segment in re.split(r"\band\b", _LOCATION.sub(" near ", phrase.lower())):
-        concept = _segment_concept(_tokens(segment))
-        if concept and concept not in concepts:
-            concepts.append(concept)
+    phrase = _LOCATION.sub(" near ", phrase.lower())
+    # Commas separate objects only in an enumeration; otherwise they separate adjectives.
+    enumeration = re.search(r"\band\b", phrase) is not None
+    for segment in re.split(r"\band\b", phrase):
+        for tokens in _list_items(segment) if enumeration else [_tokens(segment)]:
+            concept = _segment_concept(tokens)
+            if concept and concept not in concepts:
+                concepts.append(concept)
     return concepts
 
 
