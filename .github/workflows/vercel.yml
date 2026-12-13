@@ -8,7 +8,7 @@ name: Deploy site to Vercel
 # spend quota twice (push + pull_request). No paths filter: GitHub compares
 # PR paths three-dot against the base, which redeploys previews on API-only
 # pushes and misses reverts of site changes. Instead the triage job diffs
-# site paths against the last successful run of this branch.
+# site paths against the last deployment of this branch.
 on:
   push:
     branches: ["**"]
@@ -18,7 +18,13 @@ permissions:
   actions: read
 concurrency:
   group: vercel-${{ github.ref }}
-  cancel-in-progress: true
+  # Queue, never cancel: cancelling the GitHub run does not cancel a
+  # deployment already sent to Vercel. A revert pushed during that window
+  # would cancel the in-flight run, triage would compare against the older
+  # successful deployment, see no site diff, skip — and the reverted
+  # version would land on Vercel unreplaced. Waiting makes the in-flight
+  # deployment the triage reference instead.
+  cancel-in-progress: false
 jobs:
   triage:
     if: ${{ !github.event.deleted }}
@@ -37,11 +43,8 @@ jobs:
           BRANCH: ${{ github.ref_name }}
           FORCE_DEPLOY: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }}
         run: |
-          PREV="$(gh api -X GET \
-            "repos/$GITHUB_REPOSITORY/actions/workflows/vercel.yml/runs" \
-            -f branch="$BRANCH" -f status=success -f per_page=1 \
-            --jq '.workflow_runs[0].head_sha // empty' 2>/dev/null || true)"
-          echo "Previous successful run of $BRANCH: ${PREV:-none}"
+          PREV="$(sh scripts/vercel-prev-deployed.sh)"
+          echo "Previous deployment of $BRANCH: ${PREV:-none}"
           sh scripts/vercel-triage.sh "$PREV"
   deploy:
     needs: triage
@@ -52,8 +55,18 @@ jobs:
       VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
       VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
       VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
-      PRODUCTION: ${{ github.ref_name == 'main' }}
     steps:
+      # GitHub expression comparison is case-insensitive, so
+      # github.ref_name == 'main' would send a branch named Main to
+      # production. Compare the full ref literally in shell instead;
+      # this also excludes a tag named main.
+      - name: Decide production vs preview
+        run: |
+          if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            echo "PRODUCTION=true" >> "$GITHUB_ENV"
+          else
+            echo "PRODUCTION=false" >> "$GITHUB_ENV"
+          fi
       - name: Check Vercel secrets
         run: |
           missing=""
@@ -75,8 +88,14 @@ jobs:
           cache: npm
       - run: npm install -g vercel@latest
       - name: Pull Vercel project settings
-        run: vercel pull --yes --environment=${{ env.PRODUCTION == 'true' && 'production' || 'preview' }} --token="$VERCEL_TOKEN"
+        run: |
+          if [ "$PRODUCTION" = "true" ]; then ENV=production; else ENV=preview; fi
+          vercel pull --yes --environment="$ENV" --token="$VERCEL_TOKEN"
       - name: Build
-        run: vercel build ${{ env.PRODUCTION == 'true' && '--prod' || '' }} --token="$VERCEL_TOKEN"
+        run: |
+          if [ "$PRODUCTION" = "true" ]; then set -- --prod; else set --; fi
+          vercel build "$@" --token="$VERCEL_TOKEN"
       - name: Deploy
-        run: vercel deploy --prebuilt ${{ env.PRODUCTION == 'true' && '--prod' || '' }} --token="$VERCEL_TOKEN"
+        run: |
+          if [ "$PRODUCTION" = "true" ]; then set -- --prod; else set --; fi
+          vercel deploy --prebuilt "$@" --token="$VERCEL_TOKEN"

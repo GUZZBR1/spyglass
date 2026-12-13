@@ -1,16 +1,16 @@
 #!/bin/sh
 # Decide whether this push needs a Vercel deployment.
-# Usage: vercel-triage.sh <previous-successful-sha-or-empty>
+# Usage: vercel-triage.sh <previous-deployment-sha-or-empty>
 # Env: FORCE_DEPLOY=1 forces a deployment (workflow_dispatch).
 #      BRANCH is the pushed branch name.
 # Writes deploy=true|false to $GITHUB_OUTPUT when set; always prints why.
 # A cancelled ignoreCommand build still spends Hobby quota, and GitHub's
 # paths filter compares a PR against its base (three-dot), which both
 # redeploys on API-only pushes and misses site reverts. Comparing site
-# paths against the last successful run of this branch gets both right.
+# paths against the last actual deployment of this branch gets both right.
 set -u
 
-SITE_PATHS="src public package.json package-lock.json next.config.ts next.config.js next.config.mjs tsconfig.json vercel.json .github/workflows/vercel.yml scripts/vercel-triage.sh"
+SITE_PATHS="src public package.json package-lock.json next.config.ts next.config.js next.config.mjs tsconfig.json vercel.json .github/workflows/vercel.yml scripts/vercel-triage.sh scripts/vercel-prev-deployed.sh"
 PREV="${1:-}"
 HEAD_SHA="$(git rev-parse HEAD)"
 
