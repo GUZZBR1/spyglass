@@ -53,9 +53,8 @@ Locally, secrets go in `.dev.vars`; in production, `wrangler secret put <name>`.
 ## Deploy from scratch
 
 1. `wrangler d1 create spyglass`, put the id in `wrangler.toml`, then apply `schema.sql` with `--remote`.
-   Existing installations must apply both pending migrations to the remote D1 database before deploying this Worker:
-   `npx wrangler d1 execute spyglass --remote --file migrations/0002_multipart_uploads.sql` and
-   `npx wrangler d1 execute spyglass --remote --file migrations/0003_invite_revocation.sql`.
+   The deploy workflow applies pending migrations to the remote D1 database before publishing
+   the Worker (0002 is idempotent; 0003 runs only when `users.invite_ref` is missing).
 2. `wrangler r2 bucket create spyglass-files`. Configure an object-expiration lifecycle rule (two days is the
    backstop for finished job files) and separately verify that abandoned/incomplete multipart uploads are
    cleaned up by the bucket's lifecycle policy. Object expiration does not necessarily abort incomplete
