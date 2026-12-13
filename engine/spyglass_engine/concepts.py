@@ -26,16 +26,35 @@ _LEAD_DROP = {
 }
 # Possessive-led phrases name a part of something already mentioned.
 _POSSESSIVE = {"its", "his", "her", "their"}
-# Adjectives that describe but do not identify; the head noun is the concept.
+# Adjectives that describe but do not identify. Any other word before the noun is
+# part of its name ("fire truck", "pendant lamp").
 _ADJECTIVES = {
     "black", "white", "red", "pink", "brown", "dark", "bright", "vibrant",
     "striped", "tabby", "wooden", "leather", "vintage-style", "rustic",
     "clean", "well-lit", "uncooked", "cylindrical", "rectangular",
-    "freestanding", "hanging", "front", "curly", "matching", "entire",
+    "freestanding", "front", "curly", "entire", "blue", "green", "yellow",
+    "gray", "grey", "purple", "silver", "golden", "beige", "blonde",
+    "colorful", "tall", "short", "big", "tiny", "little", "old", "new",
+    "young", "modern", "round", "square", "metal", "plastic", "ceramic",
+    "empty", "open", "closed",
 }
+# Verbs and verbal modifiers. Listed one by one: "building" and "ring" are objects.
+_VERBS = {
+    "resting", "sleeping", "sitting", "standing", "lying", "laying", "hanging",
+    "holding", "wearing", "matching", "including", "looking", "walking",
+    "running", "playing", "eating", "leaning", "riding", "flying", "driving",
+    "sits", "stands", "lies", "rests", "sleeps", "wears", "holds", "hangs",
+}
+# "in front of a house", "on the left side of the road": where something is, not
+# what it is. Read as "near", so the object before it is kept.
+_LOCATION = re.compile(
+    r"\b(?:next\s+to|(?:in|on|at|to|near)\s+(?:(?:the|a)\s+)?(?:(?:left|right|far|other|very)\s+)?"
+    r"(?:front|back|side|top|bottom|middle|center|edge|corner|end|left|right|rear)"
+    r"(?:(?:\s+hand)?\s+(?:side|corner|edge))?\s+of)\b")
 # Prepositions that start a trailing clause we can cut.
 _TAIL_PREPS = {"on", "in", "near", "behind", "under", "beside", "against",
                "over", "with", "including"}
+_OTHER_PREPS = {"of", "to", "at", "from", "by", "for"}
 # Heads that are not objects worth labeling.
 _GENERIC_HEADS = {"area", "scene", "view", "fabric", "ingredient",
                   "ingredients", "thing", "stuff", "part", "piece"}
@@ -68,23 +87,38 @@ def _tokens(phrase: str) -> list[str]:
     return re.findall(r"[a-z][a-z\-']*", phrase.lower())
 
 
+def _is_filler(token: str) -> bool:
+    """A word that is not part of an object's name."""
+    return (token in _LEAD_DROP or token in _ADJECTIVES or token in _VERBS
+            or token in _TAIL_PREPS or token in _OTHER_PREPS or token in _POSSESSIVE
+            or token.endswith("'s"))
+
+
+def _name_words(tokens: list[str]) -> list[str]:
+    """The noun and its modifiers: the last unbroken run of words that are not filler."""
+    end = len(tokens)
+    while end and _is_filler(tokens[end - 1]):
+        end -= 1
+    start = end
+    while start and not _is_filler(tokens[start - 1]):
+        start -= 1
+    return tokens[start:end]
+
+
 def _segment_concept(tokens: list[str]) -> str | None:
     if not tokens or tokens[0] in _POSSESSIVE:
         return None
     # "X of Y": generic heads defer to Y, containers keep X.
     if "of" in tokens:
-        head = [t for t in tokens[: tokens.index("of")]
-                if t not in _LEAD_DROP and t not in _ADJECTIVES]
+        head = _name_words(tokens[: tokens.index("of")])
         if head and _singular(head[-1]) in _CONTAINERS:
-            return _singular(head[-1])
+            return " ".join(head[:-1] + [_singular(head[-1])])
         tokens = tokens[tokens.index("of") + 1:]
     # Cut trailing prepositional clause, unless the object is inside it
     # ("filled with bright oranges", "equipped with a white stove").
     for i, tok in enumerate(tokens):
         if tok in _TAIL_PREPS and i > 0:
-            before = [t for t in tokens[:i]
-                      if t not in _LEAD_DROP and t not in _ADJECTIVES
-                      and not t.endswith("ing")]
+            before = _name_words(tokens[:i])
             if before and _singular(before[-1]) not in _GENERIC_HEADS \
                     and before[-1] not in _PARTS:
                 tokens = tokens[:i]
@@ -93,9 +127,7 @@ def _segment_concept(tokens: list[str]) -> str | None:
             break
     if tokens and tokens[0] in _POSSESSIVE:
         return None
-    words = [t for t in tokens
-             if t not in _LEAD_DROP and t not in _ADJECTIVES
-             and not t.endswith("ing")]
+    words = _name_words(tokens)
     if not words:
         return None
     # "stove top" is a stove; the compound modifier carries the object.
@@ -104,14 +136,14 @@ def _segment_concept(tokens: list[str]) -> str | None:
     head = _singular(words[-1])
     if head in _GENERIC_HEADS:
         return None
-    return head
+    return " ".join(words[:-1] + [head])
 
 
 def phrase_concepts(phrase: str) -> list[str]:
     """Concepts named by one caption phrase (usually zero or one)."""
     concepts: list[str] = []
     # "hanging pots and pans" names two objects.
-    for segment in re.split(r"\band\b", phrase.lower()):
+    for segment in re.split(r"\band\b", _LOCATION.sub(" near ", phrase.lower())):
         concept = _segment_concept(_tokens(segment))
         if concept and concept not in concepts:
             concepts.append(concept)

@@ -4,6 +4,8 @@ The phrases below are verbatim from a measured run on 2026-12-13
 (T4 on Modal, three COCO val2017 images, dense grounded caption prompt).
 """
 
+import pytest
+
 from spyglass_engine.concepts import aggregate_discoveries, phrase_concepts
 
 CATS = [
@@ -69,7 +71,7 @@ def test_kitchen_frame():
 def test_chef_frame():
     assert set(names([CHEF])) == {
         "chef", "apron", "strap", "stove", "pot", "table", "pie", "bowl",
-        "dough", "can", "hand", "pan", "lamp", "oven",
+        "dough", "can", "hand", "pan", "pendant lamp", "oven",
     }
 
 
@@ -93,3 +95,29 @@ def test_frequency_ranks_and_counts_frames_not_phrases():
 
 def test_two_objects_in_one_phrase():
     assert phrase_concepts("numerous hanging pots and pans") == ["pot", "pan"]
+
+
+@pytest.mark.parametrize("phrase, expected", [
+    # Compound names stay whole; descriptors still go.
+    ("a fire truck and a pickup truck", ["fire truck", "pickup truck"]),
+    ("a bright pink couch", ["couch"]),
+    ("a large blue fire truck", ["fire truck"]),
+    # Locations do not replace the object they locate.
+    ("a car in front of a house", ["car"]),
+    ("a traffic sign on the left side of the road", ["traffic sign"]),
+    ("a dog next to a bench", ["dog"]),
+    ("head resting in front of a white remote", ["remote"]),
+    ("in front of a house", ["house"]),
+    ("a bowl of food", ["bowl"]),
+    ("a piece of dough", ["dough"]),
+    # Nouns ending in "ing" are objects; verbs are not.
+    ("a ring", ["ring"]),
+    ("a building", ["building"]),
+    ("a building near a tree", ["building"]),
+    ("two buildings", ["building"]),
+    ("a cat sleeping on a couch", ["cat"]),
+    ("a man riding a horse", ["horse"]),
+    ("a person's hand", ["hand"]),
+])
+def test_names_locations_and_ing_nouns(phrase, expected):
+    assert phrase_concepts(phrase) == expected
