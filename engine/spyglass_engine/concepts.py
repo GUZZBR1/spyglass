@@ -31,7 +31,7 @@ _POSSESSIVE = {"its", "his", "her", "their"}
 _ADJECTIVES = {
     "black", "white", "red", "pink", "brown", "dark", "bright", "vibrant",
     "striped", "tabby", "wooden", "leather", "vintage-style", "rustic",
-    "clean", "well-lit", "uncooked", "cylindrical", "rectangular",
+    "clean", "well-lit", "cylindrical", "rectangular",
     "freestanding", "front", "curly", "entire", "blue", "green", "yellow",
     "gray", "grey", "purple", "silver", "golden", "beige", "blonde",
     "colorful", "tall", "short", "big", "tiny", "little", "old", "new",
@@ -267,7 +267,7 @@ def aggregate_discoveries(frames: list[list[str]]) -> list[Concept]:
 _SPAN_ATTRIBUTES = {
     "black", "white", "red", "pink", "brown", "dark", "bright", "vibrant",
     "striped", "tabby", "wooden", "leather", "vintage-style", "rustic",
-    "clean", "well-lit", "uncooked", "cylindrical", "rectangular",
+    "clean", "well-lit", "cylindrical", "rectangular",
     "freestanding", "curly", "blue", "green", "yellow", "gray", "grey",
     "purple", "silver", "golden", "beige", "blonde", "colorful", "metal",
     "plastic", "ceramic", "large", "small", "big", "tiny", "little",
@@ -309,7 +309,7 @@ def span_concept(span: str) -> str | None:
         words[-1] = _singular(words[-1])
     # "fried chicken wings" is food, not a body part; "striped tail" is a part.
     food = words[-1] in {"wing", "leg", "breast", "thigh"} and any(
-        w in {"fried", "grilled", "roasted", "buffalo", "baked", "barbecue"} for w in words[:-1])
+        w in {"fried", "grilled", "roasted", "buffalo", "baked", "barbecue", "raw", "uncooked"} for w in words[:-1])
     if (words[-1] in _SPAN_PARTS and not food) or words[-1] in _SPAN_ATTRIBUTES:
         return None
     if words[-1] in {"up", "down", "out", "off"} and len(words) > 1:
