@@ -20,7 +20,7 @@ _LEAD_DROP = {
     "a", "an", "the", "this", "that", "these", "those", "two", "three",
     "four", "five", "several", "numerous", "many", "some", "second",
     "first", "third", "other", "another", "larger", "large", "small",
-    "holds", "holding", "is", "are", "was", "were", "equipped", "filled",
+    "very", "holds", "holding", "is", "are", "was", "were", "equipped", "filled",
     "including", "near", "behind", "beside", "against", "part",
     "side-by-side", "up", "where", "left", "right", "curled",
 }
@@ -36,7 +36,7 @@ _ADJECTIVES = {
     "gray", "grey", "purple", "silver", "golden", "beige", "blonde",
     "colorful", "tall", "short", "big", "tiny", "little", "old", "new",
     "young", "modern", "round", "square", "metal", "plastic", "ceramic",
-    "empty", "open", "closed", "high", "down", "away", "together",
+    "empty", "open", "closed", "away", "together",
 }
 # Verbs and verbal modifiers that can come before the noun or lead a clause.
 _VERBS = {
@@ -47,7 +47,13 @@ _VERBS = {
 # Also plural nouns ("microphone stands"): verbs only where the grammar asks for one.
 _S_VERBS = {"sits", "stands", "lies", "rests", "sleeps", "wears", "holds",
             "hangs", "jumps", "runs", "walks", "looks"}
+# The ones common enough as plural nouns to need a singular subject.
+_NOUN_LIKE_S_VERBS = {"stands", "rests"}
 _SINGULAR_SUBJECT = {"a", "an", "the", "this", "that", "another"}
+_PLURAL_LEADS = {"two", "three", "four", "five", "several", "numerous", "many", "some"}
+# How something is done after an action ("jumping high"); part of the name
+# otherwise ("high chair", "down jacket").
+_ADVERBS = {"high", "down"}
 # After a noun, a word in "ing" is what it is doing, unless it is one of these.
 _ING_NOUNS = {
     "building", "ring", "earring", "ceiling", "awning", "railing", "clothing",
@@ -104,15 +110,35 @@ def _is_filler(token: str) -> bool:
             or token.endswith("'s"))
 
 
+def _is_action(tokens: list[str], i: int) -> bool:
+    """Whether tokens[i] says what the object is doing."""
+    token = tokens[i]
+    after_noun = i > 0 and not _is_filler(tokens[i - 1])
+    following = tokens[i + 1] if i + 1 < len(tokens) else None
+    if token.endswith("ing"):
+        # Before another word it names a kind of thing ("rocking chair").
+        return after_noun and token not in _ING_NOUNS and (
+            following is None or _is_filler(following)
+            or following in _ADVERBS or following.endswith("ly"))
+    if token not in _S_VERBS:
+        return False
+    if i == 0:
+        return following is not None
+    if not after_noun or tokens[0] in _PLURAL_LEADS:
+        return False
+    if token in _NOUN_LIKE_S_VERBS:
+        # "a row of bike stands" ends in a noun.
+        return tokens[0] in _SINGULAR_SUBJECT and (following is not None or "of" not in tokens)
+    return True
+
+
 def _without_actions(tokens: list[str]) -> list[str]:
     """Replace what an object is doing with a break, so it does not become part of its name."""
-    result = []
+    result: list[str] = []
     for i, token in enumerate(tokens):
-        after_noun = i > 0 and not _is_filler(tokens[i - 1])
-        ing = after_noun and token.endswith("ing") and token not in _ING_NOUNS
-        verb = (token in _S_VERBS and i + 1 < len(tokens)
-                and (i == 0 or (after_noun and tokens[0] in _SINGULAR_SUBJECT)))
-        result.append("is" if ing or verb else token)  # "is" is filler
+        previous = next((t for t in reversed(result) if t != "very"), None)
+        adverb = token in _ADVERBS and previous in _VERBS | {"is", "are"}
+        result.append("is" if adverb or _is_action(tokens, i) else token)  # "is" is filler
     return result
 
 

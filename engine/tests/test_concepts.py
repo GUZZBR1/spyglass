@@ -121,6 +121,18 @@ def test_two_objects_in_one_phrase():
     # What an object is doing is not part of its name.
     ("a dog jumping over a fence", ["dog"]),
     ("a dog jumping high", ["dog"]),
+    ("a dog jumping very high", ["dog"]),
+    ("a man sitting down", ["man"]),
+    # "high" and "down" are otherwise part of the name, as are "ing" modifiers.
+    ("a high chair", ["high chair"]),
+    ("a down jacket", ["down jacket"]),
+    ("a public drinking fountain", ["public drinking fountain"]),
+    ("a wicker rocking chair", ["wicker rocking chair"]),
+    # Present-tense verbs, at the end or without an article.
+    ("a dog sleeps", ["dog"]),
+    ("dog sleeps on a couch", ["dog"]),
+    ("a dog stands", ["dog"]),
+    ("a row of bike stands", ["bike stand"]),
     ("a man stands near a car", ["man"]),
     ("an office building", ["office building"]),
     ("a swimming pool", ["swimming pool"]),
