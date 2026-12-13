@@ -5,7 +5,7 @@ description: Turn images or videos into annotated computer vision datasets (boxe
 
 # Spyglass
 
-Install (Node.js 20+): `npm install -g https://spyglass-roan.vercel.app/spyglass-cli.tgz`. Docs: https://spyglass-roan.vercel.app/docs.md
+Install (Node.js 20+): `npm install -g @spyglass-ai/cli`. If that fails with EEXIST, an old tarball install owns the executable: run `npm uninstall -g @spyglass/cli` first, then install again. Sign-in is kept. Docs: https://spyglass-roan.vercel.app/docs.md
 
 1. Check access: `spyglass whoami --json`. Exit 3 means not logged in: ask the user for their invite link and run
    `spyglass join "<link>"`. Without a link they cannot use Spyglass; do not invent one.
