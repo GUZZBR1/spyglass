@@ -177,35 +177,35 @@ def test_single_pass_uses_the_sampled_timestamps_not_an_estimated_cadence(tmp_pa
         assert last == hashlib.sha256(direct.read_bytes()).hexdigest()
 
 
-def test_single_pass_matches_seeks_when_the_frame_rate_wobbles(tmp_path):
-    # Four frames missing out of 600: close enough to constant that the average rate hides it,
-    # yet enough for index-based selection (index / average fps) to drift by several frames.
+def numbered_video(path, frames, rate, *options):
+    # Each frame spells its own number in black and white blocks, so no other extraction is needed as a reference.
+    raw = b"".join(bytes(255 if n >> (x // 16) & 1 else 0 for x in range(160)) * 16 for n in range(frames))
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "rawvideo", "-pix_fmt", "gray", "-s", "160x16", "-r", rate, "-i", "-",
+                    *options, "-pix_fmt", "yuv420p", str(path)], input=raw, check=True)
+
+
+def number_of(path):
+    with Image.open(path) as image:
+        grey = image.convert("L")
+        return sum((grey.getpixel((bit * 16 + 8, 8)) > 127) << bit for bit in range(10))
+
+
+@pytest.mark.parametrize("sparse", [False, True])
+@pytest.mark.parametrize("name, options", [("v.mp4", []), ("v.mkv", []), ("v.avi", []),
+                                           ("gap.mp4", ["-vf", "select='not(between(n,100,103))'", "-fps_mode", "vfr"])])
+def test_each_sample_gets_the_frame_on_screen(tmp_path, monkeypatch, name, options, sparse):
     from spyglass_engine import frames
-    video = tmp_path / "gap.mp4"
-    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=128x96:rate=30:duration=20",
-                    "-vf", "select='not(between(n,100,103))'", "-fps_mode", "vfr", "-pix_fmt", "yuv420p", str(video)], check=True)
-    duration, fps = frames.probe_video(video)
-    times = frames.sample_times(duration, 40)
+    video = tmp_path / name
+    numbered_video(video, 300, "30", *options)
+    if sparse:  # take the per-frame seek path
+        if name.endswith(".avi"):
+            pytest.skip("AVI never seeks")
+        monkeypatch.setattr(frames, "_extract_single_pass", lambda *_: False)
+    # Just before, exactly on and just after a transition; two samples on one frame; a hole in the timeline.
+    times = [0.0, 0.066, 0.067, 0.5, 0.999, 1.0, 1.001, 1.002, 3.4, 5.0, 9.999]
     targets = [tmp_path / f"00000_{i:06d}.jpg" for i in range(len(times))]
-    assert frames._extract_single_pass(video, times, targets, duration, fps, duration / len(times))
-    for seconds, target in zip(times, targets):
-        direct = tmp_path / "direct.jpg"
-        assert frames.extract(video, frames.seek_time(seconds, fps), direct)
-        assert target.read_bytes() == direct.read_bytes(), seconds
-
-
-def test_single_pass_counts_frames_in_avi(tmp_path):
-    # AVI has no presentation times; with B-frames, selecting by ffmpeg's would be two frames early.
-    from spyglass_engine import frames
-    video = tmp_path / "bframes.avi"
-    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=128x96:rate=25", "-frames:v", "100",
-                    "-c:v", "libx264", "-pix_fmt", "yuv420p", str(video)], check=True)
-    selected, failures, _, workdir = frames.select([video], 10)
-    with workdir:
-        assert failures == [] and len(selected) == 10
-        every = tmp_path / "every"
-        every.mkdir()
-        subprocess.run(["ffmpeg", "-v", "error", "-i", str(video), "-q:v", "2", "-start_number", "0",
-                        str(every / "%03d.jpg")], check=True)
-        for path, _, _, seconds in selected:
-            assert path.read_bytes() == (every / f"{int(seconds * 25):03d}.jpg").read_bytes(), seconds
+    assert all(frames.extract_frames(video, times, targets, 10.0, 30.0))
+    shown = [n for n in range(300) if not (options and 100 <= n <= 103)]
+    # Matroska stores whole milliseconds, so there a frame starts at its rounded time.
+    start = (lambda n: round(n / 30, 3)) if name.endswith(".mkv") else (lambda n: n / 30)
+    assert [number_of(t) for t in targets] == [max(n for n in shown if start(n) <= s + 1e-6) for s in times]

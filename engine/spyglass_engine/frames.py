@@ -1,9 +1,10 @@
 """Input validation and frame selection. CPU only: nothing here needs a GPU."""
 
 import json
-import math
+import shutil
 import subprocess
 import tempfile
+from bisect import bisect_right
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -79,18 +80,13 @@ def probe_video(path):
     return duration, fps if 0 < fps <= 1000 else 30.0
 
 
-def _half_up(value):
-    """Round like ffmpeg's round() for positive values, so Python and the select expression agree on ties."""
-    return math.floor(value + 0.5)
-
-
 def sample_times(duration, max_frames, interval=None):
     """Timestamps at the centre of equal slices. An interval that would not fit max_frames is widened, so the
     whole video is covered rather than only its beginning."""
     wanted = max_frames if interval is None else max(1, int(duration / interval))
     count = min(max_frames, wanted)
     step = interval if interval is not None and wanted <= max_frames and interval <= duration else duration / count
-    return [_half_up((i + 0.5) * step * 1000) / 1000 for i in range(count)]
+    return [round((i + 0.5) * step, 3) for i in range(count)]
 
 
 def extract(video, seconds, target):
@@ -101,72 +97,102 @@ def extract(video, seconds, target):
     return result.returncode == 0 and target.exists()
 
 
-def seek_time(seconds, fps):
-    """Where to start looking for the frame on screen at `seconds`: the first frame at or after this is taken.
+def frame_times(video, fps):
+    """Presentation time of every frame, in order, on the clock that ffmpeg's -ss and select use.
 
-    One frame back from the sample, plus 1 ms so that a sample landing on a frame boundary (both are
-    rounded to milliseconds) takes the frame that starts there, not the one before it.
+    Read from the packets, so nothing is decoded. AVI stores no presentation times (with B-frames
+    ffmpeg's are frames off), but its frame slots are evenly spaced: position is time there.
     """
-    return max(0, _half_up(round(seconds * 1000) - 1000 / fps + 1)) / 1000
+    result = subprocess.run(
+        ["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", CONTAINERS, "-select_streams", "v:0",
+         "-show_entries", "packet=pts_time,flags:format=start_time,format_name", "-of", "json", str(video.resolve())],
+        capture_output=True, text=True, timeout=600)
+    try:
+        data = json.loads(result.stdout)
+        packets = [p for p in data["packets"] if "D" not in p.get("flags", "")]  # D: decoded but never shown
+        if data["format"]["format_name"] == "avi":
+            times = [i / fps for i in range(len(packets))]
+        else:
+            start = float(data["format"].get("start_time", 0))
+            times = sorted(float(p["pts_time"]) - start for p in packets if "pts_time" in p)
+    except (ValueError, KeyError) as error:
+        raise InputError(f"unreadable video: {result.stderr.strip()[:200]}") from error
+    if not times:
+        raise InputError("unreadable video: no frame timestamps")
+    return times
 
 
-def _extract_single_pass(video, times, targets, duration, fps, step):
-    """Decode the video once, picking for each sample the same frame a seek to seek_time would.
+def shown_at(frames, seconds):
+    """Time of the frame on screen at `seconds`: the last one that has started."""
+    return frames[max(0, bisect_right(frames, seconds + 1e-6) - 1)]
 
-    Selection is by presentation time, never by frame index: index / fps drifts as soon as the
-    frame rate is not perfectly constant. The select expression rebuilds sample i's seek_time from
-    the unrounded step and the count of frames selected so far, and takes the first frame that
-    crosses it. It is O(1) per decoded frame. (The fps filter is not used: it resamples and can
-    repeat or shift frames; one eq() term per sample measured 39 s.) When two samples fall on the
-    same frame, the second never matches, the count comes up short and the caller seeks instead.
 
-    Measured 2026-12-13 on Modal (L4 container, 600 s 720p30, 500 frames): ~4 s, against
-    172.7 s for one seek per frame and 37.2 s for 16 parallel seeks. Returns False without
-    keeping partial output.
+def _lookup(values, low, high):
+    """values[selected_n] as an ffmpeg expression: a binary search, so each decoded frame costs O(log n)."""
+    if high - low == 1:
+        return f"{values[low]:.6f}"
+    middle = (low + high) // 2
+    return f"if(lt(selected_n\\,{middle})\\,{_lookup(values, low, middle)}\\,{_lookup(values, middle, high)})"
+
+
+def _extract_single_pass(video, starts, targets, duration, fps):
+    """Decode the video once, keeping the frames that start at `starts` (ascending, repeats allowed).
+
+    These are the same frames a seek would return. (The fps filter is not used: it resamples and can
+    repeat or shift frames; one eq() term per sample measured 39 s.) Returns False without keeping
+    partial output when a frame is missing; the caller then seeks.
     """
-    if step <= 0 or step * fps <= 1:
+    unique = sorted(set(starts))
+    # 10 us of slack absorbs printing precision; frames are much further apart than that.
+    expression = f"st(0\\,{_lookup([u - 0.00001 for u in unique], 0, len(unique))});gte(t\\,ld(0))*(isnan(prev_pts)+lt(prev_pts*TB\\,ld(0)))"
+    if len(expression) > 120_000:  # the operating system limits the length of one argument
         return False
-    wanted = f"max(0\\,round(round((selected_n+0.5)*{step:.17g}*1000)-{1000 / fps:.17g}+1)/1000)-0.000001"
-    expression = f"gte(t\\,{wanted})*(isnan(prev_pts)+lt(prev_pts*TB\\,{wanted}))"
+    filters = f"select='{expression}'"
     if video.suffix.lower() == ".avi":
-        # AVI stores no presentation times: with B-frames ffmpeg's are frames off. Its frame slots are
-        # evenly spaced, so the position in the stream is the time.
-        filters = f"setpts=N/({fps:.17g}*TB),select='{expression}'"
-    else:
-        filters = f"select='{expression}'"
+        filters = f"setpts=N/({fps:.17g}*TB),{filters}"
     # Targets are "<prefix>_%06d.jpg" in one directory; ffmpeg writes the same pattern.
     pattern = str(targets[0].with_name(targets[0].name.rsplit("_", 1)[0] + "_%06d.jpg"))
     result = subprocess.run(
         ["ffmpeg", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", CONTAINERS,
          "-i", str(video.resolve()), "-vf", filters, "-vsync", "vfr",
-         "-frames:v", str(len(times)), "-q:v", "2", "-start_number", "0", "-y", pattern],
+         "-frames:v", str(len(unique)), "-q:v", "2", "-start_number", "0", "-y", pattern],
         capture_output=True, text=True, timeout=min(1500, max(180, 2 * duration)))
-    if result.returncode == 0 and all(target.exists() for target in targets):
-        return True
-    for target in targets:
-        target.unlink(missing_ok=True)
-    return False
+    written = targets[:len(unique)]
+    if result.returncode != 0 or not all(target.exists() for target in written):
+        for target in written:
+            target.unlink(missing_ok=True)
+        return False
+    # Several samples can fall on one frame. Fill from the end so no source is overwritten before use.
+    for index in range(len(starts) - 1, -1, -1):
+        source = targets[bisect_right(unique, starts[index]) - 1]
+        if source != targets[index]:
+            shutil.copyfile(source, targets[index])
+    return True
 
 
-def extract_frames(video, times, targets, duration, fps, step):
-    """Extract every sampled frame; returns one success flag per timestamp, in order.
+def extract_frames(video, times, targets, duration, fps):
+    """Extract the frame on screen at each timestamp; returns one success flag per timestamp, in order.
 
-    A single decode pass wins unless the sampling is so sparse that decoding the whole
-    video costs more than seeking: at the measured rates (parallel seeks ~0.045 s/frame,
-    single-pass decode ~4,400 fps at 720p) the crossover is roughly 200 video frames per
-    sampled frame. Sparse sampling and any single-pass mismatch use parallel seeks.
+    A single decode pass wins unless the sampling is so sparse that decoding the whole video costs
+    more than seeking: at the measured rates (parallel seeks ~0.045 s/frame, single-pass decode
+    ~4,400 fps at 720p) the crossover is roughly 200 video frames per sampled frame. Measured
+    2026-12-13 on Modal (L4 container, 600 s 720p30, 500 frames): single pass ~4 s, against
+    172.7 s for one seek per frame and 37.2 s for 16 parallel seeks. AVI always takes the single
+    pass, because seeking in it lands on the wrong frame.
     """
-    if len(times) >= 8 and duration * fps <= 200 * len(times):
+    frames = frame_times(video, fps)
+    starts = [shown_at(frames, seconds) for seconds in times]
+    if video.suffix.lower() == ".avi" or (len(times) >= 8 and duration * fps <= 200 * len(times)):
         try:
-            if _extract_single_pass(video, times, targets, duration, fps, step):
+            if _extract_single_pass(video, starts, targets, duration, fps):
                 return [True] * len(times)
         except subprocess.TimeoutExpired:
             for target in targets:
                 target.unlink(missing_ok=True)
     with ThreadPoolExecutor(min(8, len(times))) as pool:
         return list(pool.map(
-            lambda pair: extract(video, seek_time(pair[0], fps), pair[1]),
-            zip(times, targets)))
+            lambda pair: extract(video, f"{max(0, pair[0] - 0.00001):.6f}", pair[1]),
+            zip(starts, targets)))
 
 
 def thumbnail(path):
@@ -204,11 +230,8 @@ def select(paths, max_frames, interval=None, dedup=None):
             # Never ask for more frames than the video has: the extra ones would be copies, and be charged.
             wanted = min(per_video, max_frames - len(frames), max(1, int(duration * fps + 1e-6)))
             times = sample_times(duration, wanted, interval)
-            # The unrounded slice step, mirroring sample_times: extraction selects frames
-            # from it, so it must not be re-estimated from the rounded timestamps.
-            step = interval if interval is not None and int(duration / interval) <= wanted and interval <= duration else duration / len(times)
             targets = [Path(workdir.name) / f"{source_index:05d}_{i:06d}.jpg" for i in range(len(times))]
-            extracted = extract_frames(source, times, targets, duration, fps, step)
+            extracted = extract_frames(source, times, targets, duration, fps)
             for seconds, target, ok in zip(times, targets, extracted):
                 if not ok:
                     failures.append({"source": source.name, "timestamp": seconds, "error": "frame extraction failed"})
