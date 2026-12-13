@@ -4,6 +4,7 @@
  *  Lines on stderr and errors are one JSON object on stdout with code, hint and next command.
  *  Exit: 0 ok, 1 failed, 2 usage, 3 auth, 4 cost, 5 not finished. */
 import { createHash, randomUUID } from "node:crypto";
+import { lookup } from "node:dns/promises";
 import { createReadStream, createWriteStream, readFileSync, rmSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
@@ -66,6 +67,28 @@ const print = (value: unknown, text: string): void => {
   process.stdout.write((jsonMode() ? JSON.stringify(value) : text) + "\n");
 };
 
+/** Node fetch hides the real failure in error.cause (ENOTFOUND, ECONNREFUSED, ...).
+ *  Surface it: "Cannot reach" alone sends agents guessing at DNS vs server vs proxy. */
+function networkError(api: string, error: unknown): CliError {
+  let cause: { code?: string; message?: string } | undefined;
+  for (let e = error as { cause?: unknown } | undefined; e; e = e.cause as { cause?: unknown } | undefined) {
+    const c = e as { code?: string; message?: string };
+    if (c.code) { cause = c; break; }
+    if (e !== error && c.message && c.message !== "fetch failed") cause = c;
+  }
+  const detail = cause ? ` (${[cause.code, cause.message].filter(Boolean).join(": ")})` : "";
+  const failure = new CliError(`Cannot reach ${api}${detail}.`, 1, "network");
+  if (cause?.code === "ENOTFOUND" || cause?.code === "EAI_AGAIN")
+    failure.hint = `DNS could not resolve ${new URL(api).hostname}. Check DNS/VPN/proxy on this machine; the API itself may be fine.`;
+  else if (cause?.code === "ECONNREFUSED")
+    failure.hint = "The API host resolved but refused the connection. Check the API address and any local proxy/firewall.";
+  else if (cause?.code && /TIMEOUT|ETIMEDOUT/.test(cause.code))
+    failure.hint = "The connection timed out. Check connectivity, VPN and proxy settings.";
+  else if (cause?.code && /CERT|TLS|SSL/.test(cause.code))
+    failure.hint = "TLS verification failed. Check the system clock and any intercepting proxy/antivirus.";
+  return failure;
+}
+
 async function request(path: string, init: RequestInit & { duplex?: "half" } = {}, anonymous = false) {
   const stored = await saved();
   if (!anonymous && !stored.token && !process.env.SPYGLASS_TOKEN) throw new CliError("Not logged in. Run `spyglass join <invite link>`.", 3, "not_authenticated");
@@ -74,11 +97,12 @@ async function request(path: string, init: RequestInit & { duplex?: "half" } = {
   const token = process.env.SPYGLASS_TOKEN ?? (stored.api === api ? stored.token : undefined);
   if (!anonymous && !token) throw new CliError("Not logged in. Run `spyglass login`.", 3, "not_authenticated");
   let response = await fetch(api + path, { ...init, headers: { ...(token && !anonymous ? { authorization: `Bearer ${token}` } : {}), ...init.headers } })
-    .catch(() => { throw new CliError(`Cannot reach ${api}.`, 1, "network"); });
+    .catch((error) => { throw networkError(api, error); });
   for (let attempt = 0; response.status === 429 && (init.method ?? "GET") === "GET" && attempt < 3; attempt++) {
     progress("rate_limited", { wait_seconds: 30 }, "rate limited, waiting");
     await new Promise((r) => setTimeout(r, 30_000));
-    response = await fetch(api + path, { ...init, headers: { authorization: `Bearer ${token}` } });
+    response = await fetch(api + path, { ...init, headers: { authorization: `Bearer ${token}` } })
+      .catch((error) => { throw networkError(api, error); });
   }
   if (!response.ok) {
     const problem = (await response.json().catch(() => ({}))) as { error?: { code: string; message: string } };
@@ -423,6 +447,17 @@ program.command("doctor").description("check version, API reachability and login
   const checks: Record<string, unknown> = { version: program.version(), node: process.version, json_mode: jsonMode(), reachable: false, authenticated: false };
   try {
     checks.api = await apiUrl();
+    const hostname = new URL(checks.api as string).hostname;
+    try {
+      const addresses = await lookup(hostname, { all: true });
+      checks.dns = { hostname, addresses: addresses.map((a) => a.address) };
+    } catch (error) {
+      const code = (error as { code?: string }).code ?? "unknown";
+      checks.dns = { hostname, error: code };
+      const failure = new CliError(`Cannot reach ${checks.api} (${code}: DNS lookup failed for ${hostname}).`, 1, "network");
+      failure.hint = `DNS could not resolve ${hostname}. Check DNS/VPN/proxy on this machine; the API itself may be fine.`;
+      throw failure;
+    }
     await json("/", undefined, {}, true);
     checks.reachable = true;
   } catch (error) {

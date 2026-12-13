@@ -87,10 +87,23 @@ test("doctor separates reachability from login", async () => {
   const checks = JSON.parse(noToken.stdout);
   assert.equal(checks.reachable, true);
   assert.equal(checks.authenticated, false);
-  const down = await run(["--api", "http://127.0.0.1:1", "doctor"], { SPYGLASS_TOKEN: "" });
+  const down = await run(["--api", "http://127.0.0.1:59999", "doctor"], { SPYGLASS_TOKEN: "" });
   const downChecks = JSON.parse(down.stdout);
   assert.equal(downChecks.reachable, false);
   assert.equal(downChecks.authenticated, false);
+  // The cause is surfaced, not swallowed: DNS resolved, connection refused.
+  assert.deepEqual(downChecks.dns, { hostname: "127.0.0.1", addresses: ["127.0.0.1"] });
+  assert.match(downChecks.problem, /ECONNREFUSED/);
+});
+
+test("network errors name the underlying cause", async () => {
+  const refused = await run(["--api", "http://127.0.0.1:59999", "whoami"]);
+  assert.equal(refused.code, 1);
+  const detail = JSON.parse(refused.stdout);
+  assert.equal(detail.error.code, "network");
+  assert.match(detail.error.message, /Cannot reach http:\/\/127\.0\.0\.1:59999 \(ECONNREFUSED/);
+  assert.match(detail.error.hint, /refused/);
+  assert.equal(detail.error.next, "spyglass doctor");
 });
 
 test("CLI version comes from package metadata", async () => {

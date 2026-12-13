@@ -5,7 +5,7 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
-from . import export, frames
+from . import frames
 
 MAX_CONCEPTS = 10
 MAX_FRAMES = 5000
@@ -22,6 +22,8 @@ def clean_concepts(concepts):
 
 def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, interval=None, dedup=None, selection=None):
     """predict(image, concepts) -> detections. Returns the report."""
+    from . import export  # lazy: export needs cv2/pycocotools, discovery does not
+
     started = time.monotonic()
     concepts = clean_concepts(concepts)
     if fmt not in export.FORMATS:
