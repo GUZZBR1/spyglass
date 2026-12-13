@@ -3,6 +3,7 @@
 import json
 import subprocess
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageStat
@@ -94,6 +95,79 @@ def extract(video, seconds, target):
     return result.returncode == 0 and target.exists()
 
 
+def _constant_frame_rate(video, fps):
+    """True when the stream's nominal and average rates agree, so frame index n sits at n / fps.
+
+    Variable-rate video breaks that identity; those take the per-frame seek path, which is
+    exact by timestamp.
+    """
+    result = subprocess.run(
+        ["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", CONTAINERS,
+         "-select_streams", "v:0", "-show_entries", "stream=r_frame_rate", "-of", "json", str(video.resolve())],
+        capture_output=True, text=True, timeout=60)
+    try:
+        numerator, denominator = map(int, json.loads(result.stdout)["streams"][0]["r_frame_rate"].split("/"))
+        nominal = numerator / denominator
+    except (ValueError, KeyError, IndexError, ZeroDivisionError):
+        return False
+    return nominal > 0 and abs(nominal - fps) <= 0.01 * fps
+
+
+def _extract_single_pass(video, times, targets, duration, fps, step):
+    """Decode the video once, keeping the exact centre frame of each sampled slice.
+
+    The sampled timestamps are the source of truth: slice i wants the frame at
+    floor(times[i] * fps). The select expression reconstructs each timestamp from the
+    unrounded step and the count of frames selected so far, in the same millisecond
+    rounding sample_times applied, so no cadence estimate accumulates error across the
+    sampling. It is O(1) per decoded frame. (The fps filter is not used: it resamples by
+    rounding presentation times to the output cadence and can pick frames up to half a
+    step late or repeat one, which would mislabel the manifest timestamps; one eq() term
+    per frame is exact but measured 39 s, because ffmpeg evaluates every term per frame.)
+
+    Measured 2026-12-13 on Modal (L4 container, 600 s 720p30, 500 frames): ~4 s, against
+    172.7 s for one seek per frame and 37.2 s for 16 parallel seeks. Returns False without
+    keeping partial output when the frame count does not match; the caller then falls back
+    to per-frame seeks.
+    """
+    if step <= 0 or step * fps <= 1 or not _constant_frame_rate(video, fps):
+        return False
+    expression = f"eq(n\\,floor(round((selected_n+0.5)*{step:.9f}*1000)*{fps:.6f}/1000))"
+    # Targets are "<prefix>_%06d.jpg" in one directory; ffmpeg writes the same pattern.
+    pattern = str(targets[0].with_name(targets[0].name.rsplit("_", 1)[0] + "_%06d.jpg"))
+    result = subprocess.run(
+        ["ffmpeg", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", CONTAINERS,
+         "-i", str(video.resolve()), "-vf", f"select='{expression}'", "-vsync", "vfr",
+         "-frames:v", str(len(times)), "-q:v", "2", "-start_number", "0", "-y", pattern],
+        capture_output=True, text=True, timeout=min(1500, max(180, 2 * duration)))
+    if result.returncode == 0 and all(target.exists() for target in targets):
+        return True
+    for target in targets:
+        target.unlink(missing_ok=True)
+    return False
+
+
+def extract_frames(video, times, targets, duration, fps, step):
+    """Extract every sampled frame; returns one success flag per timestamp, in order.
+
+    A single decode pass wins unless the sampling is so sparse that decoding the whole
+    video costs more than seeking: at the measured rates (parallel seeks ~0.045 s/frame,
+    single-pass decode ~4,400 fps at 720p) the crossover is roughly 200 video frames per
+    sampled frame. Sparse sampling and any single-pass mismatch use parallel seeks.
+    """
+    if len(times) >= 8 and duration * fps <= 200 * len(times):
+        try:
+            if _extract_single_pass(video, times, targets, duration, fps, step):
+                return [True] * len(times)
+        except subprocess.TimeoutExpired:
+            for target in targets:
+                target.unlink(missing_ok=True)
+    with ThreadPoolExecutor(min(8, len(times))) as pool:
+        return list(pool.map(
+            lambda pair: extract(video, round(max(0, pair[0] - 1 / fps), 3), pair[1]),
+            zip(times, targets)))
+
+
 def thumbnail(path):
     with Image.open(path) as image:
         return image.convert("L").resize((64, 64))
@@ -128,9 +202,14 @@ def select(paths, max_frames, interval=None, dedup=None):
             duration, fps = probe_video(source)
             # Never ask for more frames than the video has: the extra ones would be copies, and be charged.
             wanted = min(per_video, max_frames - len(frames), max(1, int(duration * fps + 1e-6)))
-            for i, seconds in enumerate(sample_times(duration, wanted, interval)):
-                target = Path(workdir.name) / f"{source_index:05d}_{i:06d}.jpg"
-                if not extract(source, round(max(0, seconds - 1 / fps), 3), target):
+            times = sample_times(duration, wanted, interval)
+            # The unrounded slice step, mirroring sample_times: extraction selects frames
+            # from it, so it must not be re-estimated from the rounded timestamps.
+            step = interval if interval is not None and int(duration / interval) <= wanted and interval <= duration else duration / len(times)
+            targets = [Path(workdir.name) / f"{source_index:05d}_{i:06d}.jpg" for i in range(len(times))]
+            extracted = extract_frames(source, times, targets, duration, fps, step)
+            for seconds, target, ok in zip(times, targets, extracted):
+                if not ok:
                     failures.append({"source": source.name, "timestamp": seconds, "error": "frame extraction failed"})
                     continue
                 if dedup is not None:

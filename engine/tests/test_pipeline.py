@@ -125,3 +125,53 @@ def test_asking_for_more_frames_than_exist_gives_each_frame_once(tmp_path):
     with workdir:
         assert len(selected) == 20 and not failures
         assert len({hashlib.sha256(path.read_bytes()).hexdigest() for path, *_ in selected}) == 20
+
+
+def test_extraction_falls_back_to_seeks_when_single_pass_misses(tmp_path, monkeypatch):
+    video = tmp_path / "short.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=64x64:rate=10", "-t", "2",
+                    "-pix_fmt", "yuv420p", str(video)], check=True)
+    monkeypatch.setattr(frames, "_extract_single_pass", lambda *_: False)
+    selected, failures, _, workdir = frames.select([video], 20)
+    with workdir:
+        assert len(selected) == 20 and not failures
+
+
+def test_single_pass_extracts_the_centre_frames(tmp_path):
+    # testsrc frames are all distinct, so hashes identify which frame was picked.
+    import hashlib
+
+    video = tmp_path / "counted.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=128x96:rate=25", "-t", "10",
+                    "-pix_fmt", "yuv420p", str(video)], check=True)
+    selected, failures, _, workdir = frames.select([video], 25)
+    with workdir:
+        assert len(selected) == 25 and not failures
+        hashes = [hashlib.sha256(path.read_bytes()).hexdigest() for path, *_ in selected]
+        assert len(set(hashes)) == 25
+        # Every sample is the centre of its 0.4 s slice and must be that exact frame:
+        # t=0.2 is frame 5 at 25 fps, t=0.6 frame 15, and so on.
+        for i, digest in enumerate(hashes):
+            direct = tmp_path / f"direct{i}.jpg"
+            assert frames.extract(video, 0.2 + 0.4 * i, direct)
+            assert digest == hashlib.sha256(direct.read_bytes()).hexdigest()
+
+
+def test_single_pass_uses_the_sampled_timestamps_not_an_estimated_cadence(tmp_path):
+    # 53 frames at 25 fps, one sample every 0.1 s: the last sample, 2.05 s, is frame 51.
+    # Estimating the cadence from rounded timestamps (2.5 frames/sample, total 52.5)
+    # used to deliver frame 50 under the 2.05 s label.
+    import hashlib
+
+    video = tmp_path / "fractional.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=128x96:rate=25", "-frames:v", "53",
+                    "-pix_fmt", "yuv420p", str(video)], check=True)
+    selected, failures, _, workdir = frames.select([video], 21, interval=0.1)
+    with workdir:
+        assert len(selected) == 21 and not failures
+        assert selected[-1][3] == 2.05
+        # Frame 51 sits at 51/25 = 2.04 s; seeking to 2.05 would land on frame 52.
+        direct = tmp_path / "direct.jpg"
+        assert frames.extract(video, 51 / 25, direct)
+        last = hashlib.sha256(selected[-1][0].read_bytes()).hexdigest()
+        assert last == hashlib.sha256(direct.read_bytes()).hexdigest()
