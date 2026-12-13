@@ -15,3 +15,12 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
 
 <!-- END:nextjs-agent-upgrade -->
+
+## Benchmarks
+
+Measured performance lives in `benchmarks/` (see `benchmarks/README.md`).
+Before performance-sensitive changes, read `benchmarks/latest.json`;
+after measuring, add an immutable result file under `benchmarks/results/`
+and update `latest.json` in the same PR. Never state a performance
+number from memory, and never re-run an experiment whose result is
+already recorded there.
