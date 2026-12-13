@@ -244,3 +244,35 @@ def test_the_first_video_stream_is_the_one_extracted(tmp_path, monkeypatch, coun
     targets = [tmp_path / f"00000_{i:06d}.jpg" for i in range(count)]
     assert all(frames.extract_frames(video, times, targets, 3.0, 30.0))
     assert [number_of(t) for t in targets] == [int(s * 30 + 1e-6) for s in times]
+
+
+@pytest.mark.parametrize("name, rate, options", [
+    ("slow.avi", "1/2", ["-c:v", "mjpeg"]),
+    ("slow.avi", "1/5", ["-c:v", "libx264"]),
+    # Ten frames 5 ms apart, then 30 per second: closer together than the average rate can tell apart.
+    ("burst.mp4", "30", ["-vf", "setpts='if(lt(N,10),N*0.005,N-9)/TB'", "-fps_mode", "vfr", "-enc_time_base", "1/1000"]),
+])
+def test_single_pass_keeps_every_selected_frame_on_any_clock(tmp_path, name, rate, options):
+    from spyglass_engine import frames
+    video = tmp_path / name
+    numbered_video(video, 40 if name == "burst.mp4" else 12, rate, *options)
+    starts, avi = frames.frame_times(video, frames.probe_video(video)[1])
+    targets = [tmp_path / f"00000_{i:06d}.jpg" for i in range(6)]
+    wanted = list(range(6)) if avi else starts[:6]
+    assert frames._extract_single_pass(video, wanted, targets, 60.0, avi)
+    assert [number_of(t) for t in targets] == list(range(6))
+
+
+@pytest.mark.parametrize("delay", [0, 2])
+def test_only_the_span_with_pictures_is_sampled(tmp_path, delay):
+    # Two seconds of video, six of audio: the video starts `delay` seconds in and ends long before the file.
+    from spyglass_engine import frames
+    silent, video = tmp_path / "silent.mp4", tmp_path / "long_audio.mp4"
+    numbered_video(silent, 60, "30")
+    subprocess.run(["ffmpeg", "-v", "error", "-itsoffset", str(delay), "-i", str(silent), "-f", "lavfi", "-i", "sine=duration=6",
+                    "-c:v", "copy", str(video)], check=True)
+    selected, failures, _, workdir = frames.select([video], 10)
+    with workdir:
+        assert failures == [] and len(selected) == 10
+        assert [number_of(path) for path, *_ in selected] == [3 + 6 * i for i in range(10)]
+        assert [seconds for *_, seconds in selected] == [round(delay + 0.1 + 0.2 * i, 3) for i in range(10)]

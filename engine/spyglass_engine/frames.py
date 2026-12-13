@@ -154,7 +154,7 @@ def _extract_single_pass(video, wanted, targets, duration, by_index=False):
         batch = unique[first:first + BATCH]
         if by_index:
             expression = f"st(0\\,{_lookup([str(n) for n in batch], 0, len(batch))});eq(n\\,ld(0))"
-            filters = f"select='{expression}',setpts=N/TB"  # the file's own timestamps may repeat
+            filters = f"select='{expression}'"
         else:
             # 10 us of slack absorbs printing precision; frames are much further apart than that.
             table = _lookup([f"{t - 0.00001:.6f}" for t in batch], 0, len(batch))
@@ -162,7 +162,10 @@ def _extract_single_pass(video, wanted, targets, duration, by_index=False):
             filters = f"select='{expression}'"
         result = subprocess.run(
             ["ffmpeg", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", CONTAINERS,
-             "-i", str(video.resolve()), "-map", f"0:{STREAM}", "-vf", filters, "-vsync", "vfr",
+             "-i", str(video.resolve()), "-map", f"0:{STREAM}",
+             # One output tick per selected frame. On the video's own clock, frames that are close together
+             # (or, in AVI, under one per second) can land on the same tick and be dropped.
+             "-vf", f"{filters},settb=1,setpts=N", "-vsync", "passthrough", "-enc_time_base", "1",
              "-frames:v", str(len(batch)), "-q:v", "2", "-start_number", str(first), "-y", pattern],
             capture_output=True, text=True, timeout=min(1500, max(180, 2 * duration)))
         if result.returncode != 0 or not all(target.exists() for target in written[first:first + len(batch)]):
@@ -237,11 +240,16 @@ def select(paths, max_frames, interval=None, dedup=None):
                 continue
             last = None
             duration, fps = probe_video(source)
+            # Sample only the span that has pictures: audio can start earlier or run longer than the video, and
+            # samples out there would be copies of the first or last frame.
+            shown, _ = frame_times(source, fps)
+            start = max(0, shown[0])
+            duration = min(duration - start, shown[-1] - start + 1 / fps)
             # Never ask for more frames than the video has: the extra ones would be copies, and be charged.
             wanted = min(per_video, max_frames - len(frames), max(1, int(duration * fps + 1e-6)))
-            times = sample_times(duration, wanted, interval)
+            times = [round(start + t, 3) for t in sample_times(duration, wanted, interval)]
             targets = [Path(workdir.name) / f"{source_index:05d}_{i:06d}.jpg" for i in range(len(times))]
-            extracted = extract_frames(source, times, targets, duration, fps)
+            extracted = extract_frames(source, times, targets, start + duration, fps)
             for seconds, target, ok in zip(times, targets, extracted):
                 if not ok:
                     failures.append({"source": source.name, "timestamp": seconds, "error": "frame extraction failed"})
