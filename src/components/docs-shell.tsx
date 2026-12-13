@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { type ReactNode, useSyncExternalStore } from "react";
+import { type ReactNode, useEffect, useRef, useSyncExternalStore } from "react";
 import { DocsSearch } from "./docs-search";
 
 const KEY = "spyglass-docs-theme";
@@ -35,6 +35,20 @@ const serverTheme = (): Theme => "system";
 /** Header of the docs: brand, search, theme switch. Light and dark follow the system unless the reader picks one. */
 export function DocsShell({ children }: { children: ReactNode }) {
   const theme = useSyncExternalStore(subscribe, readTheme, serverTheme);
+  const shell = useRef<HTMLDivElement>(null);
+
+  // Anchor offset and search height follow the real header height, which
+  // grows when the actions wrap on narrow screens.
+  useEffect(() => {
+    const header = shell.current?.querySelector(".docs-header");
+    if (!header || !shell.current) return;
+    const publish = () =>
+      shell.current?.style.setProperty("--docs-header-h", `${header.getBoundingClientRect().height}px`);
+    publish();
+    const observer = new ResizeObserver(publish);
+    observer.observe(header);
+    return () => observer.disconnect();
+  }, []);
 
   const toggle = () => {
     const next = theme === "dark" ? "light" : "dark";
@@ -48,7 +62,7 @@ export function DocsShell({ children }: { children: ReactNode }) {
   };
 
   return (
-    <div className="docs-shell" data-theme={theme}>
+    <div className="docs-shell" data-theme={theme} ref={shell}>
       <header className="docs-header">
         <Link href="/" className="docs-brand">spyglass</Link>
         <DocsSearch />
