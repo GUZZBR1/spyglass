@@ -234,5 +234,6 @@ def test_span_cleanup_numeral_compounds_and_live_parts():
 
 def test_span_cleanup_raw_food_parts():
     assert span_concept("raw chicken wings") == "raw chicken wing"
-    assert span_concept("uncooked chicken wings") == "uncooked chicken wing"
+    assert span_concept("uncooked chicken wings") == "chicken wing"
+    assert span_concept("uncooked pie") == "pie"
     assert span_concept("chicken wing") is None
