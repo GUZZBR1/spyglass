@@ -44,7 +44,7 @@ jobs:
           FORCE_DEPLOY: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }}
         run: |
           PREV="$(sh scripts/vercel-prev-deployed.sh)"
-          echo "Previous deployment of $BRANCH: ${PREV:-none}"
+          echo "Previous deployment of $BRANCH: $PREV"
           sh scripts/vercel-triage.sh "$PREV"
   deploy:
     needs: triage

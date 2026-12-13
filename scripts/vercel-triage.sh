@@ -1,6 +1,10 @@
 #!/bin/sh
 # Decide whether this push needs a Vercel deployment.
-# Usage: vercel-triage.sh <previous-deployment-sha-or-empty>
+# Usage: vercel-triage.sh <previous-deployment-sha|none|unknown>
+#   <sha>    last actual deployment of this branch: diff against it
+#   none     confirmed never deployed: first-preview merge-base test
+#   unknown  reference undetermined: deploy, never guess "never deployed"
+#            (a stale preview surviving a site revert is worse than quota)
 # Env: FORCE_DEPLOY=1 forces a deployment (workflow_dispatch).
 #      BRANCH is the pushed branch name.
 # Writes deploy=true|false to $GITHUB_OUTPUT when set; always prints why.
@@ -30,7 +34,11 @@ if [ "${FORCE_DEPLOY:-}" = "1" ]; then
   decide true "Manual dispatch: deploying."
 fi
 
-if [ -z "$PREV" ]; then
+if [ "$PREV" = "unknown" ] || [ -z "$PREV" ]; then
+  decide true "Previous deployment reference unknown: deploying to be safe."
+fi
+
+if [ "$PREV" = "none" ]; then
   if [ "${BRANCH:-}" = "main" ]; then
     decide true "No previous successful deployment of main: deploying production."
   fi
