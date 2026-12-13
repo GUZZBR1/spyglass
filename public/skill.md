@@ -5,7 +5,7 @@ description: Turn images or videos into annotated computer vision datasets (boxe
 
 # Spyglass
 
-Install (Node.js 20+): `npm install -g https://spyglass-roan.vercel.app/spyglass-cli.tgz`. Docs: https://spyglass-roan.vercel.app/docs.md
+Install (Node.js 20+): `npm install -g @spyglass-ai/cli`. If that fails with EEXIST, run `npm uninstall -g @spyglass/cli` first (old tarball install), then install again; sign-in is kept. Docs: https://spyglass-roan.vercel.app/docs.md
 
 You are running inside the user's project. That project already says what the dataset should be.
 Do not interrogate the user about details you can read or decide. The only questions that are
@@ -23,29 +23,37 @@ Object names are short noun phrases (`hand`, `screwdriver`, `red car`). If the c
 them, use them. Only if nothing in the project or conversation says what to label, propose the
 most plausible set from the media names and confirm that one point; never present a form.
 
-Format: `yolo-seg` if the project trains YOLO segmentation, `yolo` for detection-only,
-`coco` otherwise. Frames: enough for diversity, not every frame — about 1 frame per second of
-video at most, fewer for static scenes; `--dedup 2` drops near-identical frames.
+Format: the project's existing format wins over any default — `yolo-seg` if it trains YOLO
+segmentation, `yolo` for detection-only, `coco` for a COCO project or when nothing exists yet.
+Frames: enough for diversity, not every frame — about 1 frame per second of video at most,
+fewer for static scenes; `--dedup 2` drops near-identical frames.
+
+One job takes at most 10 object names. Count the classes before estimating: if the project
+has more, use a subset only when the project or the request delimits one. If the user needs
+every class, say the limit plainly and propose batches only with a plan to merge the
+annotations afterwards without losing classes or renumbering their IDs.
 
 ## 2. Check access, then estimate
 
 `spyglass whoami --json`. Exit 3 means not logged in: ask the user for their invite link and run
 `spyglass join "<link>"`. Without a link they cannot use Spyglass; do not invent one.
 
-`spyglass estimate <input> --objects "a,b" --frames N --json` uploads nothing and returns the
-most credits the job can use. Run it before talking about cost, so the number you present is
-real.
+`spyglass estimate <input> --objects "a,b" --frames <frame-cap> --json` uploads nothing and
+returns the most credits the job can use. Run it before talking about cost, so the number you
+present is real. Whatever sampling you choose here — `--frames`, and `--interval` or `--dedup`
+when you use them — repeat exactly in the annotate command; the CLI defaults differ per run.
 
 ## 3. Ask once, about budget
 
 Present the plan in one message: what will be uploaded, which objects, how many frames, the
-maximum credits from the estimate, and where the dataset will land. Their yes covers the upload
-and the spend. Pass that maximum as `--max-credits`; never raise it on your own. If they already
-approved a budget in this conversation, do not ask again.
+maximum credits from the estimate, and where the dataset will land. Their yes covers that
+upload and that spend. Pass that maximum as `--max-credits <approved-max>`; never raise it on
+your own. A previous approval covers only the files and plan it named: if this job uploads
+different or additional files, ask again, even when the budget was already approved.
 
 ## 4. Annotate
 
-`spyglass annotate <input> --objects "a,b" --format coco --max-credits N --output ./dataset --json`
+`spyglass annotate <input> --objects "a,b" --format <project-format> --frames <frame-cap> --max-credits <approved-max> --output ./dataset --json`
 
 Exit codes: 0 done, 1 failed, 2 usage, 3 not logged in, 4 budget or credits, 5 still running.
 If it exits 5 or is interrupted, resume with `spyglass download <job> --output ./dataset`;
