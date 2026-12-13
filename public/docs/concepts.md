@@ -21,7 +21,7 @@ A job moves through these states, in order:
 | State | Meaning |
 |---|---|
 | `uploading` | Inputs are being uploaded. Cancelling now is free. |
-| `queued` | The job waits for the GPU. Credits are charged from here on. |
+| `queued` | The job waits for the GPU. Cancelling from here on is charged. A job that fails costs nothing. |
 | `processing` | Spyglass is selecting frames and labeling them. |
 | `completed` | The dataset is ready to download. |
 | `failed` | The job stopped. The `error` field says why. |

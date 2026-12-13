@@ -17,7 +17,7 @@ spyglass annotate ./clips --objects "hand" --frames 300 --max-credits 300
 
 | Option | Effect |
 |---|---|
-| `--frames N` | The most images to produce from videos. Default: 100. Maximum: 2,000 per job. |
+| `--frames N` | The most images for a job that contains video, counting any still images in it. Default: 100. Maximum: 2,000. A job of images only ignores it. |
 | `--interval SECONDS` | The time between frames. If the interval would produce more frames than `--frames`, Spyglass widens it, so the whole video is still covered. |
 | `--dedup DIFFERENCE` | Drop frames that look almost the same as the frame before. Lower values drop fewer frames. |
 

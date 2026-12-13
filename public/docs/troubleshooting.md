@@ -37,12 +37,16 @@ Exit code `2`. Choose a new `--output` folder, or remove the old one.
 ## Over budget
 
 ```text
-error: This job can use 300 credits, above the authorized 200.
+error: This job can use 300 credits, above the authorized maximum.
 ```
 
 Exit code `4`. Run `estimate` to see the most credits the job can use. Then raise `--max-credits`, or lower `--frames`.
 
 ## Not enough credits
+
+```text
+error: Needs 300 credits.
+```
 
 Exit code `4`. Check the balance with `spyglass credits`.
 

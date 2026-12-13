@@ -12,20 +12,22 @@ spyglass join "<your invite link>"
 Logged in as you@example.com. Try: spyglass credits
 ```
 
-An invite link has the form `https://<host>/#inv_...`. The part after `#` is the invite. `join` reads the host as the API address and saves the token.
+An invite link has the form `https://<host>/join#inv_...`. The part after `#` is the invite. `join` reads the host as the API address and saves the token.
 
 ## Sign in with a browser
+
+The CLI must already know the API address. Set `SPYGLASS_API` or pass `--api`. See [Configuration](/docs/configuration).
 
 ```bash
 spyglass login
 ```
 
 ```text
-Open https://<host>/activate?code=ABCD-1234
-Code: ABCD-1234
+Open https://<host>/activate?code=BCDF2345
+Code: BCDF2345
 ```
 
-Open the URL, confirm the code, and the CLI finishes the sign in. The code expires after 10 minutes.
+Open the URL and check that the code matches your terminal. Enter your invite code, the `inv_...` part of your invite link. The CLI then finishes the sign in. The code expires after 10 minutes.
 
 ## Check and revoke
 

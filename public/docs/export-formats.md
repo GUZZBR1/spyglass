@@ -14,7 +14,7 @@ spyglass annotate ./video.mp4 --objects "hand" --format yolo-seg --max-credits 2
 
 ## COCO
 
-One `annotations.json` describes every image and every object. Each object has its box and its mask.
+One `annotations.json` describes every image and every object. Each object has its `bbox` as `[x, y, width, height]` in pixels, its mask as RLE, and its score. `category_id` starts at `1`, in the order of `--objects`.
 
 ## YOLO
 

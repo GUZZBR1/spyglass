@@ -12,7 +12,7 @@ spyglass --version
 ```
 
 ```text
-0.2.1
+0.2.x
 ```
 
 ## Sign in
@@ -70,13 +70,13 @@ uploaded 1/1
 job_4f1c9a: queued
 job_4f1c9a: processing
 job_4f1c9a: completed
-downloaded 200/200
+downloaded 377/377
 ```
 
 The final line goes to stdout:
 
 ```text
-187 images, 412 objects in ./dataset. Used 187 credits.
+187 images, 412 objects in ./dataset. Used 187 credits in 94s.
 ```
 
 ## Read the output
@@ -98,7 +98,7 @@ dataset/
 
 ## Use JSON in scripts
 
-Output is JSON when stdout is not a terminal. `--json` forces it. The result is one JSON object on stdout; progress is JSON Lines on stderr.
+`--json` prints JSON. From CLI 0.2.1, JSON is also automatic when stdout is not a terminal. The result is one JSON object on stdout; progress is JSON Lines on stderr.
 
 ```bash
 spyglass annotate ./video.mp4 --objects "hand" --max-credits 200 --json > result.json

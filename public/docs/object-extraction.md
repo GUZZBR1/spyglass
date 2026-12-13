@@ -32,13 +32,13 @@ Examples that are rejected:
 
 ## Class IDs
 
-The order of the names sets the class IDs in the dataset. The first name is class `0`.
+The order of the names sets the class IDs in the dataset. In YOLO and YOLO-seg labels, `data.yaml` and `manifest.json`, the first name is class `0`. In COCO, `category_id` starts at `1`.
 
 ```text
 --objects "hand,screwdriver"   ->  hand = 0, screwdriver = 1
 ```
 
-The same order appears in `data.yaml`, in `manifest.json` under `classes`, and in every label file.
+The same order appears in `data.yaml`, in `manifest.json` under `classes`, in every label file and in the COCO `categories`.
 
 ## What is not supported
 

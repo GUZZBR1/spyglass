@@ -16,6 +16,8 @@ spyglass <command> [options]
 | `--version` | Print the version. |
 | `--help` | Print the help for a command. |
 
+`limits`, `doctor`, `--no-json` and automatic JSON need CLI 0.2.1 or newer. Check with `spyglass --version`.
+
 ## Account
 
 | Command | Does |
@@ -36,7 +38,7 @@ spyglass <command> [options]
 | `annotate <input>` | Uploads, runs the job, and downloads the dataset. |
 | `jobs` | Lists the 20 most recent jobs. |
 | `status <job>` | Prints the state of a job. |
-| `download <job>` | Downloads the dataset of a completed job. |
+| `download <job>` | Waits for the job, up to 90 minutes (45 before CLI 0.2.1), then downloads the dataset. |
 | `cancel <job>` | Cancels a job. Free while uploading. Charged once queued. |
 
 ## Options for `estimate` and `annotate`
@@ -45,7 +47,7 @@ spyglass <command> [options]
 |---|---|---|
 | `--objects <list>` | Required | Comma-separated object names. 1 to 10 distinct names. |
 | `--format <format>` | `coco` | `coco`, `yolo` or `yolo-seg`. |
-| `--frames <n>` | `100` | The most images to produce from videos. Maximum 2,000. |
+| `--frames <n>` | `100` | The most images for a job that contains video, still images included. Maximum 2,000. |
 | `--interval <seconds>` | None | Time between video frames. |
 | `--dedup <difference>` | None | Drop near-identical video frames. Lower values drop fewer frames. |
 
@@ -73,7 +75,7 @@ An error carries `code`, `message`, and often a `hint` and the `next` command to
 |---|---|
 | `0` | Success. |
 | `1` | The job or the request failed. With `annotate`, some inputs failed; see `report.json`. |
-| `2` | Bad usage: a missing option, an invalid value, or a folder that is not empty. |
+| `2` | Bad usage: a missing option, an invalid value, a request the API rejects as invalid, or a folder that is not empty. |
 | `3` | Not signed in, or the login expired. |
 | `4` | Over budget, or not enough credits. |
 | `5` | The job is still running. Check it later with `status`. |

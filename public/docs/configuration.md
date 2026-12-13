@@ -39,7 +39,7 @@ If you change `SPYGLASS_API` to another server, the saved token is not sent ther
 
 | Option | Effect |
 |---|---|
-| `--json` / `--no-json` | Force JSON or human text. JSON is automatic when stdout is not a terminal. |
+| `--json` / `--no-json` | Force JSON or human text. From CLI 0.2.1, JSON is automatic when stdout is not a terminal. |
 | `--output <dir>` | Where the dataset is written. Must be empty or missing. |
 
 See [CLI reference](/docs/cli-reference) for every option.

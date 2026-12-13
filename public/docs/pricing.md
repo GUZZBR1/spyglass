@@ -41,4 +41,4 @@ The output also lists recent ledger entries when you use `--json`.
 
 ## Cancel
 
-A cancelled job costs nothing while it is uploading. After it is queued, the job is charged. See [Batch processing](/docs/batch-processing).
+A cancelled job costs nothing while it is uploading. Cancelling after the job is queued is charged. A job that fails costs nothing. See [Batch processing](/docs/batch-processing).

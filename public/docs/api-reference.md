@@ -21,7 +21,7 @@ Get a token with `spyglass join` or `spyglass login`, then read it from `~/.conf
 Every error has this shape:
 
 ```json
-{"error": {"code": "over_max_cost", "message": "This job can use 300 credits, above the authorized 200."}}
+{"error": {"code": "over_max_cost", "message": "This job can use 300 credits, above the authorized maximum."}}
 ```
 
 See [Limits and errors](/docs/limits-and-errors) for the codes.
@@ -51,13 +51,13 @@ spyglass credits
 | `POST /v1/auth/token` | Body `{"device_code": "..."}`. Returns a token once the login is confirmed. |
 | `POST /v1/auth/logout` | Revokes the current token. |
 | `GET /v1/me` | The account email. |
-| `GET /v1/credits` | The balance and recent ledger entries. |
+| `GET /v1/credits` | The balance, its unit and recent ledger entries. |
 
 ### Estimates
 
 | Method and path | Does |
 |---|---|
-| `POST /v1/estimates` | Body: `files`, `objects`, `format`, `frames`. Returns `max_credits`, `balance` and `affordable`. Uploads nothing. |
+| `POST /v1/estimates` | Body: `files`, `objects`, `format`, `frames`, and optionally `interval` and `dedup`. Returns `max_credits`, `balance` and `affordable`. Uploads nothing. |
 
 Example body:
 
@@ -70,12 +70,12 @@ Example body:
 | Method and path | Does |
 |---|---|
 | `POST /v1/jobs` | Creates a job. Same body as an estimate, plus `max_credits`. Send an `idempotency-key` header. |
-| `GET /v1/jobs` | The 20 most recent jobs. |
+| `GET /v1/jobs` | The 20 most recent jobs. With `?active=1`, the jobs that are still active. |
 | `GET /v1/jobs/:id` | The state of a job, its report and its error. |
 | `PUT /v1/jobs/:id/files/:name` | Uploads a file. The body is the raw file. |
 | `POST /v1/jobs/:id/start` | Starts a job after all its files are uploaded. |
 | `POST /v1/jobs/:id/cancel` | Cancels a job. |
-| `DELETE /v1/jobs/:id` | Deletes the job's files now. |
+| `DELETE /v1/jobs/:id` | Deletes the files of a finished job now. |
 | `GET /v1/jobs/:id/result` | Lists the files of the dataset. |
 | `GET /v1/jobs/:id/result/:path` | Downloads one file of the dataset. |
 
