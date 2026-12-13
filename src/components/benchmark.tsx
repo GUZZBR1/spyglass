@@ -81,7 +81,7 @@ export function Benchmark() {
           <dl>
             <div><dt>Metric</dt><dd>mask cgF1</dd></div>
             <div><dt>Published by</dt><dd>Meta, authors of SAM 3</dd></div>
-            <div><dt>Spyglass</dt><dd>not yet scored</dd></div>
+            <div><dt>Spyglass</dt><dd>77.2% instance recall on a 50-image COCO val sample (IoU ≥ 0.5)</dd></div>
           </dl>
           <a href="https://github.com/facebookresearch/sam3#sa-co-dataset">SAM 3 results →</a>
           <p className="kicker">Each piece stops at its published score.</p>
@@ -107,7 +107,7 @@ export function Benchmark() {
                     </span>
                     {arrived && <span className="burst" />}
                   </span>
-                  <b>{ghost ? "not yet scored" : at.toFixed(1)}</b>
+                  <b>{ghost ? "not scored here" : at.toFixed(1)}</b>
                 </li>
               );
             })}
