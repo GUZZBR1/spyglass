@@ -16,20 +16,25 @@
     throw "Spyglass needs Node.js 20 or newer; found $(node --version). Update Node.js from https://nodejs.org and run this again."
   }
 
-  # Call the .cmd shims: the Restricted execution policy blocks npm.ps1 and spyglass.ps1.
-  if (-not (Get-Command npm.cmd -ErrorAction SilentlyContinue)) {
+  # Application skips npm.ps1, which the Restricted execution policy blocks, and
+  # accepts both npm.cmd (nodejs.org) and npm.exe (mise shims).
+  $npm = Get-Command npm -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+  if (-not $npm) {
     throw "npm was not found. It normally comes with Node.js: https://nodejs.org"
   }
 
   Write-Host "Installing @spyglass-ai/cli..."
-  npm.cmd install -g @spyglass-ai/cli
+  & $npm.Source install -g @spyglass-ai/cli
   if ($LASTEXITCODE -ne 0) {
     throw "npm could not install @spyglass-ai/cli (exit code $LASTEXITCODE)."
   }
 
   Write-Host ""
-  $version = if (Get-Command spyglass.cmd -ErrorAction SilentlyContinue) { spyglass.cmd --version }
+  $spyglass = Get-Command spyglass -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+  $version = if ($spyglass) { & $spyglass.Source --version }
+  # Name the file, so typing it does not pick the blocked spyglass.ps1.
+  $command = if ($spyglass) { $spyglass.Name } else { "spyglass" }
   Write-Host "Installed: $(if ($version) { $version } else { 'spyglass' })"
-  Write-Host 'Next: spyglass.cmd join "<your invite link>"'
+  Write-Host "Next: $command join `"<your invite link>`""
   Write-Host "Or paste your invite link to your coding agent and ask it to set Spyglass up."
 }
