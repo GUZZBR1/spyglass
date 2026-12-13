@@ -286,15 +286,15 @@ a{color:var(--accent)}
 <div class="cmd"><code id="join"></code><button class="copy" data-copy="join">Copy</button></div></div></section>
 <section class="step"><div class="n">3</div><div><h2>Try it on your video</h2>
 <p>No need to name the objects — Spyglass discovers them, then labels the dataset.</p>
-<div class="cmd"><code id="try">spyglass annotate ./video.mp4 --objects auto --frames 100 --max-credits 300</code><button class="copy" data-copy="try">Copy</button></div>
-<p>Just want to see what it finds first? <code>spyglass discover ./video.mp4 --max-credits 200</code></p></div></section>
+<div class="cmd"><code id="try">spyglass annotate ./video.mp4 --objects auto --discover-frames 5 --frames 50 --max-credits 100</code><button class="copy" data-copy="try">Copy</button></div>
+<p>Just want to see what it finds first? <code>spyglass discover ./video.mp4 --frames 5 --max-credits 50</code></p></div></section>
 </div>
 <p class="bad" id="bad" hidden>This link is incomplete. Ask for a new one.</p>
 <p class="note">This link is yours; do not share it.</p>
 <script>const code=location.hash.slice(1),ok=/^inv_[a-f0-9]{32}$/.test(code);
 document.getElementById("install").textContent="npm install -g ${PACKAGE}";
 document.getElementById("join").textContent='spyglass join "'+location.href+'"';
-document.getElementById("agent").textContent="Install the Spyglass CLI (npm install -g ${PACKAGE}), join with my invite: spyglass join \""+location.href+"\" — then ask me what dataset I want and build it with spyglass annotate --objects auto. Docs: https://spyglass-roan.vercel.app/docs.md";
+document.getElementById("agent").textContent='Install the Spyglass CLI (npm install -g ${PACKAGE}), join with my invite: spyglass join "'+location.href+'" — then ask me what dataset I want and build it with spyglass annotate --objects auto --discover-frames 5 --frames 50 --max-credits 100. Docs: https://spyglass-roan.vercel.app/docs.md';
 if(!ok){document.getElementById("steps").hidden=true;document.getElementById("bad").hidden=false}
 document.querySelectorAll("[data-copy]").forEach(b=>b.onclick=()=>navigator.clipboard.writeText(document.getElementById(b.dataset.copy).textContent).then(()=>b.textContent="Copied"))</script>`;
 
