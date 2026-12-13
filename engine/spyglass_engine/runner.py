@@ -39,7 +39,8 @@ def _upload(job, output, path):
         time.sleep(2 ** attempt)
 
 
-def run_job(job, predict):
+def _execute(job, produce):
+    """Download inputs, let produce(inputs, output) build outputs + report, upload, report back."""
     with tempfile.TemporaryDirectory(prefix="spyglass-job-") as tmp:
         inputs, output = Path(tmp) / "in", Path(tmp) / "out"
         inputs.mkdir()
@@ -49,9 +50,7 @@ def run_job(job, predict):
                     raise ValueError("unsafe file name")
                 with _call(job, "GET", f"inputs/{urllib.parse.quote(name)}") as response, open(inputs / name, "wb") as file:
                     shutil.copyfileobj(response, file)
-            config = job["config"]
-            report = annotate([inputs], config["objects"], output, predict, config["format"],
-                              config["frames"], config["interval"], config["dedup"])
+            report = produce(inputs, output)
             with ThreadPoolExecutor(8) as pool:  # thousands of small files; one at a time takes minutes
                 list(pool.map(lambda path: _upload(job, output, path), sorted(p for p in output.rglob("*") if p.is_file())))
             result = {"report": report}
@@ -63,6 +62,21 @@ def run_job(job, predict):
         except urllib.error.HTTPError as error:
             if error.code != 409:  # 409: the job was cancelled or timed out meanwhile; nothing to report
                 raise
+
+
+def run_job(job, predict):
+    config = job["config"]
+    _execute(job, lambda inputs, output: annotate(
+        [inputs], config["objects"], output, predict, config["format"],
+        config["frames"], config["interval"], config["dedup"]))
+
+
+def run_discover_job(job, caption, extract):
+    from .discover import discover
+
+    config = job["config"]
+    _execute(job, lambda inputs, output: discover(
+        inputs, output, caption, extract, config.get("frames", 20)))
 
 
 def main():

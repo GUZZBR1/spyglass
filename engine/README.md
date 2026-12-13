@@ -1,6 +1,9 @@
 # Spyglass engine
 
 Images or videos plus text concepts in, annotated dataset out (COCO, YOLO detection, YOLO segmentation).
+Discovery (`discover_app.py`, Modal app `spyglass-discover`) captions sampled frames with SAMTok-v2,
+extracts object spans with GLiNER (category preserved), and returns concepts; the API verifies
+ambiguous ones with Clef-2. Its submit endpoint takes the same job payload as the runner.
 Private: the engine and infrastructure are not meant to be published with the CLI.
 
 ## Run locally (no GPU, no cost)

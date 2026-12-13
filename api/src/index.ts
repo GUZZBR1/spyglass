@@ -1,5 +1,7 @@
 /** Spyglass API v1: auth, credits, jobs, temporary files. The GPU is only reached from here. */
 
+import { verifyConcepts } from "./verify.js";
+
 export interface Env {
   DB: D1Database;
   FILES: R2Bucket;
@@ -7,6 +9,8 @@ export interface Env {
   INVITE_SECRET?: string;
   RUNNER_SECRET: string;
   RUNNER_URL: string;
+  DISCOVER_URL?: string; // Modal discover submit URL; discover jobs fail cleanly (nothing charged) when unset
+  AI?: { run: (model: string, input: unknown) => Promise<unknown> }; // Workers AI binding, Clef-2 verification
   DAILY_UNIT_CAP: string;
   MONTHLY_UNIT_CAP: string;
   RESEND_API_KEY?: string;
@@ -15,7 +19,7 @@ export interface Env {
   DEVICE_POLL_RATE_LIMIT?: string;
 }
 
-const LIMITS = { files: 200, fileBytes: 2 * 1024 ** 3, jobBytes: 2 * 1024 ** 3, partBytes: 50 * 1024 ** 2, frames: 2000, concepts: 10, activeJobs: 4, perMinute: 600, resultFilesPerMinute: 5000 };
+const LIMITS = { files: 200, fileBytes: 2 * 1024 ** 3, jobBytes: 2 * 1024 ** 3, partBytes: 50 * 1024 ** 2, frames: 2000, concepts: 10, activeJobs: 4, perMinute: 600, resultFilesPerMinute: 5000, discoverFrames: 20, discoverCreditsPerFrame: 10 };
 const FORMATS = ["coco", "yolo", "yolo-seg"];
 const VIDEO = /\.(mp4|mov|mkv|webm|avi)$/i;
 const MEDIA = /\.(jpe?g|png|webp|bmp|mp4|mov|mkv|webm|avi)$/i;
@@ -25,7 +29,7 @@ const PROCESSING_LIMIT = 75 * 60; // runner timeout is 60 minutes; allow result 
 const QUEUE_LIMIT = 4 * 3600; // jobs run one at a time, so waiting can be long
 
 type FileSpec = { name: string; size: number };
-type Config = { objects: string[]; format: string; frames: number; dedup: number | null; interval: number | null };
+type Config = { kind: "annotate" | "discover"; objects: string[]; format: string; frames: number; dedup: number | null; interval: number | null };
 type Job = { id: string; user_id: string; state: string; config: string; files: string; reserved: number; used: number | null; error: string | null; report: string | null; callback_hash: string | null; created_at: number; updated_at: number };
 
 class Fail extends Error {
@@ -71,7 +75,7 @@ const balance = async (env: Env, userId: string) =>
   (await env.DB.prepare("SELECT COALESCE(SUM(amount), 0) AS b FROM ledger WHERE user_id = ?").bind(userId).first<{ b: number }>())!.b;
 
 /** Checks the request and returns the most images it can produce, which is what gets reserved. */
-function plan(input: { files?: FileSpec[]; objects?: string[]; format?: string; frames?: number; dedup?: number | null; interval?: number | null }) {
+function plan(input: { kind?: string; files?: FileSpec[]; objects?: string[]; format?: string; frames?: number; dedup?: number | null; interval?: number | null }) {
   const files = input.files ?? [];
   if (!Array.isArray(files) || !files.length || files.length > LIMITS.files) throw new Fail(400, "bad_files", `Send 1 to ${LIMITS.files} files.`);
   for (const f of files) {
@@ -80,6 +84,17 @@ function plan(input: { files?: FileSpec[]; objects?: string[]; format?: string; 
   }
   if (new Set(files.map((f) => f.name)).size !== files.length) throw new Fail(400, "bad_files", "File names must be unique.");
   if (files.reduce((sum, f) => sum + f.size, 0) > LIMITS.jobBytes) throw new Fail(400, "job_too_large", `At most ${LIMITS.jobBytes} bytes per job.`);
+  const kind = input.kind ?? "annotate";
+  if (kind !== "annotate" && kind !== "discover") throw new Fail(400, "bad_kind", "kind must be annotate or discover.");
+  if (kind === "discover") {
+    // Discovery names the objects itself; sampled frames are the unit of work,
+    // priced per frame because a caption costs far more than a labeling pass.
+    const frames = input.frames ?? LIMITS.discoverFrames;
+    if (!Number.isInteger(frames) || frames < 1 || frames > LIMITS.discoverFrames)
+      throw new Fail(400, "bad_frames", `frames must be 1 to ${LIMITS.discoverFrames} for discover.`);
+    const config: Config = { kind, objects: [], format: "coco", frames, dedup: null, interval: null };
+    return { files, config, units: frames * LIMITS.discoverCreditsPerFrame };
+  }
   const objects = (Array.isArray(input.objects) ? input.objects : []).map((o) => String(o).trim()).filter(Boolean);
   if (!objects.length || objects.length > LIMITS.concepts || new Set(objects).size !== objects.length || objects.some((o) => o.length > 100 || /[\x00-\x1f]/.test(o)))
     throw new Fail(400, "bad_objects", `Give 1 to ${LIMITS.concepts} distinct concepts.`);
@@ -93,7 +108,7 @@ function plan(input: { files?: FileSpec[]; objects?: string[]; format?: string; 
   const units = videos ? Math.max(frames, images) : images;
   if (images > frames && videos) throw new Fail(400, "bad_frames", "frames is smaller than the number of images.");
   if (units > LIMITS.frames) throw new Fail(400, "bad_frames", `At most ${LIMITS.frames} images per job.`);
-  const config: Config = { objects, format, frames: units, dedup: positive(input.dedup), interval: positive(input.interval) };
+  const config: Config = { kind, objects, format, frames: units, dedup: positive(input.dedup), interval: positive(input.interval) };
   return { files, config, units };
 }
 
@@ -352,8 +367,21 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
       return Response.json({ ok: true });
     }
     if (kind === "done" && method === "POST") {
-      const result = await body<{ report?: { images: number }; error?: string }>(request);
-      if (result.report) await finish(env, job, "completed", result.report.images, { report: JSON.stringify(result.report) });
+      const result = await body<{ report?: { images: number; credits?: number; kind?: string; concepts?: Array<Record<string, unknown>> }; error?: string }>(request);
+      if (result.report) {
+        const config = JSON.parse(job.config) as Config;
+        if ((result.report.kind ?? config.kind) === "discover") {
+          // Selective Clef-2 verification over the sampled frames the runner
+          // uploaded; best-effort, never a reason to fail the job.
+          await verifyConcepts(env.AI, result.report, async (index) => {
+            const object = await env.FILES.get(`${jobId}/out/frames/frame_${String(index).padStart(3, "0")}.jpg`);
+            return object ? new Uint8Array(await object.arrayBuffer()) : null;
+          }).catch(() => {});
+          await env.FILES.put(`${jobId}/out/concepts.json`,
+            JSON.stringify({ concepts: result.report.concepts ?? [] })).catch(() => {});
+        }
+        await finish(env, job, "completed", result.report.credits ?? result.report.images, { report: JSON.stringify(result.report) });
+      }
       else await finish(env, job, "failed", 0, { error: String(result.error ?? "Processing failed.").slice(0, 500) });
       ctx.waitUntil(purge(env, `${jobId}/in/`));
       return Response.json({ ok: true });
@@ -486,7 +514,9 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
       const secret = id("run");
       const claimed = await env.DB.prepare("UPDATE jobs SET state = 'queued', callback_hash = ?, updated_at = ? WHERE id = ? AND state = 'uploading'").bind(await sha(secret), now(), jobId).run();
       if (claimed.meta.changes) {
-        const response = await fetch(env.RUNNER_URL, {
+        const config = JSON.parse(job.config) as Config;
+        const target = config.kind === "discover" ? env.DISCOVER_URL : env.RUNNER_URL;
+        const response = !target ? null : await fetch(target, {
           method: "POST", headers: { authorization: `Bearer ${env.RUNNER_SECRET}`, "content-type": "application/json" },
           body: JSON.stringify({ id: jobId, api: url.origin, secret, files: files.map((f) => f.name), config: JSON.parse(job.config) }),
         }).catch(() => null);

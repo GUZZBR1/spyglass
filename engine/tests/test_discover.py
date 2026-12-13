@@ -16,3 +16,66 @@ def test_parse_phrases_keeps_phrases_drops_mask_tokens():
 
 def test_parse_phrases_empty_answer():
     assert parse_phrases("A plain caption with no grounding.") == []
+
+
+def test_discover_job_samples_captions_and_aggregates(tmp_path):
+    import json
+
+    from PIL import Image
+
+    from spyglass_engine.concepts import Span
+    from spyglass_engine.discover import discover
+
+    inputs = tmp_path / "in"
+    inputs.mkdir()
+    for name in ("a.jpg", "b.jpg"):
+        Image.new("RGB", (32, 32), "red").save(inputs / name)
+    captions = iter([["two cats", "a couch"], ["a cat", "fried chicken wings"]])
+    spans = {
+        "two cats": [Span("two cats", "animal")],
+        "a couch": [Span("a couch", "furniture")],
+        "a cat": [Span("a cat", "animal")],
+        "fried chicken wings": [Span("fried chicken wings", "food")],
+    }
+    report = discover(inputs, tmp_path / "out",
+                      caption=lambda image: next(captions),
+                      extract=lambda phrases: [s for p in phrases for s in spans[p]],
+                      max_frames=20)
+    assert report["kind"] == "discover"
+    assert report["sampled_frames"] == 2
+    assert report["credits"] == report["images"] == 20
+    by_name = {c["name"]: c for c in report["concepts"]}
+    assert by_name["cat"]["frames_seen"] == 2
+    assert by_name["cat"]["categories"] == {"animal": 2}
+    assert by_name["cat"]["frame_indices"] == [0, 1]
+    assert by_name["fried chicken wing"]["categories"] == {"food": 1}
+    assert (tmp_path / "out" / "frames" / "frame_000.jpg").exists()
+    saved = json.loads((tmp_path / "out" / "concepts.json").read_text())
+    assert {c["name"] for c in saved["concepts"]} == set(by_name)
+
+
+def test_discover_job_frame_failure_does_not_sink_job(tmp_path):
+    from PIL import Image
+
+    from spyglass_engine.concepts import Span
+    from spyglass_engine.discover import discover
+
+    inputs = tmp_path / "in"
+    inputs.mkdir()
+    for name in ("a.jpg", "b.jpg"):
+        Image.new("RGB", (32, 32), "blue").save(inputs / name)
+    calls = {"n": 0}
+
+    def caption(image):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("caption exploded")
+        return ["a dog"]
+
+    report = discover(inputs, tmp_path / "out", caption=caption,
+                      extract=lambda phrases: [Span("a dog", "animal")],
+                      max_frames=20)
+    assert report["sampled_frames"] == 2
+    assert [c["name"] for c in report["concepts"]] == ["dog"]
+    assert len(report["failures"]) == 1
+    assert "caption exploded" in report["failures"][0]["error"]
