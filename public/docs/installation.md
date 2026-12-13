@@ -28,13 +28,6 @@ spyglass --version
 
 Run the same install command again. npm replaces the installed version.
 
-## Coming from the old tarball install
-
-Run this first, or npm refuses to replace the `spyglass` command (`EEXIST`). Your sign in is kept.
-
-```bash
-npm uninstall -g @spyglass/cli
-```
 
 ## Uninstall
 

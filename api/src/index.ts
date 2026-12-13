@@ -297,13 +297,52 @@ function html(content: string, status = 200) {
       "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'" } });
 }
 
-const JOIN = `<p>You are invited to the private beta. You need <a href="https://nodejs.org">Node.js</a> 20 or newer.</p>
-<p><b>Run these in your terminal, one line at a time.</b> The first line removes the old tarball install if you have it; it may report an error if you do not, which is fine. Only run the last line after the install finishes without errors.</p><pre id="cmd"></pre><button id="copy">Copy command</button>
-<p>Then try it on your own images or video:</p><pre>spyglass annotate ./video.mp4 --objects "hand,screwdriver" --frames 20 --max-credits 20</pre>
-<p>Using an agent? Paste both lines and tell it what you want labeled. This link is yours; do not share it.</p>
-<script>const code=location.hash.slice(1),cmd=document.getElementById("cmd"),ok=/^inv_[a-f0-9]{32}$/.test(code);
-cmd.textContent=ok?"npm uninstall -g @spyglass/cli\\nnpm install -g ${PACKAGE}\\nspyglass join \\""+location.href+"\\"":"This link is incomplete. Ask for a new one.";
-document.getElementById("copy").onclick=()=>navigator.clipboard.writeText(cmd.textContent).then(()=>document.getElementById("copy").textContent="Copied")</script>`;
+const JOIN = `<style>
+:root{--bg:#FDFDFF;--text:#171545;--muted:#55547A;--line:#D7D6FA;--panel:#ECEBFF;--accent:#3F3DA1;--code:#171545;--code-text:#ECEBFF}
+@media(prefers-color-scheme:dark){:root{--bg:#1B1950;--text:#ECEBFF;--muted:#B8B6F5;--line:#3B389A;--panel:#29217E;--accent:#AFA6FC;--code:#120F3D;--code-text:#ECEBFF}}
+body{background:var(--bg);color:var(--text);max-width:680px;margin:8vh auto;padding:0 20px 64px;line-height:1.55}
+h1{font-size:34px;letter-spacing:-.02em;margin:0 0 4px}
+.lede{color:var(--muted);font-size:18px;margin:0 0 36px}
+.step{display:grid;grid-template-columns:32px minmax(0,1fr);gap:14px;margin:0 0 28px}
+.n{width:32px;height:32px;border-radius:50%;background:var(--accent);color:var(--bg);display:grid;place-items:center;font-weight:600;font-size:15px;margin-top:2px}
+.step h2{font-size:18px;margin:4px 0 6px}
+.step p{margin:0 0 10px;color:var(--muted)}
+.cmd{position:relative;background:var(--code);border-radius:10px;padding:14px 86px 14px 16px;overflow-x:auto}
+.cmd code{color:var(--code-text);font:14px/1.6 ui-monospace,Menlo,Consolas,monospace;white-space:pre}
+.copy{position:absolute;top:8px;right:8px;width:auto;margin:0;padding:6px 12px;border-radius:6px;background:var(--panel);color:var(--text);font-size:13px;cursor:pointer}
+a{color:var(--accent)}
+.note{color:var(--muted);font-size:14px;border-top:1px solid var(--line);padding-top:16px;margin-top:8px}
+.bad{background:var(--panel);border-radius:10px;padding:16px}
+.badges{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+.badge{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;padding:4px 12px;font-size:13px;color:var(--muted)}
+.badge svg{width:14px;height:14px;fill:var(--accent)}
+</style>
+<p class="lede">You are invited to the private beta. Turn any video into a labeled dataset.</p>
+<div id="steps">
+<section class="step"><div class="n">→</div><div><h2>Paste this to your agent</h2>
+<div class="badges"><span class="badge"><svg viewBox="0 0 16 16"><path d="M8 1l1.8 5.2L15 8l-5.2 1.8L8 15l-1.8-5.2L1 8l5.2-1.8z"/></svg>Claude Code</span><span class="badge"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="2"/></svg>Codex</span><span class="badge"><svg viewBox="0 0 16 16"><path d="M3 2l10 6-6 1.5L5 15z"/></svg>Cursor</span><span class="badge">Any agent</span></div>
+<p>Using a coding agent? This is the whole setup.</p>
+<div class="cmd"><code id="agent" style="white-space:pre-wrap;word-break:break-word"></code><button class="copy" data-copy="agent">Copy</button></div></div></section>
+<p class="note" style="border:0;padding:0">Prefer the terminal yourself?</p>
+<section class="step"><div class="n">1</div><div><h2>Install the CLI</h2>
+<p>Needs <a href="https://nodejs.org">Node.js</a> 20 or newer.</p>
+<div class="cmd"><code id="install"></code><button class="copy" data-copy="install">Copy</button></div></div></section>
+<section class="step"><div class="n">2</div><div><h2>Join with your link</h2>
+<p>This signs you in and loads your credits.</p>
+<div class="cmd"><code id="join"></code><button class="copy" data-copy="join">Copy</button></div></div></section>
+<section class="step"><div class="n">3</div><div><h2>Try it on your video</h2>
+<p>No need to name the objects — Spyglass discovers them, then labels the dataset.</p>
+<div class="cmd"><code id="try">spyglass annotate ./video.mp4 --objects auto --discover-frames 5 --frames 50 --max-credits 100</code><button class="copy" data-copy="try">Copy</button></div>
+<p>Prefer to preview first? That is an alternative, not a first step: <code>spyglass discover ./video.mp4 --frames 5 --max-credits 50</code>, then annotate with the names it found — <code>spyglass annotate ./video.mp4 --objects "name1,name2" --frames 50 --max-credits 50</code> — so discovery is not paid twice.</p></div></section>
+</div>
+<p class="bad" id="bad" hidden>This link is incomplete. Ask for a new one.</p>
+<p class="note">This link is yours; do not share it.</p>
+<script>const code=location.hash.slice(1),ok=/^inv_[a-f0-9]{32}$/.test(code);
+document.getElementById("install").textContent="npm install -g ${PACKAGE}";
+document.getElementById("join").textContent='spyglass join "'+location.href+'"';
+document.getElementById("agent").textContent='Install the Spyglass CLI (npm install -g ${PACKAGE}), join with my invite: spyglass join "'+location.href+'" — then ask me what dataset I want and build it with spyglass annotate --objects auto --discover-frames 5 --frames 50 --max-credits 100. Docs: https://spyglass-roan.vercel.app/docs.md';
+if(!ok){document.getElementById("steps").hidden=true;document.getElementById("bad").hidden=false}
+document.querySelectorAll("[data-copy]").forEach(b=>b.onclick=()=>navigator.clipboard.writeText(document.getElementById(b.dataset.copy).textContent).then(()=>b.textContent="Copied"))</script>`;
 
 const LOGIN = `<form method="post" action="/admin"><input name="secret" type="password" placeholder="Admin password" autocomplete="current-password" required><button>Sign in</button></form>`;
 

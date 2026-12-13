@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 // Runs against `wrangler dev` with a runner URL that this test controls (see api/README.md).
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
+import vm from "node:vm";
 import { after, before, test } from "node:test";
 
 const API = "http://127.0.0.1:8787";
@@ -227,6 +228,25 @@ test("the admin page needs the password and a double click grants once", async (
   const invite = second.match(/join#(inv_[a-f0-9]{32})/)[1];
   const login = await call("/v1/auth/invite", { method: "POST", json: { invite }, headers: { "cf-connecting-ip": `join${run}` } });
   assert.equal(await balance(login.data.token), 7);
+});
+
+test("the join page script runs and its examples fit the default invite", async () => {
+  const page = await (await fetch(API + "/join")).text();
+  assert.match(page, /--discover-frames 5 --frames 50 --max-credits 100/);
+  assert.match(page, /spyglass discover \.\/video\.mp4 --frames 5 --max-credits 50/);
+  const script = page.match(/<script>([\s\S]*?)<\/script>/)[1];
+  const elements = {};
+  const el = (id) => elements[id] ??= { id, textContent: "", hidden: false, dataset: {} };
+  const code = "inv_" + "a".repeat(32);
+  vm.runInNewContext(script, {
+    location: { hash: "#" + code, href: API + "/join#" + code },
+    document: { getElementById: el, querySelectorAll: () => [] },
+    navigator: { clipboard: { writeText: async () => {} } },
+  });
+  assert.match(elements.agent.textContent, /spyglass join "/);
+  assert.match(elements.agent.textContent, /--discover-frames 5 --frames 50 --max-credits 100/);
+  assert.match(elements.join.textContent, /spyglass join "/);
+  assert.equal(elements.bad, undefined, "valid link must not show the incomplete message");
 });
 
 test("cancelling a queued job is charged: the GPU was already called", async () => {
