@@ -5,7 +5,7 @@
 Node.js 20 or newer. You need an invite link.
 
 ```
-npm install -g @spyglass/cli
+npm install -g @spyglass-ai/cli
 spyglass join "<your invite link>"
 spyglass credits
 ```

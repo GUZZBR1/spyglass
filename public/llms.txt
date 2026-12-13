@@ -15,4 +15,4 @@ their files or spending credits. Annotations are model output and are not human 
 ## Code
 
 - [Source](https://github.com/santleme/spyglass)
-- [CLI package](https://www.npmjs.com/package/@spyglass/cli): npm install -g @spyglass/cli
+- [CLI package](https://www.npmjs.com/package/@spyglass-ai/cli): npm install -g @spyglass-ai/cli
