@@ -299,3 +299,21 @@ def test_a_last_frame_held_on_screen_is_sampled(tmp_path, name):
     selected, failures, _, workdir = frames.select([video], 100, interval=1)
     with workdir:
         assert failures == [] and [number_of(path) for path, *_ in selected] == [15, 45, 60]
+
+
+@pytest.mark.parametrize("budget, interval", [(100, None), (50, None), (100, 0.05)])
+def test_a_held_frame_is_exported_once(tmp_path, budget, interval):
+    # Sixty frames in two seconds, then one that stays for a whole second: many samples land on it.
+    from spyglass_engine import frames
+    source, video = tmp_path / "source.mp4", tmp_path / "held.mp4"
+    numbered_video(source, 61, "30", "-bf", "0")
+    subprocess.run(["ffmpeg", "-v", "error", "-i", str(source), "-c", "copy",
+                    "-bsf:v", "setts=duration='if(gte(PTS*TB,1.999),1/TB,DURATION)'", str(video)], check=True)
+    selected, failures, _, workdir = frames.select([video], budget, interval=interval)
+    with workdir:
+        numbers = [number_of(path) for path, *_ in selected]
+        assert failures == [] and numbers == sorted(set(numbers)) and numbers[-1] == 60
+        if interval is None:  # the whole budget goes to different frames
+            assert len(numbers) == min(budget, 61)
+        for number, (*_, seconds) in zip(numbers, selected):  # each label is a time its frame is on screen
+            assert number / 30 - 1e-3 <= seconds and (number == 60 or seconds < (number + 1) / 30)

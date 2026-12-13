@@ -1,6 +1,7 @@
 """Input validation and frame selection. CPU only: nothing here needs a GPU."""
 
 import json
+import math
 import shutil
 import subprocess
 import tempfile
@@ -145,6 +146,26 @@ def shown_at(frames, seconds):
     return frames[max(0, bisect_right(frames, seconds + 1e-6) - 1)]
 
 
+def one_sample_per_frame(shown, times, spread):
+    """The sample times to use so that no frame is exported, and charged, twice.
+
+    A frame that stays up catches several samples. With `spread`, the spare ones move to the nearest frames
+    not yet taken, so there are still len(times) images (len(times) must not exceed len(shown)); otherwise
+    they are dropped, keeping to the times that were asked for.
+    """
+    chosen, last = [], -1
+    for i, seconds in enumerate(times):
+        on_screen = max(0, bisect_right(shown, seconds + 1e-6) - 1)
+        # Move past frames already taken, but leave one for each sample still to come.
+        index = min(max(on_screen, last + 1), len(shown) - len(times) + i) if spread else on_screen
+        if index == last:
+            continue
+        last = index
+        # A moved sample is labelled with its own frame's start, rounded up so it still falls on that frame.
+        chosen.append(seconds if index == on_screen else math.ceil(shown[index] * 1000 - 0.001) / 1000)
+    return chosen
+
+
 def _lookup(values, low, high):
     """values[selected_n] as an ffmpeg expression: a binary search, so each decoded frame costs O(log n)."""
     if high - low == 1:
@@ -258,11 +279,13 @@ def select(paths, max_frames, interval=None, dedup=None):
             # Sample only the span that has pictures: audio can start earlier or run longer than the video, and
             # samples out there would be copies of the first or last frame.
             shown, _, end = frame_times(source, fps)
+            shown = sorted(set(shown))
             start = max(0, shown[0])
             duration = round(min(duration, end) - start, 4)  # timestamps are printed rounded: 0.999999 is 1
             # Never ask for more frames than the video has: the extra ones would be copies, and be charged.
             wanted = min(per_video, max_frames - len(frames), len(shown))
             times = [round(start + t, 3) for t in sample_times(duration, wanted, interval)]
+            times = one_sample_per_frame(shown, times, spread=interval is None)
             targets = [Path(workdir.name) / f"{source_index:05d}_{i:06d}.jpg" for i in range(len(times))]
             extracted = extract_frames(source, times, targets, start + duration, fps)
             for seconds, target, ok in zip(times, targets, extracted):
