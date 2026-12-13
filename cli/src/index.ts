@@ -302,22 +302,30 @@ program.command("limits").description("balance, active jobs and what to do next"
   const [me, credits, jobs] = await Promise.all([
     json<{ email: string }>("/v1/me"),
     json<{ balance: number; unit: string }>("/v1/credits"),
-    json<{ jobs: Job[] }>("/v1/jobs"),
+    json<{ jobs: Job[] }>("/v1/jobs?active=1"),
   ]);
   const active = jobs.jobs.filter((j) => ["uploading", "queued", "processing"].includes(j.state));
   const data = { email: me.email, balance: credits.balance, unit: credits.unit, active_jobs: active.length, active_job_ids: active.map((j) => j.id) };
   print(data, `${me.email}: ${credits.balance} credits, ${active.length} active job(s)${active.length ? " (" + data.active_job_ids.join(", ") + ")" : ""}.`);
 });
 program.command("doctor").description("check version, API reachability and login").action(async () => {
-  const checks: Record<string, unknown> = { version: program.version(), node: process.version, json_mode: jsonMode() };
+  const checks: Record<string, unknown> = { version: program.version(), node: process.version, json_mode: jsonMode(), reachable: false, authenticated: false };
   try {
     checks.api = await apiUrl();
+    await json("/", undefined, {}, true);
+    checks.reachable = true;
+  } catch (error) {
+    checks.problem = error instanceof Error ? error.message : String(error);
+    print(checks, `spyglass ${checks.version}: ${checks.problem}`);
+    process.exitCode = error instanceof CliError && error.code === "no_api" ? error.exit : 1;
+    return;
+  }
+  try {
     const me = await json<{ email: string }>("/v1/me");
     checks.authenticated = true; checks.email = me.email;
   } catch (error) {
-    checks.authenticated = false;
     checks.problem = error instanceof Error ? error.message : String(error);
-    print(checks, `spyglass ${checks.version}: ${checks.problem}`);
+    print(checks, `spyglass ${checks.version}: ${checks.api} reachable, but ${checks.problem}`);
     process.exitCode = error instanceof CliError ? error.exit : 1;
     return;
   }
@@ -341,8 +349,19 @@ program.command("cancel").argument("<job>").description("free while uploading; c
   print(job, `${job.id} cancelled. Used ${job.used} credits.`);
 });
 
+const wantsJson = () => !process.argv.includes("--no-json") && (process.argv.includes("--json") || !process.stdout.isTTY);
+for (const command of [program, ...program.commands]) {
+  command.configureOutput({ outputError: (str, write) => { if (!wantsJson()) write(str); } });
+}
 program.parseAsync().catch((error) => {
-  if (error.code?.startsWith?.("commander.")) process.exit(error.exitCode === 0 ? 0 : 2);
+  if (error.code?.startsWith?.("commander.")) {
+    if (error.exitCode === 0) process.exit(0);
+    if (wantsJson()) {
+      const message = String(error.message).replace(/^error:\s*/, "").trim();
+      process.stdout.write(JSON.stringify({ error: { code: "usage", message, hint: "Run spyglass --help for usage." } }) + "\n");
+    }
+    process.exit(2);
+  }
   const exit = error instanceof CliError ? error.exit : 1;
   const detail = { error: { code: error.code ?? "error", message: error.message, hint: error.hint, next: error.next }, job: error.job };
   if (jsonMode()) process.stdout.write(JSON.stringify(detail) + "\n");

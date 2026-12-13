@@ -11,11 +11,12 @@ let server, api;
 before(async () => {
   server = createServer((req, res) => {
     const json = (body) => res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
+    if (req.url === "/") return json({ service: "Spyglass API", version: "v1" });
     if (req.headers.authorization !== "Bearer test-token") return res.writeHead(401, { "content-type": "application/json" })
       .end(JSON.stringify({ error: { code: "not_authenticated", message: "bad token" } }));
     if (req.url === "/v1/me") return json({ email: "a@example.com" });
     if (req.url === "/v1/credits") return json({ balance: 42, unit: "image", history: [] });
-    if (req.url === "/v1/jobs") return json({ jobs: [{ id: "job_1", state: "processing", reserved: 5, used: null, error: null, report: null }] });
+    if (req.url === "/v1/jobs?active=1") return json({ jobs: [{ id: "job_1", state: "processing", reserved: 5, used: null, error: null, report: null }] });
     return res.writeHead(404).end(JSON.stringify({ error: { code: "not_found", message: "missing" } }));
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -64,4 +65,29 @@ test("limits and doctor orient an agent in one call", async () => {
   const checks = JSON.parse(doctor.stdout);
   assert.equal(checks.authenticated, true);
   assert.equal(checks.email, "a@example.com");
+});
+
+test("usage errors are JSON in JSON mode, text with --no-json", async () => {
+  const missing = await run(["--json", "status"]);
+  assert.equal(missing.code, 2);
+  assert.equal(JSON.parse(missing.stdout).error.code, "usage");
+  assert.match(JSON.parse(missing.stdout).error.message, /missing required argument/);
+  const badOption = await run(["annotate", "x.jpg", "--frames", "0"]);
+  assert.equal(badOption.code, 2);
+  assert.equal(JSON.parse(badOption.stdout).error.code, "usage");
+  const text = await run(["--no-json", "status"]);
+  assert.equal(text.code, 2);
+  assert.equal(text.stdout, "");
+  assert.match(text.stderr, /missing required argument/);
+});
+
+test("doctor separates reachability from login", async () => {
+  const noToken = await run(["doctor"], { SPYGLASS_TOKEN: "" });
+  const checks = JSON.parse(noToken.stdout);
+  assert.equal(checks.reachable, true);
+  assert.equal(checks.authenticated, false);
+  const down = await run(["--api", "http://127.0.0.1:1", "doctor"], { SPYGLASS_TOKEN: "" });
+  const downChecks = JSON.parse(down.stdout);
+  assert.equal(downChecks.reachable, false);
+  assert.equal(downChecks.authenticated, false);
 });

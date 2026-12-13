@@ -309,3 +309,16 @@ test("a link that cannot be rebuilt is reported, not replaced or called revoked"
     assert.equal(await opens(replacement.data.link), 200);
   }
 });
+
+test("active job list finds an old active job behind newer finished ones", async () => {
+  const { token } = await account("active-list", 100);
+  const old = (await create(token, "old-active")).data;
+  for (let i = 0; i < 20; i++) {
+    const job = (await create(token, `done-${i}`)).data;
+    await cancel(token, job.id);
+  }
+  const recent = (await call("/v1/jobs", { token })).data.jobs;
+  assert.equal(recent.some((j) => j.id === old.id), false);
+  const active = (await call("/v1/jobs?active=1", { token })).data.jobs;
+  assert.deepEqual(active.map((j) => j.id), [old.id]);
+});
