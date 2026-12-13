@@ -1,0 +1,101 @@
+name: Deploy site to Vercel
+# Automatic Git deployments are off (vercel.json git.deploymentEnabled):
+# a cancelled ignoreCommand build still spends Hobby deployment quota, so
+# the site-path decision happens here, before any deployment exists.
+#
+# Trigger is push only, on every branch: that covers PR branches and
+# branches without a PR with a single event, so a branch update can never
+# spend quota twice (push + pull_request). No paths filter: GitHub compares
+# PR paths three-dot against the base, which redeploys previews on API-only
+# pushes and misses reverts of site changes. Instead the triage job diffs
+# site paths against the last deployment of this branch.
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: vercel-${{ github.ref }}
+  # Queue, never cancel: cancelling the GitHub run does not cancel a
+  # deployment already sent to Vercel. A revert pushed during that window
+  # would cancel the in-flight run, triage would compare against the older
+  # successful deployment, see no site diff, skip — and the reverted
+  # version would land on Vercel unreplaced. Waiting makes the in-flight
+  # deployment the triage reference instead.
+  cancel-in-progress: false
+jobs:
+  triage:
+    if: ${{ !github.event.deleted }}
+    name: Decide whether the site changed
+    runs-on: ubuntu-latest
+    outputs:
+      deploy: ${{ steps.triage.outputs.deploy }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Compare site files with last successful deployment
+        id: triage
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.ref_name }}
+          FORCE_DEPLOY: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }}
+        run: |
+          PREV="$(sh scripts/vercel-prev-deployed.sh)"
+          echo "Previous deployment of $BRANCH: $PREV"
+          sh scripts/vercel-triage.sh "$PREV"
+  deploy:
+    needs: triage
+    if: needs.triage.outputs.deploy == 'true'
+    name: Deploy site to Vercel
+    runs-on: ubuntu-latest
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+    steps:
+      # GitHub expression comparison is case-insensitive, so
+      # github.ref_name == 'main' would send a branch named Main to
+      # production. Compare the full ref literally in shell instead;
+      # this also excludes a tag named main.
+      - name: Decide production vs preview
+        run: |
+          if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            echo "PRODUCTION=true" >> "$GITHUB_ENV"
+          else
+            echo "PRODUCTION=false" >> "$GITHUB_ENV"
+          fi
+      - name: Check Vercel secrets
+        run: |
+          missing=""
+          [ -z "$VERCEL_TOKEN" ] && missing="$missing VERCEL_TOKEN"
+          [ -z "$VERCEL_ORG_ID" ] && missing="$missing VERCEL_ORG_ID"
+          [ -z "$VERCEL_PROJECT_ID" ] && missing="$missing VERCEL_PROJECT_ID"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing GitHub secret(s):$missing"
+            echo "Create them in repo Settings > Secrets and variables > Actions:"
+            echo "  VERCEL_TOKEN      - vercel.com > Account Settings > Tokens"
+            echo "  VERCEL_ORG_ID     - .vercel/project.json after 'vercel link' (orgId)"
+            echo "  VERCEL_PROJECT_ID - .vercel/project.json after 'vercel link' (projectId)"
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm install -g vercel@latest
+      - name: Pull Vercel project settings
+        run: |
+          if [ "$PRODUCTION" = "true" ]; then ENV=production; else ENV=preview; fi
+          vercel pull --yes --environment="$ENV" --token="$VERCEL_TOKEN"
+      - name: Build
+        run: |
+          if [ "$PRODUCTION" = "true" ]; then set -- --prod; else set --; fi
+          vercel build "$@" --token="$VERCEL_TOKEN"
+      - name: Deploy
+        run: |
+          if [ "$PRODUCTION" = "true" ]; then set -- --prod; else set --; fi
+          vercel deploy --prebuilt "$@" --token="$VERCEL_TOKEN"
