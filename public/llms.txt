@@ -3,8 +3,8 @@
 > Computer vision for AI agents: turn images and videos into annotated datasets (boxes and masks) by naming
 > what to find. Private beta, by invitation, no payments. Model: SAM 3.
 
-Processing is done on Spyglass servers through the `spyglass` command line tool. Ask the user before uploading
-their files or spending credits. Annotations are model output and are not human reviewed.
+Processing is done on Spyglass servers through the `spyglass` command line tool. Decide objects and format from the project context; ask the user only
+to approve the budget (and the first upload), with the estimate attached. Annotations are model output and are not human reviewed.
 
 ## Docs
 
