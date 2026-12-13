@@ -233,11 +233,11 @@ function html(content: string, status = 200) {
 }
 
 const JOIN = `<p>You are invited to the private beta. You need <a href="https://nodejs.org">Node.js</a> 20 or newer.</p>
-<p><b>Run these in your terminal:</b></p><pre id="cmd"></pre><button id="copy">Copy command</button>
+<p><b>Run these in your terminal, one line at a time.</b> The first line removes the old tarball install if you have it; it may report an error if you do not, which is fine. Only run the last line after the install finishes without errors.</p><pre id="cmd"></pre><button id="copy">Copy command</button>
 <p>Then try it on your own images or video:</p><pre>spyglass annotate ./video.mp4 --objects "hand,screwdriver" --frames 20 --max-credits 20</pre>
 <p>Using an agent? Paste both lines and tell it what you want labeled. This link is yours; do not share it.</p>
 <script>const code=location.hash.slice(1),cmd=document.getElementById("cmd"),ok=/^inv_[a-f0-9]{32}$/.test(code);
-cmd.textContent=ok?"npm uninstall -g @spyglass/cli; npm install -g ${PACKAGE} && spyglass join \\""+location.href+"\\"":"This link is incomplete. Ask for a new one.";
+cmd.textContent=ok?"npm uninstall -g @spyglass/cli\nnpm install -g ${PACKAGE}\nspyglass join \\""+location.href+"\\"":"This link is incomplete. Ask for a new one.";
 document.getElementById("copy").onclick=()=>navigator.clipboard.writeText(cmd.textContent).then(()=>document.getElementById("copy").textContent="Copied")</script>`;
 
 const LOGIN = `<form method="post" action="/admin"><input name="secret" type="password" placeholder="Admin password" autocomplete="current-password" required><button>Sign in</button></form>`;
