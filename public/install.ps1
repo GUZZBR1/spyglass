@@ -31,10 +31,23 @@
 
   Write-Host ""
   $spyglass = Get-Command spyglass -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-  $version = if ($spyglass) { & $spyglass.Source --version }
   # Name the file, so typing it does not pick the blocked spyglass.ps1.
-  $command = if ($spyglass) { $spyglass.Name } else { "spyglass" }
-  Write-Host "Installed: $(if ($version) { $version } else { 'spyglass' })"
+  $path = $spyglass.Source
+  $command = $spyglass.Name
+  if (-not $spyglass) {
+    # With only mise shims on PATH, npm installs into a prefix that is not on it.
+    $prefix = & $npm.Source prefix -g
+    $candidate = if ($prefix) { Join-Path $prefix "spyglass.cmd" }
+    if ($candidate -and (Test-Path -LiteralPath $candidate)) {
+      $path = $candidate
+      $command = "& '$($candidate.Replace("'", "''"))'"
+    }
+  }
+  if (-not $path) {
+    throw "npm installed @spyglass-ai/cli, but the spyglass command was not found. Add the folder printed by 'npm prefix -g' to your PATH, then run this again."
+  }
+
+  Write-Host "Installed: $(& $path --version)"
   Write-Host "Next: $command join `"<your invite link>`""
   Write-Host "Or paste your invite link to your coding agent and ask it to set Spyglass up."
 }
