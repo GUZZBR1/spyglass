@@ -1,6 +1,7 @@
 """Input validation and frame selection. CPU only: nothing here needs a GPU."""
 
 import json
+import math
 import subprocess
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -78,13 +79,18 @@ def probe_video(path):
     return duration, fps if 0 < fps <= 1000 else 30.0
 
 
+def _half_up(value):
+    """Round like ffmpeg's round() for positive values, so Python and the select expression agree on ties."""
+    return math.floor(value + 0.5)
+
+
 def sample_times(duration, max_frames, interval=None):
     """Timestamps at the centre of equal slices. An interval that would not fit max_frames is widened, so the
     whole video is covered rather than only its beginning."""
     wanted = max_frames if interval is None else max(1, int(duration / interval))
     count = min(max_frames, wanted)
     step = interval if interval is not None and wanted <= max_frames and interval <= duration else duration / count
-    return [round((i + 0.5) * step, 3) for i in range(count)]
+    return [_half_up((i + 0.5) * step * 1000) / 1000 for i in range(count)]
 
 
 def extract(video, seconds, target):
@@ -95,49 +101,44 @@ def extract(video, seconds, target):
     return result.returncode == 0 and target.exists()
 
 
-def _constant_frame_rate(video, fps):
-    """True when the stream's nominal and average rates agree, so frame index n sits at n / fps.
+def seek_time(seconds, fps):
+    """Where to start looking for the frame on screen at `seconds`: the first frame at or after this is taken.
 
-    Variable-rate video breaks that identity; those take the per-frame seek path, which is
-    exact by timestamp.
+    One frame back from the sample, plus 1 ms so that a sample landing on a frame boundary (both are
+    rounded to milliseconds) takes the frame that starts there, not the one before it.
     """
-    result = subprocess.run(
-        ["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", CONTAINERS,
-         "-select_streams", "v:0", "-show_entries", "stream=r_frame_rate", "-of", "json", str(video.resolve())],
-        capture_output=True, text=True, timeout=60)
-    try:
-        numerator, denominator = map(int, json.loads(result.stdout)["streams"][0]["r_frame_rate"].split("/"))
-        nominal = numerator / denominator
-    except (ValueError, KeyError, IndexError, ZeroDivisionError):
-        return False
-    return nominal > 0 and abs(nominal - fps) <= 0.01 * fps
+    return max(0, _half_up(round(seconds * 1000) - 1000 / fps + 1)) / 1000
 
 
 def _extract_single_pass(video, times, targets, duration, fps, step):
-    """Decode the video once, keeping the exact centre frame of each sampled slice.
+    """Decode the video once, picking for each sample the same frame a seek to seek_time would.
 
-    The sampled timestamps are the source of truth: slice i wants the frame at
-    floor(times[i] * fps). The select expression reconstructs each timestamp from the
-    unrounded step and the count of frames selected so far, in the same millisecond
-    rounding sample_times applied, so no cadence estimate accumulates error across the
-    sampling. It is O(1) per decoded frame. (The fps filter is not used: it resamples by
-    rounding presentation times to the output cadence and can pick frames up to half a
-    step late or repeat one, which would mislabel the manifest timestamps; one eq() term
-    per frame is exact but measured 39 s, because ffmpeg evaluates every term per frame.)
+    Selection is by presentation time, never by frame index: index / fps drifts as soon as the
+    frame rate is not perfectly constant. The select expression rebuilds sample i's seek_time from
+    the unrounded step and the count of frames selected so far, and takes the first frame that
+    crosses it. It is O(1) per decoded frame. (The fps filter is not used: it resamples and can
+    repeat or shift frames; one eq() term per sample measured 39 s.) When two samples fall on the
+    same frame, the second never matches, the count comes up short and the caller seeks instead.
 
     Measured 2026-12-13 on Modal (L4 container, 600 s 720p30, 500 frames): ~4 s, against
     172.7 s for one seek per frame and 37.2 s for 16 parallel seeks. Returns False without
-    keeping partial output when the frame count does not match; the caller then falls back
-    to per-frame seeks.
+    keeping partial output.
     """
-    if step <= 0 or step * fps <= 1 or not _constant_frame_rate(video, fps):
+    if step <= 0 or step * fps <= 1:
         return False
-    expression = f"eq(n\\,floor(round((selected_n+0.5)*{step:.9f}*1000)*{fps:.6f}/1000))"
+    wanted = f"max(0\\,round(round((selected_n+0.5)*{step:.17g}*1000)-{1000 / fps:.17g}+1)/1000)-0.000001"
+    expression = f"gte(t\\,{wanted})*(isnan(prev_pts)+lt(prev_pts*TB\\,{wanted}))"
+    if video.suffix.lower() == ".avi":
+        # AVI stores no presentation times: with B-frames ffmpeg's are frames off. Its frame slots are
+        # evenly spaced, so the position in the stream is the time.
+        filters = f"setpts=N/({fps:.17g}*TB),select='{expression}'"
+    else:
+        filters = f"select='{expression}'"
     # Targets are "<prefix>_%06d.jpg" in one directory; ffmpeg writes the same pattern.
     pattern = str(targets[0].with_name(targets[0].name.rsplit("_", 1)[0] + "_%06d.jpg"))
     result = subprocess.run(
         ["ffmpeg", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", CONTAINERS,
-         "-i", str(video.resolve()), "-vf", f"select='{expression}'", "-vsync", "vfr",
+         "-i", str(video.resolve()), "-vf", filters, "-vsync", "vfr",
          "-frames:v", str(len(times)), "-q:v", "2", "-start_number", "0", "-y", pattern],
         capture_output=True, text=True, timeout=min(1500, max(180, 2 * duration)))
     if result.returncode == 0 and all(target.exists() for target in targets):
@@ -164,7 +165,7 @@ def extract_frames(video, times, targets, duration, fps, step):
                 target.unlink(missing_ok=True)
     with ThreadPoolExecutor(min(8, len(times))) as pool:
         return list(pool.map(
-            lambda pair: extract(video, round(max(0, pair[0] - 1 / fps), 3), pair[1]),
+            lambda pair: extract(video, seek_time(pair[0], fps), pair[1]),
             zip(times, targets)))
 
 

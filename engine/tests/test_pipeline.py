@@ -175,3 +175,37 @@ def test_single_pass_uses_the_sampled_timestamps_not_an_estimated_cadence(tmp_pa
         assert frames.extract(video, 51 / 25, direct)
         last = hashlib.sha256(selected[-1][0].read_bytes()).hexdigest()
         assert last == hashlib.sha256(direct.read_bytes()).hexdigest()
+
+
+def test_single_pass_matches_seeks_when_the_frame_rate_wobbles(tmp_path):
+    # Four frames missing out of 600: close enough to constant that the average rate hides it,
+    # yet enough for index-based selection (index / average fps) to drift by several frames.
+    from spyglass_engine import frames
+    video = tmp_path / "gap.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=128x96:rate=30:duration=20",
+                    "-vf", "select='not(between(n,100,103))'", "-fps_mode", "vfr", "-pix_fmt", "yuv420p", str(video)], check=True)
+    duration, fps = frames.probe_video(video)
+    times = frames.sample_times(duration, 40)
+    targets = [tmp_path / f"00000_{i:06d}.jpg" for i in range(len(times))]
+    assert frames._extract_single_pass(video, times, targets, duration, fps, duration / len(times))
+    for seconds, target in zip(times, targets):
+        direct = tmp_path / "direct.jpg"
+        assert frames.extract(video, frames.seek_time(seconds, fps), direct)
+        assert target.read_bytes() == direct.read_bytes(), seconds
+
+
+def test_single_pass_counts_frames_in_avi(tmp_path):
+    # AVI has no presentation times; with B-frames, selecting by ffmpeg's would be two frames early.
+    from spyglass_engine import frames
+    video = tmp_path / "bframes.avi"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=128x96:rate=25", "-frames:v", "100",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", str(video)], check=True)
+    selected, failures, _, workdir = frames.select([video], 10)
+    with workdir:
+        assert failures == [] and len(selected) == 10
+        every = tmp_path / "every"
+        every.mkdir()
+        subprocess.run(["ffmpeg", "-v", "error", "-i", str(video), "-q:v", "2", "-start_number", "0",
+                        str(every / "%03d.jpg")], check=True)
+        for path, _, _, seconds in selected:
+            assert path.read_bytes() == (every / f"{int(seconds * 25):03d}.jpg").read_bytes(), seconds
