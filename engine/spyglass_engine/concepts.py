@@ -89,10 +89,25 @@ _PARTS = {"head", "tail", "paw"}
 
 
 @dataclass
+class Span:
+    """One extracted span with the category the extractor assigned it.
+
+    The category is evidence, not decoration: "chicken wing" as food and
+    "chicken wing" as animal are different decisions, and only the
+    extractor saw the phrase in context. Dropping it forced cleanup
+    rules to guess from the text alone.
+    """
+
+    text: str
+    category: str | None = None
+
+
+@dataclass
 class Concept:
     name: str
     frames_seen: int = 0
     example_phrases: list[str] = field(default_factory=list)
+    categories: dict[str, int] = field(default_factory=dict)
 
 
 def _singular(word: str) -> str:
@@ -320,7 +335,7 @@ def span_concept(span: str) -> str | None:
     return " ".join(words)
 
 
-def aggregate_span_discoveries(frames: list[list[str]]) -> list[Concept]:
+def aggregate_span_discoveries(frames: list[list[Span | str]]) -> list[Concept]:
     """Aggregate per-frame extracted spans, ranked by frame frequency.
 
     When the same head appears bare and as a compound ("stove" and
@@ -329,11 +344,16 @@ def aggregate_span_discoveries(frames: list[list[str]]) -> list[Concept]:
     by_name: dict[str, Concept] = {}
     for spans in frames:
         seen_this_frame: set[str] = set()
-        for span in spans:
+        for raw in spans:
+            span = raw.text if isinstance(raw, Span) else raw
+            category = raw.category if isinstance(raw, Span) else None
             name = span_concept(span)
             if not name:
                 continue
             concept = by_name.setdefault(name, Concept(name=name))
+            if category:
+                concept.categories[category] = \
+                    concept.categories.get(category, 0) + 1
             if name not in seen_this_frame:
                 concept.frames_seen += 1
                 seen_this_frame.add(name)

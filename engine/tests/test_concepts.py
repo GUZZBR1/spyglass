@@ -166,7 +166,7 @@ def test_actions_do_not_split_the_count():
 
 # --- Span cleanup (GLiNER 2.5 Small output, measured 2026-12-13) ---
 
-from spyglass_engine.concepts import aggregate_span_discoveries, span_concept
+from spyglass_engine.concepts import Span, aggregate_span_discoveries, span_concept
 
 
 def test_span_cleanup_strips_attributes_keeps_compounds():
@@ -237,3 +237,15 @@ def test_span_cleanup_raw_food_parts():
     assert span_concept("uncooked chicken wings") == "chicken wing"
     assert span_concept("uncooked pie") == "pie"
     assert span_concept("chicken wing") is None
+
+
+def test_span_categories_are_preserved():
+    concepts = aggregate_span_discoveries([
+        [Span("fried chicken wings", "food"), Span("a cat", "animal")],
+        [Span("chicken wings", "food")],
+    ])
+    by_name = {c.name: c for c in concepts}
+    assert by_name["fried chicken wing"].categories == {"food": 1}
+    assert by_name["cat"].categories == {"animal": 1}
+    # Plain strings still work, with no category evidence.
+    assert aggregate_span_discoveries([["cat"]])[0].categories == {}
