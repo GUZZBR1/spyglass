@@ -1,85 +1,188 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { BRAND, CLOUD_RGB, GLINT_RGB, PIECE, gradient, HULL, ISLAND, noise, PERIWINKLE, LILAC, runScene, SEA, SKY, WHITE } from "./pixels";
+import { ditherField } from "./dither";
+import { beamLayer, flare, lampAt, REST_ANGLE, tower, TURN_MS } from "./lighthouse";
+import { noise, reducedMotion, runScene } from "./pixels";
+import { glints } from "./water";
 
-/** Closes the page: a lookout on a headland picks one frame out of the ones adrift. */
+// A night twilight that never changes. Positions and sizes below are measured on a 2172 x 724 drawing.
+const SKY_AT = [0, 0.16, 0.42, 0.68, 0.86, 1];
+// The top matches the section above, so there is no seam.
+const SKY = ["#3F3DA1", "#2F2885", "#342C97", "#4845B4", "#665CD4", "#9690E8"];
+const SEA_AT = [0, 0.4, 1];
+const SEA = ["#4F47B4", "#3F37A4", "#352E94"];
+const LIGHT = { glow: "#C9C2FF", glint: "#A9A4EF", glintAlpha: 0.7, path: "#E5DFFF", pathAlpha: 0.7 };
+const SILHOUETTE = "#211D59";
+const MOON = "#F5F4FF";
+
+type Profile = readonly (readonly [number, number])[];
+
+/** Island outlines: x along the drawing, height above the horizon. */
+const ISLANDS: Profile[] = [
+  [[0, 66], [30, 76], [60, 66], [85, 88], [100, 62], [130, 54], [160, 36], [190, 30], [220, 14], [250, 0]],
+  [[858, 0], [870, 14], [900, 22], [925, 29], [945, 20], [965, 16], [995, 0]],
+  [[1675, 0], [1690, 12], [1715, 21], [1735, 14], [1752, 0]],
+  [[2022, 0], [2050, 18], [2090, 24], [2130, 49], [2150, 38], [2172, 30]],
+];
+/** The rock under the lighthouse: x, and height above the bottom of the scene. */
+const ROCK: Profile = [[0, 70], [40, 104], [90, 84], [140, 70], [200, 99], [245, 118], [335, 120], [385, 104], [430, 74], [500, 46], [560, 26], [625, 0]];
+
+const CLOUDS = [[60, -154, 150], [540, -129, 160], [1580, -141, 100], [1760, -195, 145], [1935, -112, 115], [2080, -152, 70]] as const;
+
+type Boat = { x: number; y: number; hull: number; block: number; cargo: (readonly [number, number])[] };
+const PAIR: Boat["cargo"] = [[0, 0], [1, 0]];
+const BOATS: Boat[] = [
+  { x: 720, y: 62, hull: 76, block: 18, cargo: PAIR },
+  { x: 1112, y: 73, hull: 84, block: 20, cargo: PAIR },
+  { x: 1383, y: -9, hull: 122, block: 28, cargo: [[0, 0], [1, 0], [1, 1]] },
+  { x: 1655, y: 103, hull: 102, block: 25, cargo: PAIR },
+  { x: 2030, y: 54, hull: 70, block: 17, cargo: PAIR },
+];
+/** On narrow screens there is room for fewer boats, clear of the lighthouse and the moon. */
+const NARROW: Boat[] = [
+  { ...BOATS[2], x: 1180 },
+  { ...BOATS[3], x: 1520 },
+  { ...BOATS[1], x: 2040 },
+];
+
+function heightAt(profile: Profile, x: number) {
+  const next = profile.findIndex(([at]) => at >= x);
+  if (next <= 0) return next === 0 && x >= profile[0][0] ? profile[0][1] : 0;
+  const [from, a] = profile[next - 1];
+  const [to, b] = profile[next];
+  return a + ((b - a) * (x - from)) / (to - from);
+}
+
+/** Closes the page: a lighthouse sweeps the night sea where the datasets sail. */
 export function ShoreScene() {
   const ref = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
     const canvas = ref.current;
     if (!canvas) return;
+    const still = reducedMotion();
+    const sky = ditherField("sky");
+    const sea = ditherField("sea");
+    const beam = beamLayer();
+
     return runScene(canvas, (ctx, w, h, ms) => {
-      const horizon = Math.round((h * 0.66) / 4) * 4;
+      const seconds = ms / 1000;
+      // Sizes follow the width, within what stays readable as pixel art.
+      const k = Math.max(0.5, Math.min(1, w / 2172));
+      const u = Math.max(3, Math.round(6 * k));
+      const horizon = Math.round(h - 217 * k);
+      const across = w / 2172;
+      // The lighthouse and its rock keep some width on narrow screens.
+      const land = Math.max(across, 0.3);
       const rect = (color: string, x: number, y: number, width: number, height: number) => {
         ctx.fillStyle = color;
         ctx.fillRect(Math.round(x), Math.round(y), Math.round(width), Math.round(height));
       };
-      ctx.clearRect(0, 0, w, h);
+      const snap = (v: number) => Math.round(v / u) * u;
+      const lamp = lampAt(still ? REST_ANGLE : REST_ANGLE + (ms / TURN_MS) * Math.PI * 2);
+      const house = snap(283 * land);
+      const ground = snap(h - 116 * k);
+      const moonX = snap(1822 * across);
 
-      gradient(ctx, w, 0, horizon, SKY);
+      sky(ctx, { w, top: 0, bottom: horizon, at: SKY_AT, colors: SKY, light: LIGHT, ms, sun: moonX });
 
-      // Moon, with a stepped halo that breathes slowly: the halo grows and fades by a pixel.
-      const breathe = Math.sin(ms / 1400);
-      const grow = Math.round(breathe);
-      const moon = Math.round((w * 0.8) / 4) * 4;
-      const sky = horizon - 92;
-      for (const [base, alpha] of [[44, 0.08], [30, 0.14], [18, 0.3]]) {
-        const r = base + grow;
-        ctx.globalAlpha = alpha * (1 + 0.05 * breathe);
-        rect(PIECE, moon - r, sky - r + 12, r * 2, r * 2 - 24);
-        rect(PIECE, moon - r + 12, sky - r, r * 2 - 24, r * 2);
+      for (const [x, y, width] of CLOUDS) {
+        const span = w + 400;
+        const left = ((((x * across + seconds * 2.5) % span) + span) % span) - 100;
+        ctx.globalAlpha = 0.6;
+        rect(LIGHT.glint, snap(left), snap(horizon + y * k), snap(width * k * 0.75), u);
+        rect(LIGHT.glint, snap(left + width * k * 0.35), snap(horizon + y * k) - u, snap(width * k * 0.6), u);
+        ctx.globalAlpha = 1;
+      }
+
+      // The moon: a square with a stepped halo that breathes.
+      const moonY = snap(horizon - 96 * k);
+      const breathe = 1 + 0.08 * Math.sin(seconds * 0.7);
+      for (const [r, alpha] of [[11, 0.05], [8, 0.09], [5, 0.18]]) {
+        ctx.globalAlpha = alpha * breathe;
+        rect(MOON, moonX - r * u, moonY - (r - 2) * u, r * 2 * u, (r - 2) * 2 * u);
+        rect(MOON, moonX - (r - 2) * u, moonY - r * u, (r - 2) * 2 * u, r * 2 * u);
       }
       ctx.globalAlpha = 1;
-      rect(WHITE, moon - 10, sky - 10, 20, 20);
+      const disc = snap(30 * k);
+      rect(MOON, moonX - disc / 2, moonY - disc / 2, disc, disc);
 
-      // Sea: violet, with lilac streaks and a cool reflection of the moon.
-      gradient(ctx, w, horizon, h, SEA);
-      for (let i = 0; i < 110; i++) {
-        const x = ((noise(i + 2) * (w + 160) + ms * 0.005 * (1 + noise(i))) % (w + 160)) - 100;
-        const y = horizon + Math.floor((noise(i + 9) * (h - horizon)) / 4) * 4;
-        rect(`rgba(${CLOUD_RGB},${0.25 + noise(i + 4) * 0.55})`, x, y, 12 + noise(i + 6) * 60, 4);
-      }
-      for (let y = horizon + 4; y < h; y += 8) {
-        const jitter = (noise(y + Math.floor(ms / 300)) - 0.5) * 60;
-        rect(`rgba(${GLINT_RGB},0.75)`, moon + jitter - 10, y, 14 + noise(y) * 16, 4);
-      }
+      sea(ctx, { w, top: horizon, bottom: h, at: SEA_AT, colors: SEA, light: LIGHT, ms, sun: moonX });
+      glints(ctx, w, horizon, h - 8, seconds, LIGHT, 60);
 
-      // Headland, stepping down to the water.
-      const reach = Math.min(300, w * 0.42);
-      for (let x = 0; x < reach; x += 8) {
-        const height = Math.round((72 * Math.min(1, (1 - x / reach) * 1.8) + noise(x) * 8) / 8) * 8;
-        rect(ISLAND, x, horizon - height, 8, height + 16);
+      // Islands and their faint mirror.
+      for (let x = 0; x < w; x += u) {
+        const height = snap(Math.max(...ISLANDS.map((island) => heightAt(island, (x + u / 2) / across))) * k);
+        if (height <= 0) continue;
+        rect(SILHOUETTE, x, horizon - height, u, height);
+        ctx.globalAlpha = 0.35;
+        for (let y = 0; y < height / 2; y += u * 2)
+          rect(SILHOUETTE, x + Math.round(Math.sin(y * 0.7 + seconds * 1.4)) * u, horizon + y, u, u);
+        ctx.globalAlpha = 1;
       }
 
-      // The lookout and the spyglass.
-      const px = Math.round(reach * 0.34);
-      const py = horizon - 72;
-      rect(HULL, px, py - 28, 12, 20); // body
-      rect(HULL, px, py - 8, 4, 12);
-      rect(HULL, px + 8, py - 8, 4, 12);
-      rect(HULL, px + 2, py - 40, 10, 10); // head
-      rect(PIECE, px + 12, py - 37, 9, 4);
-      rect(WHITE, px + 21, py - 39, 5, 7);
-
-      // Frames adrift. The one under the box changes every few seconds.
-      const count = w < 600 ? 2 : 5;
-      const chosen = Math.floor(ms / 2800) % count;
-      for (let i = 0; i < count; i++) {
-        const x = reach + 30 + (i * (w - reach - 90)) / count + (w < 600 ? 0 : noise(i + 20) * 20);
-        const y = horizon + 8 + noise(i + 30) * 24 + Math.round(Math.sin(ms / 900 + i * 2)) * 3;
-        rect(i === chosen ? PIECE : LILAC, x, y, 40, 28);
-        rect(BRAND, x + 4, y + 4, 32, 20);
-        rect(i === chosen ? WHITE : PERIWINKLE, x + 8 + noise(i) * 14, y + 12, 10, 12);
-        rect(HULL, x - 6, y + 28, 52, 6);
-        if (i !== chosen) continue;
-        ctx.strokeStyle = WHITE;
-        ctx.lineWidth = 2;
-        ctx.setLineDash([6, 4]);
-        ctx.strokeRect(x - 9, y - 9, 58, 46);
-        ctx.setLineDash([]);
+      // Broken columns of light under the moon.
+      for (let y = horizon + u, row = 0; y < h - u; y += u * 2, row++) {
+        const sway = Math.sin(seconds * 1.1 + row * 1.9) * (4 + row) * k;
+        const width = (26 + noise(row + 5) * 50) * k * (0.85 + 0.15 * Math.sin(seconds * 1.7 + row));
+        ctx.globalAlpha = 0.85 - (y - horizon) / (h - horizon) / 2;
+        rect(MOON, snap(moonX - width / 2 + sway), y, snap(width), u);
       }
+      ctx.globalAlpha = 1;
+
+      // Specks on the water that come and go.
+      for (let i = 0; i < 60; i++) {
+        const glow = Math.sin(seconds * (0.35 + noise(i + 2) * 0.5) + i * 2.4);
+        if (glow <= 0) continue;
+        ctx.globalAlpha = glow * glow * 0.6;
+        rect(LIGHT.path, snap(noise(i + 71) * w), snap(horizon + 8 + noise(i + 93) * (h - horizon - 16)), u, u);
+      }
+      ctx.globalAlpha = 1;
+
+      const lampY = ground - 27 * u;
+      beam(ctx, { w, h, u, x: house, y: lampY, horizon, reach: w * 0.62, climb: 135 * k, lamp, seconds });
+
+      const spot = house + lamp.across * w * 0.62 * 0.55;
+      (w < 700 ? NARROW : BOATS).forEach((boat, i) => {
+        const lit = lamp.power * Math.max(0, 1 - Math.abs(boat.x * across - spot) / (w * 0.18));
+        const x = snap(boat.x * across);
+        const bob = Math.round(Math.sin(seconds * 1.1 + i * 2)) * 2;
+        const deck = snap(horizon + boat.y * k) + bob;
+        const hull = snap(boat.hull * k);
+        const block = Math.max(u * 2, snap(boat.block * k));
+        const cargo = (dx: number) => x - block + dx * block;
+        rect(SILHOUETTE, x - hull / 2, deck, hull, u);
+        rect(SILHOUETTE, x - hull / 2 + u, deck + u, hull - u * 2, u);
+        for (const [cx, cy] of boat.cargo) {
+          rect(MOON, cargo(cx), deck - (cy + 1) * block, block - 1, block - 1);
+          ctx.globalAlpha = 0.25 * (1 - lit);
+          rect(LIGHT.glint, cargo(cx), deck - (cy + 1) * block, block - 1, block - 1);
+          ctx.globalAlpha = 1;
+        }
+        // The beam catches the hull.
+        ctx.globalAlpha = lit * 0.5;
+        rect(LIGHT.path, x - hull / 2, deck, hull, u);
+        // Reflection: dashes that sway with the water and fade with depth.
+        for (let row = 0; row < 5; row++) {
+          const sway = Math.round(Math.sin(seconds * 1.5 + row * 1.6 + i)) * u;
+          const width = snap(block * (row % 2 ? 1.2 : 1.9));
+          ctx.globalAlpha = (0.6 - row * 0.09) * (1 + 0.5 * lit);
+          rect(LIGHT.glint, snap(x - width / 2) + sway, deck + u * (3 + row * 2), width, u);
+        }
+        ctx.globalAlpha = 1;
+      });
+
+      // The rock, its grass and the tower.
+      for (let x = 0; x < 625 * land; x += u) {
+        const height = snap(heightAt(ROCK, (x + u / 2) / land) * k);
+        rect(SILHOUETTE, x, h - height, u, height);
+        const tuft = noise(x * 0.37);
+        if (tuft > 0.62) rect(SILHOUETTE, x, h - height - snap(tuft * 3 * u), u / 2, snap(tuft * 3 * u));
+      }
+      // Behind the tower, so the halo does not wash out its outline.
+      flare(ctx, house, lampY, u, lamp);
+      tower(ctx, house, ground, u, lamp);
     });
   }, []);
 
