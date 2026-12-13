@@ -39,6 +39,9 @@ Job creation idempotency keys match exactly. Clients that number retries as `<64
 sequence resolution with the `x-spyglass-resume-sequence: 1` header on `POST /v1/jobs` and the
 `GET /v1/jobs?request_key=` lookup; only then does a request whose earlier attempt was purged by retention resume
 the latest later attempt instead of creating (and charging) a new job. The CLI sends this header.
+Without it, a purged key answers with that exact attempt's terminal state — retention scrubs the job
+into a minimal idempotency tombstone, deleted once no later attempt remains — so older CLIs advance
+to their next key instead of re-creating paid work. Never-used keys create normally.
 
 ## Settings
 
@@ -61,7 +64,7 @@ Locally, secrets go in `.dev.vars`; in production, `wrangler secret put <name>`.
 
 1. `wrangler d1 create spyglass`, put the id in `wrangler.toml`, then apply `schema.sql` with `--remote`.
    The deploy workflow applies pending migrations to the remote D1 database before publishing
-   the Worker (0002 is idempotent; 0003 runs only when `users.invite_ref` is missing).
+   the Worker (0002 is idempotent; 0003/0004 run only when `users.invite_ref`/`jobs.purged_at` are missing).
 2. `wrangler r2 bucket create spyglass-files`. Configure an object-expiration lifecycle rule (two days is the
    backstop for finished job files) and separately verify that abandoned/incomplete multipart uploads are
    cleaned up by the bucket's lifecycle policy. Object expiration does not necessarily abort incomplete
@@ -77,6 +80,8 @@ Locally, secrets go in `.dev.vars`; in production, `wrangler secret put <name>`.
 - Payments (Stripe): credits are only granted by the admin.
 - Accounts are invite-link based; there is no self sign-up or email verification. A link stays valid until a new one is made.
 - A job that fails is free for the user, although the GPU may already have run.
-- Finished job metadata and result files are purged after about 24 hours; the append-only credit ledger remains for billing history.
+- Finished job metadata and result files are purged after about 24 hours; a minimal idempotency
+  tombstone (key + terminal state) can outlive that while a later retry attempt remains, and the
+  append-only credit ledger remains for billing history.
 - Uploads and results pass through the Worker (50 MB parts, 2 GB per job). Presigned R2 URLs would take the load off the Worker.
 - Rate limiting is a D1 counter; add Cloudflare's rate limiting rules before opening it up.

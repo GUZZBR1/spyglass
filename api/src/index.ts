@@ -30,7 +30,7 @@ const QUEUE_LIMIT = 4 * 3600; // jobs run one at a time, so waiting can be long
 
 type FileSpec = { name: string; size: number };
 type Config = { kind: "annotate" | "discover"; objects: string[]; format: string; frames: number; dedup: number | null; interval: number | null };
-type Job = { id: string; user_id: string; state: string; config: string; files: string; reserved: number; used: number | null; error: string | null; report: string | null; callback_hash: string | null; created_at: number; updated_at: number };
+type Job = { id: string; user_id: string; state: string; config: string; files: string; reserved: number; used: number | null; error: string | null; report: string | null; callback_hash: string | null; created_at: number; updated_at: number; purged_at: number | null };
 
 class Fail extends Error {
   constructor(public status: number, public code: string, message: string) { super(message); }
@@ -145,12 +145,16 @@ async function reconcile(env: Env, job: Job) {
 
 /**
  * CLI idempotency keys are a hash, then hash-1, hash-2... for retries after a
- * dead attempt. Retention purges terminal job rows, so an early attempt can
- * vanish while a later one still holds paid results; resolving only the exact
- * key would then recreate (and re-charge) the work. Sequence resolution —
- * exact key if present, otherwise the highest later attempt — is opt-in via
- * the x-spyglass-resume-sequence header: key shape alone must never hijack a
- * distinct API client's job (H-1 created, fresh H must create its own).
+ * dead attempt. Retention scrubs terminal job rows into tombstones (key and
+ * terminal state kept, config/files/report cleared) instead of deleting them,
+ * so an early attempt cannot vanish while a later one still holds paid
+ * results: a client without sequence resolution — an older CLI — re-sending
+ * the original key gets that attempt's terminal state back and advances to
+ * the next key itself, instead of recreating (and re-charging) the work.
+ * Sequence resolution — exact key if present, otherwise the highest later
+ * attempt — is opt-in via the x-spyglass-resume-sequence header: key shape
+ * alone must never hijack a distinct API client's job (H-1 created, fresh H
+ * must create its own). A never-used key has no tombstone and creates normally.
  */
 const sequence = (key: string) => {
   const match = key.match(/^([0-9a-f]{64})(?:-(\d{1,2}))?$/);
@@ -166,10 +170,13 @@ const laterAttempt = (user: string, base: string, attempt: string) =>
 
 async function attemptJob(env: Env, userId: string, key: string, resumeSequence = false): Promise<Job | null> {
   const exact = await env.DB.prepare("SELECT * FROM jobs WHERE user_id = ? AND request_key = ?").bind(userId, key).first<Job>();
-  if (exact) return exact;
-  if (!resumeSequence) return null;
+  // A live exact attempt always wins. A tombstone only stands in for clients
+  // without sequence resolution; opted-in clients resume the later attempt
+  // directly, as they did when retention deleted the row outright.
+  if (exact && !(resumeSequence && exact.purged_at)) return exact;
+  if (!resumeSequence) return exact;
   const seq = sequence(key);
-  if (!seq) return null;
+  if (!seq) return exact;
   const siblings = await env.DB.prepare("SELECT * FROM jobs WHERE user_id = ? AND substr(request_key, 1, 65) = ?")
     .bind(userId, `${seq.base}-`).all<Job & { request_key: string }>();
   let best: (Job & { request_key: string }) | null = null, bestAttempt = seq.attempt;
@@ -179,7 +186,7 @@ async function attemptJob(env: Env, userId: string, key: string, resumeSequence 
     const attempt = Number(suffix);
     if (attempt > bestAttempt) { best = sibling; bestAttempt = attempt; }
   }
-  return best;
+  return best ?? exact;
 }
 
 async function ownJob(env: Env, userId: string, jobId: string) {
@@ -506,8 +513,8 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     }
     const activeOnly = url.searchParams.get("active") === "1";
     const rows = await env.DB.prepare(activeOnly
-      ? "SELECT * FROM jobs WHERE user_id = ? AND state IN ('uploading', 'queued', 'processing') ORDER BY created_at DESC LIMIT 100"
-      : "SELECT * FROM jobs WHERE user_id = ? ORDER BY created_at DESC LIMIT 20").bind(me.id).all<Job>();
+      ? "SELECT * FROM jobs WHERE user_id = ? AND purged_at IS NULL AND state IN ('uploading', 'queued', 'processing') ORDER BY created_at DESC LIMIT 100"
+      : "SELECT * FROM jobs WHERE user_id = ? AND purged_at IS NULL ORDER BY created_at DESC LIMIT 20").bind(me.id).all<Job>();
     const jobs = await Promise.all(rows.results.map(async (j) => view(await reconcile(env, j))));
     return Response.json({ jobs: activeOnly ? jobs.filter((j) => ["uploading", "queued", "processing"].includes(j.state)) : jobs });
   }
@@ -516,6 +523,13 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     const [, jobId, action, rest] = match;
     const job = await ownJob(env, me.id, jobId);
     const name = rest ? decodeURIComponent(rest) : "";
+    // A tombstone is only an idempotency record: the job itself is gone.
+    // Result checks still answer 410 so a client holding a completed
+    // attempt knows its files expired and may start a new attempt.
+    if (job.purged_at) {
+      if (action === "result" && method === "GET") throw new Fail(410, "expired", "Results are deleted 24 hours after completion.");
+      throw new Fail(404, "not_found", "No such job.");
+    }
     if (!action && method === "GET") return Response.json(view(job));
     if (action === "files") {
       const spec = (JSON.parse(job.files) as FileSpec[]).find((f) => f.name === name);
@@ -641,13 +655,31 @@ export default {
     // Process a bounded batch every tick. Do not put an upper age bound here: after
     // a prolonged cron outage, jobs older than the R2 lifecycle backstop still need
     // their D1 metadata removed. Keep ledger rows as the durable billing audit.
-    const old = await env.DB.prepare("SELECT id FROM jobs WHERE state IN ('completed','failed','cancelled') AND updated_at < ? ORDER BY updated_at LIMIT 100")
+    // The job row itself is scrubbed into an idempotency tombstone, not deleted:
+    // while a later attempt in its sequence may still hold paid results, the
+    // original key must keep answering with its terminal state (see attemptJob).
+    const old = await env.DB.prepare("SELECT id FROM jobs WHERE state IN ('completed','failed','cancelled') AND purged_at IS NULL AND updated_at < ? ORDER BY updated_at LIMIT 100")
       .bind(now() - RETENTION).all<{ id: string }>();
     for (const job of old.results) {
       await purge(env, `${job.id}/`);
-      await env.DB.prepare("DELETE FROM jobs WHERE id = ? AND state IN ('completed','failed','cancelled') AND updated_at < ?")
-        .bind(job.id, now() - RETENTION).run();
+      await env.DB.prepare("UPDATE jobs SET config = '{}', files = '[]', report = NULL, callback_hash = NULL, purged_at = ? WHERE id = ? AND state IN ('completed','failed','cancelled') AND purged_at IS NULL AND updated_at < ?")
+        .bind(now(), job.id, now() - RETENTION).run();
     }
+    // A tombstone is deleted once it has outlived another retention window
+    // and no later attempt in its sequence remains; a chain of tombstones
+    // unwinds one tick at a time from the highest attempt down. The grace
+    // window keeps the key answering while a retry sequence is still moving.
+    await env.DB.prepare(
+      `DELETE FROM jobs WHERE purged_at IS NOT NULL AND purged_at < ?
+       AND NOT (
+         length(request_key) BETWEEN 64 AND 67
+         AND substr(request_key, 1, 64) NOT GLOB '*[^0-9a-f]*'
+         AND (length(request_key) = 64 OR (substr(request_key, 65, 1) = '-' AND substr(request_key, 66) NOT GLOB '*[^0-9]*'))
+         AND EXISTS (SELECT 1 FROM jobs s WHERE s.user_id = jobs.user_id AND substr(s.request_key, 1, 65) = substr(jobs.request_key, 1, 64) || '-'
+           AND length(substr(s.request_key, 66)) BETWEEN 1 AND 2
+           AND substr(s.request_key, 66) NOT GLOB '*[^0-9]*'
+           AND CAST(substr(s.request_key, 66) AS INTEGER) > CAST(CASE WHEN length(jobs.request_key) = 64 THEN '0' ELSE substr(jobs.request_key, 66) END AS INTEGER)))`)
+      .bind(now() - RETENTION).run();
     await env.DB.prepare("DELETE FROM devices WHERE expires_at < ?").bind(now()).run();
     const minute = Math.floor(now() / 60);
     await env.DB.prepare("DELETE FROM hits WHERE (CAST(substr(key, 1, instr(key, ':') - 1) AS INTEGER) > 0 AND CAST(substr(key, 1, instr(key, ':') - 1) AS INTEGER) < ?) OR (CAST(substr(key, 1, instr(key, ':') - 1) AS INTEGER) = 0 AND rowid < (SELECT MAX(rowid) - 10000 FROM hits))")
