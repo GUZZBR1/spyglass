@@ -216,3 +216,75 @@ def aggregate_discoveries(frames: list[list[str]]) -> list[Concept]:
                         and len(concept.example_phrases) < 3:
                     concept.example_phrases.append(phrase)
     return sorted(by_name.values(), key=lambda c: (-c.frames_seen, c.name))
+
+
+# --- Span cleanup -------------------------------------------------------
+# GLiNER 2.5 Small extracts object spans from caption phrases better than
+# grammar rules do (measured 2026-12-13: precision/recall 0.79/0.79 on the
+# cases the rules broke, compounds preserved). What it does not do is
+# normalize: it returns "black bowl" and "striped tail". This is the small
+# deterministic cleanup behind it. Every rule here is a product decision,
+# not grammar: attributes do not identify a class, parts are not dataset
+# objects, compounds are names and stay ("high chair", "fire truck").
+_SPAN_ATTRIBUTES = {
+    "black", "white", "red", "pink", "brown", "dark", "bright", "vibrant",
+    "striped", "tabby", "wooden", "leather", "vintage-style", "rustic",
+    "clean", "well-lit", "uncooked", "cylindrical", "rectangular",
+    "freestanding", "curly", "blue", "green", "yellow", "gray", "grey",
+    "purple", "silver", "golden", "beige", "blonde", "colorful", "metal",
+    "plastic", "ceramic", "large", "small", "big", "tiny", "little",
+    "sleek", "beautiful", "matching", "front", "left", "right",
+}
+_SPAN_PARTS = {
+    "tail", "paw", "head", "hair", "leg", "arm", "ear", "eye", "nose",
+    "mouth", "finger", "foot", "feet", "wing", "neck", "shoulder",
+}
+_SPAN_LEAD = {"a", "an", "the", "this", "that", "two", "three", "numerous",
+              "several", "many", "some", "its", "his", "her", "their"}
+
+
+def span_concept(span: str) -> str | None:
+    """One extracted span -> one concept name, or None for parts/attributes."""
+    words = [w.strip(",.") for w in span.lower().split() if w.strip(",.")]
+    if "of" in words:  # "bowl of food" is a bowl
+        words = words[:words.index("of")]
+    while words and words[0] in _SPAN_LEAD:
+        words.pop(0)
+    while len(words) > 1 and words[0] in _SPAN_ATTRIBUTES:
+        words.pop(0)
+    if not words:
+        return None
+    words[-1] = _singular(words[-1])
+    if words[-1] in _SPAN_PARTS or words[-1] in _SPAN_ATTRIBUTES:
+        return None
+    if words[-1] in {"up", "down", "out", "off"} and len(words) > 1:
+        return None  # phrasal verb span ("curled up"), not an object
+    if len(words) == 1 and words[0].endswith("ing"):
+        return None  # a verb span ("sleeping"), not an object
+    return " ".join(words)
+
+
+def aggregate_span_discoveries(frames: list[list[str]]) -> list[Concept]:
+    """Aggregate per-frame extracted spans, ranked by frame frequency.
+
+    When the same head appears bare and as a compound ("stove" and
+    "stove top"), the compound wins: it is the more specific name.
+    """
+    by_name: dict[str, Concept] = {}
+    for spans in frames:
+        seen_this_frame: set[str] = set()
+        for span in spans:
+            name = span_concept(span)
+            if not name:
+                continue
+            concept = by_name.setdefault(name, Concept(name=name))
+            if name not in seen_this_frame:
+                concept.frames_seen += 1
+                seen_this_frame.add(name)
+            if span not in concept.example_phrases \
+                    and len(concept.example_phrases) < 3:
+                concept.example_phrases.append(span)
+    compounds = {name.split()[0] for name in by_name if " " in name}
+    kept = [c for name, c in by_name.items()
+            if " " in name or name not in compounds]
+    return sorted(kept, key=lambda c: (-c.frames_seen, c.name))

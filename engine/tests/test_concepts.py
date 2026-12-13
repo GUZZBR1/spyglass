@@ -140,3 +140,31 @@ def test_names_locations_and_ing_nouns(phrase, expected):
 def test_actions_do_not_split_the_count():
     concepts = aggregate_discoveries([["a dog"], ["a dog jumping over a fence"]])
     assert [(c.name, c.frames_seen) for c in concepts] == [("dog", 2)]
+
+
+# --- Span cleanup (GLiNER 2.5 Small output, measured 2026-12-13) ---
+
+from spyglass_engine.concepts import aggregate_span_discoveries, span_concept
+
+
+def test_span_cleanup_strips_attributes_keeps_compounds():
+    assert span_concept("black bowl") == "bowl"
+    assert span_concept("tabby cat") == "cat"
+    assert span_concept("red fire truck") == "fire truck"
+    assert span_concept("high chair") == "high chair"
+    assert span_concept("down jacket") == "down jacket"
+    assert span_concept("drinking fountain") == "drinking fountain"
+    assert span_concept("black stove top") == "stove top"
+
+
+def test_span_cleanup_drops_parts_and_bare_attributes():
+    assert span_concept("striped tail") is None
+    assert span_concept("front paw") is None
+    assert span_concept("curly hair") is None
+    assert span_concept("sleek") is None
+
+
+def test_span_aggregate_compound_wins_over_bare():
+    names = [c.name for c in aggregate_span_discoveries(
+        [["stove", "black stove top", "cat", "tabby cat", "fire truck", "truck"]])]
+    assert names == ["cat", "fire truck", "stove top", "truck"]
