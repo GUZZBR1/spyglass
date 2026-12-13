@@ -7,7 +7,7 @@ Spyglass measured its labeling quality on COCO val2017 (50 images, fixed seed 42
 | Instance recall at mask IoU ≥ 0.5 | 77.2% |
 | Mean mask IoU of matched instances | 0.82 |
 | Precision at IoU ≥ 0.5 | 66.7% |
-| Recall, small / medium / large objects | 68.6% / 79.8% / 85.1% |
+| Recall, small / medium / large objects | 67.5% / 81.3% / 84.9% |
 
 Small sample, and prompts were the correct categories, so this measures labeling given correct concepts — not end-to-end automatic discovery. Concept discovery on 25 of the images named 41.5% of the ground-truth categories (exact-string match; synonyms count as misses).
 

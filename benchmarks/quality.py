@@ -24,7 +24,7 @@ import sys
 from collections import defaultdict
 
 import numpy as np
-from PIL import Image, ImageDraw
+from pycocotools import mask as mask_utils
 
 SEED = 42
 SAMPLE_N = 50
@@ -57,11 +57,19 @@ def sample(gt_path, out_path):
 
 
 def gt_mask(ann, h, w):
-    img = Image.new("L", (w, h), 0)
-    draw = ImageDraw.Draw(img)
-    for poly in ann["segmentation"]:
-        draw.polygon(list(zip(poly[0::2], poly[1::2])), fill=1)
-    return np.asarray(img, dtype=bool)
+    """GT mask via pycocotools, COCO's own rasterization.
+
+    Pillow polygon fill uses a different border rule (a 2x2 square polygon
+    rasterizes to 9 px instead of COCO's 4), which rejects correct
+    predictions at the IoU threshold and misbuckets object sizes.
+    """
+    seg = ann["segmentation"]
+    if isinstance(seg, dict):  # RLE annotation
+        rle = seg if isinstance(seg["counts"], str) else mask_utils.frPyObjects(seg, h, w)
+        return mask_utils.decode(rle).astype(bool)
+    rles = mask_utils.frPyObjects(seg, h, w)
+    merged = mask_utils.merge(rles) if len(rles) > 1 else rles[0]
+    return mask_utils.decode(merged).astype(bool)
 
 
 def decode_rle(rle):

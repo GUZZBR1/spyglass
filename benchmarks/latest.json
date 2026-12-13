@@ -78,15 +78,15 @@
   },
   "annotate_quality_coco": {
    "measured": "2026-12-13",
-   "source": "results/2026-12-13-quality.json",
+   "source": "results/2026-12-13-quality-rescored.json",
    "workload": "COCO val2017 sample, 50 images seed 42, GT category prompts, 342 GT instances",
    "metrics": {
     "recall_iou50": 0.7719,
-    "mean_iou_matched": 0.8224,
+    "mean_iou_matched": 0.8235,
     "precision_iou50": 0.6667,
-    "recall_small": 0.6855,
-    "recall_medium": 0.7984,
-    "recall_large": 0.8511,
+    "recall_small": 0.6746,
+    "recall_medium": 0.813,
+    "recall_large": 0.8495,
     "seconds_per_image_mean": 0.663
    },
    "caveats": "Small sample (50 images); prompts are GT categories, so this measures labeling given correct concepts, not end-to-end auto. Discovery concept P/R in result file; exact-string vs COCO categories understates it."
