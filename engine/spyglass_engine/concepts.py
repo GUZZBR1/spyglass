@@ -300,7 +300,8 @@ def span_concept(span: str) -> str | None:
         words.pop(0)
     if not words:
         return None
-    if words[-1] not in _PLURAL_OBJECTS:
+    # "wine glasses" are cups; bare "glasses" are eyewear.
+    if words[-1] not in _PLURAL_OBJECTS or (words[-1] == "glasses" and len(words) > 1):
         words[-1] = _singular(words[-1])
     if words[-1] in _SPAN_PARTS or words[-1] in _SPAN_ATTRIBUTES:
         return None

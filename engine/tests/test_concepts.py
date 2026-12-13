@@ -209,3 +209,9 @@ def test_span_aggregation_keeps_distinct_compound_heads():
     assert {c.name for c in concepts} == {"coffee", "coffee table"}
     concepts = aggregate_span_discoveries([["stove", "stove top", "truck", "fire truck"]])
     assert {c.name for c in concepts} == {"stove top", "truck", "fire truck"}
+
+
+def test_span_aggregation_merges_wine_glass_forms():
+    concepts = aggregate_span_discoveries([["a wine glass", "two wine glasses"]])
+    assert [c.name for c in concepts] == ["wine glass"]
+    assert span_concept("a pair of glasses") == "glasses"
