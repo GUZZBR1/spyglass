@@ -1,0 +1,95 @@
+"""Concept normalization, tested on real SAMTok-v2-2B output.
+
+The phrases below are verbatim from a measured run on 2026-12-13
+(T4 on Modal, three COCO val2017 images, dense grounded caption prompt).
+"""
+
+from spyglass_engine.concepts import aggregate_discoveries, phrase_concepts
+
+CATS = [
+    "Two tabby cats",
+    "side-by-side on a bright pink couch",
+    "The cat on the left",
+    "head resting near a white remote",
+    "its striped tail",
+    "The second cat on the right",
+    "sleeping, with its striped tail",
+    "curled up and its front paws",
+    "A second white remote",
+    "vibrant pink fabric of the couch",
+    "part of a larger red couch",
+]
+
+KITCHEN = [
+    "clean, well-lit kitchen and dining area",
+    "a dark brown wooden table",
+    "holds a black bowl",
+    "filled with bright oranges",
+    "a bunch of bananas",
+    "is equipped with a white stove",
+    "a matching white refrigerator",
+    "Numerous wooden cabinets",
+]
+
+CHEF = [
+    "a chef with curly hair",
+    "a black apron",
+    "a brown leather strap",
+    "near a large black stove top",
+    "where a black pot",
+    "a black, cylindrical pot",
+    "a wooden table",
+    "ingredients, including a large, uncooked pie",
+    "a bowl of food",
+    "a piece of dough",
+    "A dark brown, cylindrical can",
+    "a person's hand",
+    "numerous hanging pots and pans",
+    "a vintage-style pendant lamp",
+    "a black, freestanding oven",
+    "a dark brown, rectangular wooden table",
+]
+
+
+def names(frames):
+    return [c.name for c in aggregate_discoveries(frames)]
+
+
+def test_cats_frame():
+    assert set(names([CATS])) == {"cat", "couch", "remote"}
+
+
+def test_kitchen_frame():
+    assert set(names([KITCHEN])) == {
+        "kitchen", "table", "bowl", "orange", "banana", "stove",
+        "refrigerator", "cabinet",
+    }
+
+
+def test_chef_frame():
+    assert set(names([CHEF])) == {
+        "chef", "apron", "strap", "stove", "pot", "table", "pie", "bowl",
+        "dough", "can", "hand", "pan", "lamp", "oven",
+    }
+
+
+def test_parts_and_attributes_are_dropped():
+    assert phrase_concepts("its striped tail") == []
+    assert phrase_concepts("curled up and its front paws") == []
+    assert phrase_concepts("sleeping, with its striped tail") == []
+
+
+def test_frequency_ranks_and_counts_frames_not_phrases():
+    concepts = aggregate_discoveries([CATS, KITCHEN, CHEF])
+    by_name = {c.name: c for c in concepts}
+    # table and bowl appear in two frames each; cat is mentioned four
+    # times but in one frame, so it must not outrank them.
+    assert by_name["table"].frames_seen == 2
+    assert by_name["bowl"].frames_seen == 2
+    assert by_name["cat"].frames_seen == 1
+    assert concepts[0].frames_seen == 2
+    assert by_name["cat"].example_phrases  # evidence is kept for the caller
+
+
+def test_two_objects_in_one_phrase():
+    assert phrase_concepts("numerous hanging pots and pans") == ["pot", "pan"]
