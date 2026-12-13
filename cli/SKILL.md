@@ -23,25 +23,32 @@ Object names are short noun phrases (`hand`, `screwdriver`, `red car`). If the c
 them, use them. Only if nothing in the project or conversation says what to label, propose the
 most plausible set from the media names and confirm that one point; never present a form.
 
-Format: the project's existing format wins over any default — `yolo-seg` if it trains YOLO
-segmentation, `yolo` for detection-only, `coco` for a COCO project or when nothing exists yet.
+Format: Spyglass exports only `coco`, `yolo` and `yolo-seg`. Within those, the project's
+existing format wins over any default — `yolo-seg` if it trains YOLO segmentation, `yolo` for
+detection-only, `coco` for a COCO project or when nothing exists yet. If the project uses
+another format (Pascal VOC, for example), say so plainly and only present an annotate plan
+when there is a viable conversion from one of the supported formats.
 Frames: enough for diversity, not every frame — about 1 frame per second of video at most,
 fewer for static scenes; `--dedup 2` drops near-identical frames.
 
 One job takes at most 10 object names. Count the classes before estimating: if the project
 has more, use a subset only when the project or the request delimits one. If the user needs
 every class, say the limit plainly and propose batches only with a plan to merge the
-annotations afterwards without losing classes or renumbering their IDs.
+annotations afterwards without losing classes or renumbering their IDs. Either way, exported
+class IDs follow the order of `--objects`, not the project's IDs: before merging any output
+into an existing dataset — one batch or several — check the exported class map and remap the
+labels to the project's IDs, then verify the IDs in the final dataset.
 
 ## 2. Check access, then estimate
 
 `spyglass whoami --json`. Exit 3 means not logged in: ask the user for their invite link and run
 `spyglass join "<link>"`. Without a link they cannot use Spyglass; do not invent one.
 
-`spyglass estimate <input> --objects "a,b" --frames <frame-cap> --json` uploads nothing and
+`spyglass estimate <input> --objects "a,b" --format <project-format> --frames <frame-cap> --json` uploads nothing and
 returns the most credits the job can use. Run it before talking about cost, so the number you
 present is real. Whatever sampling you choose here — `--frames`, and `--interval` or `--dedup`
-when you use them — repeat exactly in the annotate command; the CLI defaults differ per run.
+when you use them, and the `--format` — repeat exactly in the annotate command; the CLI
+defaults differ per run, and an estimate without the format does not validate it.
 
 ## 3. Ask once, about budget
 
