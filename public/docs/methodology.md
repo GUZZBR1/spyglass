@@ -14,7 +14,7 @@ Choose a folder of media and do not change it between runs. Record:
 ## Run the job
 
 ```bash
-spyglass annotate ./bench-input --objects "hand,screwdriver" --frames 200 --format yolo-seg --max-credits 200 --output ./bench-run-1 --json > run-1.json
+spyglass annotate ./bench-input --objects "hand,screwdriver" --frames 200 --format yolo-seg --max-cost 0.50 --output ./bench-run-1 --json > run-1.json
 ```
 
 Use a new `--output` folder for every run. A non-empty folder is rejected, and a repeated `annotate` resumes the same job.
@@ -28,7 +28,7 @@ From `report.json`, record:
 - `device`.
 - `failures` and `images_without_detections`.
 
-The credits used are in the `used` field of the job. One credit is one image.
+The dollars used are in the `used_usd` field of the job (`used_micro` for exact microdollars).
 
 ## Repeat the run
 

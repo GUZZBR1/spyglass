@@ -5,7 +5,7 @@ Annotate images and videos by naming what to find. Private beta, by invitation, 
 | Folder | What it is | Runs on |
 |---|---|---|
 | `src/` | Landing page (Next.js) | Vercel |
-| `api/` | Accounts, credits, jobs, invite links, `/admin` | Cloudflare Workers, D1, R2 |
+| `api/` | Accounts, balance, jobs, invite links, `/admin` | Cloudflare Workers, D1, R2 |
 | `engine/` | Frame selection, SAM 3, dataset export | Modal (GPU) |
 | `cli/` | The `spyglass` command and the agent skill | The user's machine |
 

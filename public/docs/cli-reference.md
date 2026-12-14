@@ -25,7 +25,7 @@ spyglass <command> [options]
 | `join <link>` | Signs this machine in with an invite link. |
 | `login` | Signs in through the browser. Prints a URL and a code. |
 | `whoami` | Prints the account email. |
-| `credits` | Prints the balance and the recent ledger entries. |
+| `balance` | Prints the dollar balance and the recent ledger entries. |
 | `logout` | Revokes the token and deletes the saved config. |
 | `limits` | Prints the balance and the active jobs. |
 | `doctor` | Checks the version, the API and the login. |
@@ -34,7 +34,7 @@ spyglass <command> [options]
 
 | Command | Does |
 |---|---|
-| `estimate <input>` | Prints the most credits a job can use. Uploads nothing. |
+| `estimate <input>` | Prints the most dollars a job can cost. Uploads nothing. |
 | `annotate <input>` | Uploads, runs the job, and downloads the dataset. |
 | `jobs` | Lists the 20 most recent jobs. |
 | `status <job>` | Prints the state of a job. |
@@ -55,7 +55,7 @@ spyglass <command> [options]
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--max-credits <n>` | Required | The job never uses more than this. |
+| `--max-cost <dollars>` | Required | The job never costs more than this many dollars. |
 | `--output <dir>` | `./dataset` | Where to write the dataset. The folder must be empty or missing. |
 | `--no-wait` | Off | Print the job ID and return at once. |
 
@@ -77,14 +77,14 @@ An error carries `code`, `message`, and often a `hint` and the `next` command to
 | `1` | The job or the request failed. With `annotate`, some inputs failed; see `report.json`. |
 | `2` | Bad usage: a missing option, an invalid value, a request the API rejects as invalid, or a folder that is not empty. |
 | `3` | Not signed in, or the login expired. |
-| `4` | Over budget, or not enough credits. |
+| `4` | Over budget, or balance too low. |
 | `5` | The job is still running. Check it later with `status`. |
 
 ## Examples
 
 ```bash
 spyglass estimate ./clips --objects "person" --frames 200 --json
-spyglass annotate ./clips --objects "person" --frames 200 --max-credits 200 --format yolo
+spyglass annotate ./clips --objects "person" --frames 200 --max-cost 0.50 --format yolo
 spyglass jobs
 spyglass download job_4f1c9a --output ./dataset-copy
 ```
