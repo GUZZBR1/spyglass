@@ -1,6 +1,7 @@
 """The model is faked here on purpose: these tests cover everything around it."""
 
 import json
+import re
 import subprocess
 
 import numpy as np
@@ -11,6 +12,23 @@ from pycocotools.coco import COCO
 
 from spyglass_engine import frames
 from spyglass_engine.pipeline import annotate
+
+
+def _ffmpeg_major():
+    """Major version of the ffmpeg on PATH, or None when it cannot be told."""
+    try:
+        banner = subprocess.run(["ffmpeg", "-version"], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    match = re.search(r"ffmpeg version (?:n)?(\d+)\.", banner)
+    return int(match.group(1)) if match else None
+
+
+# The held-frame fixtures are built with the setts bitstream filter, which only
+# exists in ffmpeg 5+. On an older toolchain the fixture itself cannot be built,
+# so skip instead of failing: the failure would say nothing about the engine.
+needs_setts = pytest.mark.skipif(
+    (_ffmpeg_major() or 0) < 5, reason="fixture needs the setts bitstream filter (ffmpeg 5+)")
 
 
 def fake(image, concepts):
@@ -288,6 +306,7 @@ def test_every_frame_of_a_short_video_can_be_sampled(tmp_path):
         assert failures == [] and [number_of(path) for path, *_ in selected] == list(range(60))
 
 
+@needs_setts
 @pytest.mark.parametrize("name", ["held.mp4", "held.mkv", "held.webm"])
 def test_a_last_frame_held_on_screen_is_sampled(tmp_path, name):
     # Sixty frames in two seconds, then one that stays for a whole second.
@@ -301,6 +320,7 @@ def test_a_last_frame_held_on_screen_is_sampled(tmp_path, name):
         assert failures == [] and [number_of(path) for path, *_ in selected] == [15, 45, 60]
 
 
+@needs_setts
 @pytest.mark.parametrize("budget, interval", [(100, None), (50, None), (100, 0.05)])
 def test_a_held_frame_is_exported_once(tmp_path, budget, interval):
     # Sixty frames in two seconds, then one that stays for a whole second: many samples land on it.
