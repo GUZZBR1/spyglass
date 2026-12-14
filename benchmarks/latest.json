@@ -50,6 +50,47 @@
    "source": "results/2026-12-13-annotate-prefetch-ab.json",
    "workload": "30 COCO val2017 images, 10 concepts, same container, two rounds"
   },
+  "annotate_e2e_prefetch_ab_and_profile": {
+   "code": "PR #32 branch arena/8f674697-spyglass (7da65ee) + PR #36 bench/annotate-e2e-profile",
+   "environment": {
+    "provider": "modal",
+    "gpu": "NVIDIA L4",
+    "cpu": 8,
+    "model": "SAM 3 (official, bf16)",
+    "peak_vram_gb": 5.38
+   },
+   "measured": "2026-12-14",
+   "metrics": {
+    "load_seconds": 26.82,
+    "selection_seconds": 2.71,
+    "prefetch_0_total_seconds": [
+     147.45,
+     146.64
+    ],
+    "prefetch_default_total_seconds": 144.59,
+    "prefetch_default_depth": 24,
+    "prefetch_saving_seconds_vs_0_mean": 2.46,
+    "inference_seconds_per_500_frames": 142.4,
+    "stage_seconds_per_500_frames_2_concepts": {
+     "image_tower": 81.5,
+     "grounding_head": 58.5,
+     "text_encode_cached": 0.012,
+     "other_inference": 2.4
+    },
+    "stage_share_of_inference": {
+     "image_tower": 0.57,
+     "grounding_head": 0.41,
+     "other": 0.02
+    },
+    "annotations_equal": true,
+    "objects": 0,
+    "cost_usd_estimate": 0.156,
+    "cost_basis": "Modal list prices Dec 2026: L4 USD 0.000206/s plus 8 CPU cores at USD 0.0000131/core/s over 500.6 billed seconds (load+generation+selection+3 arms+30 s scaledown); memory not included; estimate, not an invoice"
+   },
+   "source": "results/2026-12-14-annotate-e2e-prefetch-ab.json",
+   "workload": "500 frames sampled from synthetic 60 s 720p30 testsrc2 video, 2 concepts (hand, screwdriver), arms SPYGLASS_PREFETCH=0/default/0 on same selected frames, one container",
+   "caveats": "Synthetic video with zero detections: arms comparable to each other, totals NOT comparable to the 178 s job (600 s video), and annotation equality is trivial at 0 objects. Prefetch saving is small here because selection already extracted the frames; outside-inference time is what prefetch overlaps. Code fixes after recording (2026-12-14, not re-run): text_encode_calls originally counted cache lookups (1000/arm) rather than encodes (0 after warmup; stage time ~0 either way, tower/head split unaffected), the cost estimate excluded the 16-frame warmup from billed seconds, and the Modal wrapper could overwrite an existing result file (now refused before the remote call and written exclusively)."
+  },
   "concept_discovery_samtok": {
    "caveats": "Caption phrases are not clean classes (normalization required, PR #6). Mask count unreliable: 101 masks for 8 phrases on one image; masks are not used.",
    "environment": {
@@ -116,46 +157,161 @@
    },
    "caveats": "Small sample (50 images); prompts are GT categories, so this measures labeling given correct concepts, not end-to-end auto. Discovery concept P/R in result file; exact-string vs COCO categories understates it."
   },
-  "annotate_e2e_prefetch_ab_and_profile": {
-   "code": "PR #32 branch arena/8f674697-spyglass (7da65ee) + PR #36 bench/annotate-e2e-profile",
-   "environment": {
-    "provider": "modal",
-    "gpu": "NVIDIA L4",
-    "cpu": 8,
-    "model": "SAM 3 (official, bf16)",
-    "peak_vram_gb": 5.38
-   },
-   "measured": "2026-12-14",
+  "annotate_quality_verification": {
+   "measured": "2026-12-13",
+   "source": "results/2026-12-13-clef-verification.json",
+   "workload": "COCO val2017 sample, 50 images seed 42, GT prompts, collection threshold 0.1, Clef-2 verifies score<0.8",
    "metrics": {
-    "load_seconds": 26.82,
-    "selection_seconds": 2.71,
-    "prefetch_0_total_seconds": [
-     147.45,
-     146.64
-    ],
-    "prefetch_default_total_seconds": 144.59,
-    "prefetch_default_depth": 24,
-    "prefetch_saving_seconds_vs_0_mean": 2.46,
-    "inference_seconds_per_500_frames": 142.4,
-    "stage_seconds_per_500_frames_2_concepts": {
-     "image_tower": 81.5,
-     "grounding_head": 58.5,
-     "text_encode_cached": 0.012,
-     "other_inference": 2.4
-    },
-    "stage_share_of_inference": {
-     "image_tower": 0.57,
-     "grounding_head": 0.41,
-     "other": 0.02
-    },
-    "annotations_equal": true,
-    "objects": 0,
-    "cost_usd_estimate": 0.156,
-    "cost_basis": "Modal list prices Dec 2026: L4 USD 0.000206/s plus 8 CPU cores at USD 0.0000131/core/s over 500.6 billed seconds (load+generation+selection+3 arms+30 s scaledown); memory not included; estimate, not an invoice"
+    "sam3_alone_best_review_minutes_per_50_images": 48.6,
+    "sam3_alone_best_review_threshold": 0.4,
+    "sam3_alone_best_f1": 0.7359,
+    "sam3_alone_best_f1_threshold": 0.65,
+    "clef_presence_fp_rejection_rate": 0.2319,
+    "clef_mask_fp_rejection_rate": 0.2595,
+    "clef_tp_retention_rate": 0.9549
    },
-   "source": "results/2026-12-14-annotate-e2e-prefetch-ab.json",
-   "workload": "500 frames sampled from synthetic 60 s 720p30 testsrc2 video, 2 concepts (hand, screwdriver), arms SPYGLASS_PREFETCH=0/default/0 on same selected frames, one container",
-   "caveats": "Synthetic video with zero detections: arms comparable to each other, totals NOT comparable to the 178 s job (600 s video), and annotation equality is trivial at 0 objects. Prefetch saving is small here because selection already extracted the frames; outside-inference time is what prefetch overlaps."
+   "caveats": "Negative result: Clef-2 crop verification (presence or mask-overlay) does not beat SAM 3 alone at its best threshold on review minutes or F1 at the pre-declared operating point. Do not claim verification gains from this design. Code fixes after recording (2026-12-14, not re-run): offline arms now use the processor's strict > threshold on unrounded scores (was >= on 4-decimal scores; exact-equality cases only), and Clef crops near image borders now shift inside to keep the 96 px minimum (border candidates originally got clipped, smaller crops)."
+  },
+  "hero_day_cycle": {
+   "measured": "2026-12-14",
+   "code": "ae136fcb9eb0529f5a176fe49e384fe185421836",
+   "environment": {
+    "provider": "local",
+    "gpu": null,
+    "cpu": 16,
+    "browser": "Chrome Headless Shell 159.0.8154.6, software rendering, WSL2"
+   },
+   "workload": "landing hero, next build + next start, 8 s window, median of 3",
+   "metrics": {
+    "desktop_1440": {
+     "fps": 60.1,
+     "main_thread_busy_percent": 21.2,
+     "busy_runs": [
+      21.2,
+      21.2,
+      21.1
+     ]
+    },
+    "mobile_390_emulated_cpu4x": {
+     "fps": 60.1,
+     "main_thread_busy_percent": 31.9,
+     "busy_runs": [
+      33.6,
+      31.9,
+      31.5
+     ]
+    },
+    "baseline_main": {
+     "code": "782d6c09a4ca3167dc6691e3aa67e971a92d63b6",
+     "desktop_1440": {
+      "fps": 60.1,
+      "main_thread_busy_percent": 17.0,
+      "busy_runs": [
+       17.6,
+       17.0,
+       16.1
+      ]
+     },
+     "mobile_390_emulated_cpu4x": {
+      "fps": 60.0,
+      "main_thread_busy_percent": 27.3,
+      "busy_runs": [
+       27.3,
+       27.9,
+       25.3
+      ]
+     }
+    }
+   },
+   "caveats": "Median of 3 runs, 8 s window each. mobile_390_emulated_cpu4x is emulation (390x844, touch, DPR 3, CPU throttled 4x), not a real device: none was available. Software rendering; not a GPU browser.",
+   "source": "results/2026-12-14-hero-day-cycle.json"
+  },
+  "lighthouse_scene": {
+   "measured": "2026-12-14",
+   "code": "ae136fcb9eb0529f5a176fe49e384fe185421836",
+   "environment": {
+    "provider": "local",
+    "gpu": null,
+    "cpu": 16,
+    "browser": "Chrome Headless Shell 159.0.8154.6, software rendering, WSL2"
+   },
+   "workload": "landing final section on screen, next build + next start, 8 s window, median of 3",
+   "metrics": {
+    "desktop_1440": {
+     "fps": 60.0,
+     "main_thread_busy_percent": 9.5,
+     "busy_runs": [
+      9.6,
+      9.5,
+      9.4
+     ]
+    },
+    "mobile_390_emulated_cpu4x": {
+     "fps": 60.0,
+     "main_thread_busy_percent": 17.8,
+     "busy_runs": [
+      17.8,
+      18.0,
+      16.2
+     ]
+    },
+    "baseline_main": {
+     "code": "782d6c09a4ca3167dc6691e3aa67e971a92d63b6",
+     "desktop_1440": {
+      "fps": 60.0,
+      "main_thread_busy_percent": 4.0,
+      "busy_runs": [
+       4.0,
+       4.0,
+       3.4
+      ]
+     },
+     "mobile_390_emulated_cpu4x": {
+      "fps": 60.1,
+      "main_thread_busy_percent": 12.0,
+      "busy_runs": [
+       12.0,
+       13.1,
+       11.5
+      ]
+     }
+    }
+   },
+   "caveats": "Median of 3 runs, 8 s window each. mobile_390_emulated_cpu4x is emulation (390x844, touch, DPR 3, CPU throttled 4x), not a real device: none was available. Software rendering; not a GPU browser.",
+   "source": "results/2026-12-14-lighthouse-scene.json"
+  },
+  "invite_scene": {
+   "measured": "2026-12-14",
+   "code": "ae136fcb9eb0529f5a176fe49e384fe185421836",
+   "environment": {
+    "provider": "local",
+    "gpu": null,
+    "cpu": 16,
+    "browser": "Chrome Headless Shell 159.0.8154.6, software rendering, WSL2"
+   },
+   "workload": "invite page (/join) from local wrangler dev, falling blocks running, 8 s window, median of 3",
+   "metrics": {
+    "desktop_1440": {
+     "fps": 60.1,
+     "main_thread_busy_percent": 4.8,
+     "busy_runs": [
+      4.3,
+      4.8,
+      5.5
+     ]
+    },
+    "mobile_390_emulated_cpu4x": {
+     "fps": 60.0,
+     "main_thread_busy_percent": 10.6,
+     "busy_runs": [
+      11.0,
+      10.2,
+      10.6
+     ]
+    }
+   },
+   "caveats": "Median of 3 runs, 8 s window each. mobile_390_emulated_cpu4x is emulation (390x844, touch, DPR 3, CPU throttled 4x), not a real device: none was available. Software rendering; not a GPU browser.",
+   "source": "results/2026-12-14-invite-scene.json"
   },
   "torch_compile_ab": {
    "code": "perf/torch-compile-guarded stacked on PR #36; SPYGLASS_COMPILE=1, GuardedCompile fallback, image tower only",
