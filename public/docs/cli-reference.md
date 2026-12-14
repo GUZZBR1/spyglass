@@ -59,7 +59,7 @@ spyglass <command> [options]
 |---|---|---|
 | `--max-credits <n>` | Required | The job never uses more than this. |
 | `--output <dir>` | `./dataset` | Where to write the dataset. The folder must be empty or missing. |
-| `--no-wait` | Off | Print the job ID and return at once. |
+| `--no-wait` | Off | Submit the job and return at once: the job ID in human mode, the full job object in JSON mode. With `--objects auto`, discovery still runs first, and the object also has `discovered_objects`. |
 
 ## Options for `download`
 
@@ -79,7 +79,7 @@ spyglass discover ./video.mp4 --frames 10 --max-credits 100
 |---|---|---|
 | `--frames <n>` | `20` | Frames to sample, 1 to 20. Each sampled frame costs 10 credits. |
 | `--max-credits <n>` | Required | The job never uses more than this. |
-| `--no-wait` | Off | Print the job and return at once, without the concepts. |
+| `--no-wait` | Off | Submit the job and return at once: the job ID in human mode, the full job object in JSON mode, without the concepts. |
 
 If the input includes a video, the job reserves 10 credits times `--frames`, so `--max-credits` must cover that. For still images only, it reserves 10 credits times the smaller of `--frames` and the number of images. You are charged for the frames actually sampled, and the rest of the reservation is released.
 
@@ -143,7 +143,7 @@ With `--objects auto`, the estimate covers both steps:
 
 `annotate` waits for the job, downloads the dataset, and prints the job with these fields added: `output` (the absolute path of the dataset folder), `credits_used` (the `used` value of the annotation job), and `elapsed_seconds` (whole seconds for the command). With `--objects auto` it also has `discovered_objects`, the names that were labeled. Discovery credits are not in `credits_used`; they appear in the `discovered` event below.
 
-The job fields are `id`, `state`, `reserved`, `used`, `error`, `config`, `report`, `created_at` and `updated_at`. The times are Unix seconds. `report` is the report.json object described in [Dataset generation](/docs/dataset-generation). With `--no-wait`, the job is printed when it is created, with `used` and `report` still null.
+The job fields are `id`, `state`, `reserved`, `used`, `error`, `config`, `report`, `created_at` and `updated_at`. The times are Unix seconds. `report` is the report.json object described in [Dataset generation](/docs/dataset-generation). With `--no-wait` in JSON mode, the job is printed when it is created, with `used` and `report` still null.
 
 Example values for `spyglass annotate ./clip.mp4 --objects auto --discover-frames 5 --frames 3 --max-credits 100`:
 

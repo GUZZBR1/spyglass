@@ -376,7 +376,7 @@ program.command("discover")
   .argument("<input>", INPUT)
   .option("--frames <n>", "frames to look at, 1 to 20, at 10 credits each", integer, 20)
   .requiredOption("--max-credits <n>", "your credit cap, required; you are never charged above it", integer)
-  .option("--no-wait", "return the job id without waiting")
+  .option("--no-wait", "submit the job and return at once: the job ID in human mode, the full job object in JSON mode")
   .action(async (input, o: { frames: number; maxCredits: number; wait: boolean }) => {
     const files = await collect(input);
     const config = discoverSettings(files, o.frames);
@@ -395,7 +395,7 @@ program.command("discover")
 annotation(program.command("annotate"))
   .requiredOption("--max-credits <n>", "your credit cap, required, discovery included; you are never charged above it", integer)
   .option("--output <dir>", "where to put the dataset", "./dataset")
-  .option("--no-wait", "return the job id without waiting (discovery still runs first for --objects auto)")
+  .option("--no-wait", "submit the job and return at once: the job ID in human mode, the full job object in JSON mode (with --objects auto, discovery runs first and the object also has discovered_objects)")
   .action(async (input, o: Options) => {
     const started = Date.now();
     if ((await readdir(o.output).catch(() => [])).length) throw new CliError(`Output directory is not empty: ${o.output}`, 2, "output_not_empty");

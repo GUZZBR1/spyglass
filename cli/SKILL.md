@@ -21,10 +21,11 @@ with numbers attached.
 
 Object names are short noun phrases (`hand`, `screwdriver`, `red car`). If the context names
 them, use them. If nothing in the project or conversation says what to label, do not ask:
-discovery names them. `spyglass discover <input> --max-credits <approved-max> --json` captions up
-to 20 sampled frames (10 credits each) and returns concepts with categories and frame counts;
-`spyglass annotate <input> --objects auto ...` runs discovery and then labels the top concepts
-within the same `--max-credits`. Standalone `discover` is a paid job: run it only after budget approval. For a dataset, prefer `annotate --objects auto` with a single cap. Pick from the discovered list yourself; never present a form.
+discovery names them. Discovery captions up to 20 sampled frames (10 credits each) and returns
+concepts with categories and frame counts. For a dataset, prefer `annotate --objects auto` with a
+single `--max-credits` cap: it runs discovery, then labels the top concepts within that cap.
+Standalone `discover` is a paid job that runs only after budget approval. Pick from the
+discovered list yourself; never present a form.
 
 Format: spyglass exports only `coco`, `yolo` and `yolo-seg`. Within those, the project's
 existing format wins over any default — `yolo-seg` if it trains YOLO segmentation, `yolo` for
@@ -61,6 +62,13 @@ maximum credits from the estimate, and where the dataset will land. Their yes co
 upload and that spend. Pass that maximum as `--max-credits <approved-max>`; never raise it on
 your own. A previous approval covers only the files and plan it named: if this job uploads
 different or additional files, ask again, even when the budget was already approved.
+
+### Discovery only
+
+If the user approved only discovery, run it alone. It makes no dataset. Use its concepts as the
+object names in section 2.
+
+`spyglass discover <input> --max-credits <approved-max> --json`
 
 ## 4. Annotate
 

@@ -21,15 +21,15 @@ export function DocsNavList({ pages, current }: { pages: Item[]; current?: strin
   return (
     <nav className="docs-nav" aria-label="Documentation">
       {[...new Set(pages.map((page) => page.group))].map((group) => {
-        const collapsible = COLLAPSIBLE.has(group);
-        const forced = group === currentGroup;
-        const open = !collapsible || forced || opened.has(group);
+        // The current page's group cannot close, so its title is plain text, not a button that does nothing.
+        const collapsible = COLLAPSIBLE.has(group) && group !== currentGroup;
+        const open = !collapsible || opened.has(group);
         const id = `docs-group-${group.toLowerCase().replace(/\W+/g, "-")}`;
         return (
           <div key={group} className="docs-group">
             <p className="docs-group-title">
               {collapsible ? (
-                <button type="button" className="docs-group-toggle" aria-expanded={open} aria-controls={id} aria-disabled={forced || undefined} onClick={() => !forced && toggle(group)}>
+                <button type="button" className="docs-group-toggle" aria-expanded={open} aria-controls={id} onClick={() => toggle(group)}>
                   {group}
                   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
                     <path d="m9 6 6 6-6 6" />

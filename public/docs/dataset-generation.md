@@ -14,7 +14,7 @@ COCO:
 dataset/
 ├── annotations.json
 ├── images/
-│   ├── 000001.jpg
+│   ├── 000000.jpg
 │   └── …
 ├── manifest.json
 └── report.json
@@ -26,16 +26,16 @@ YOLO and YOLO-seg:
 dataset/
 ├── data.yaml
 ├── images/
-│   ├── 000001.jpg
+│   ├── 000000.jpg
 │   └── …
 ├── labels/
-│   ├── 000001.txt
+│   ├── 000000.txt
 │   └── …
 ├── manifest.json
 └── report.json
 ```
 
-Images are numbered in the order they were selected, starting at `000001`. A label file has the same name as its image.
+Images are numbered by their position in the selection, starting at `000000`. If a selected frame fails, its number is skipped, so the folder has gaps, and the failure is listed in `failures` in `report.json`. A label file has the same name as its image.
 
 ## Files
 

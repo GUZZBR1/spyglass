@@ -46,7 +46,7 @@ spyglass cancel job_9b03e2
 
 ## Run without waiting
 
-`--no-wait` returns the job ID at once. Check it later:
+`--no-wait` submits the job and returns at once: the job ID in human mode, the full job object in JSON mode. Check it later:
 
 ```bash
 spyglass annotate ./footage --objects "hand" --max-credits 500 --no-wait

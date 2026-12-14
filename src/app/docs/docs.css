@@ -203,9 +203,8 @@
 .docs-group-title { margin-bottom: 8px; color: color-mix(in srgb, var(--d-text) 80%, var(--d-muted)); font-size: 13px; font-weight: 600; letter-spacing: 0.02em; }
 .docs-nav ul { display: grid; gap: 4px; }
 .docs-nav ul[hidden] { display: none; }
-.docs-group-toggle { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 0; border: none; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-align: left; cursor: pointer; }
-.docs-group-toggle[aria-disabled="true"] { cursor: default; }
-.docs-group-toggle:focus-visible { outline: 2px solid var(--d-accent); outline-offset: 3px; border-radius: 2px; }
+.docs-group-toggle { display: flex; align-items: center; justify-content: space-between; width: calc(100% + 4px); margin-left: -4px; padding: 0 4px; border: none; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-align: left; cursor: pointer; }
+.docs-group-toggle:focus-visible { outline: 2px solid var(--d-accent); outline-offset: -2px; border-radius: 4px; }
 .docs-group-toggle svg { transition: transform 0.15s; }
 .docs-group-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
 .docs-nav a { display: block; padding: 4px 10px; margin-left: -10px; border-radius: 6px; color: var(--d-text); text-decoration: none; border-left: 2px solid transparent; }
