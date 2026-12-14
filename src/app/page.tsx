@@ -8,6 +8,7 @@ import { CopyButton } from "@/components/copy-button";
 import { CostEstimator } from "@/components/cost-estimator";
 import { OutputExplorer } from "@/components/output-explorer";
 import { HeroScene } from "@/components/hero-scene";
+import { InstallTabs } from "@/components/install-tabs";
 import { Opening } from "@/components/opening";
 import { ShoreScene } from "@/components/shore-scene";
 import { SiteFooter } from "@/components/site-footer";
@@ -19,16 +20,15 @@ const CONTACT = process.env.NEXT_PUBLIC_CONTACT_EMAIL ?? "";
 const MAILTO = `mailto:${CONTACT}?subject=${encodeURIComponent("Spyglass beta access")}&body=${encodeURIComponent("Name:\nOrganization:\nWhat do you want to annotate?\n")}`;
 
 const AGENT_PROMPT = "Read https://spyglass-roan.vercel.app/skill.md and help me set up Spyglass.";
-const COMMAND = 'spyglass annotate ./video.mp4 --objects "hand" --max-credits 100';
 const LD = {
   "@context": "https://schema.org", "@type": "SoftwareApplication", name: "Spyglass", url: "https://spyglass-roan.vercel.app",
   applicationCategory: "DeveloperApplication", operatingSystem: "Linux, macOS, Windows",
-  description: "Turn images and video into labeled computer vision datasets by naming what to find. Private beta.",
+  description: "Turn any video into a labeled computer vision dataset. Spyglass discovers the objects, then labels them. Built for AI agents. Private beta.",
 };
 
 const STEPS: { step: Step; title: string; text: string }[] = [
   { step: "record", title: "Point it at your footage", text: "Images, a folder or hours of video, as they are." },
-  { step: "structure", title: "Say what to find", text: "Name up to ten things in plain words. Frames are sampled across the whole video." },
+  { step: "structure", title: "No need to name anything", text: "Spyglass discovers what is in the footage, then labels it. Or name up to ten things yourself." },
   { step: "review", title: "Check and train", text: "SAM 3 proposes boxes and masks. Review them, then train." },
 ];
 
@@ -63,12 +63,9 @@ export default function Home() {
                 </a>
               </nav>
             </header>
-            <h1>Name what to find. Get a labeled dataset.</h1>
-            <p>Spyglass turns your images and video into boxes and masks in COCO or YOLO. You run it from a terminal, or your agent does.</p>
-            <div className="command">
-              <code>$ {COMMAND}</code>
-              <CopyButton text={COMMAND} label="Copy" />
-            </div>
+            <h1>Turn any video into a dataset.</h1>
+            <p>Spyglass discovers the objects in your footage and labels them: boxes and masks in COCO or YOLO. No need to name anything. Your agent runs it.</p>
+            <InstallTabs />
             <a className="hero-cta" href="#demo">
               Request access ▷
             </a>
@@ -98,8 +95,8 @@ export default function Home() {
             <CopyButton text={AGENT_PROMPT} />
           </p>
           <pre>
-            <code>{`$ spyglass annotate ./video.mp4 --objects "hand,screwdriver" \\
-    --frames 200 --format yolo-seg --max-credits 200`}</code>
+            <code>{`$ spyglass annotate ./video.mp4 --objects auto \\
+    --frames 200 --format yolo-seg --max-credits 400`}</code>
           </pre>
           <p>
             <Link href="/docs/cli-reference">Commands</Link> · <a href="/skill.md">Agent skill</a> ·{" "}
