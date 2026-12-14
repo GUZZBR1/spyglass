@@ -87,7 +87,8 @@ def main(frames: int = 500, concepts: str = "hand,screwdriver", out: str = ""):
     try:
         write_record_exclusive(out, record)
     except FileExistsError:
+        print(json.dumps(record, indent=2), flush=True)
         raise SystemExit(
             f"{out} appeared during the run; refusing to overwrite it — "
-            "the record is printed below, save it under a unique name")
+            "the record was printed to stdout, save it under a unique name")
     print(json.dumps(record, indent=2))
