@@ -28,6 +28,7 @@ export const PRICING = {
 export const videoFramesMicro = (frames: number) => Math.ceil((frames * 5000) / 3);
 export const imagesMicro = (images: number) => images * PRICING.image_micro;
 export const usd = (micro: number) => micro / 1_000_000;
-/** Display form: $20.00, $0.25, $0.0017 for sub-cent job costs. */
+/** Display form: $20.00, $0.25, $0.012. Never rounded: a quoted cost must
+ *  still cover the job when sent back as the maximum. */
 export const dollars = (micro: number) =>
-  `$${usd(micro).toFixed(Math.abs(micro) >= 10_000 || micro === 0 ? 2 : 4)}`;
+  `$${usd(micro).toFixed(6).replace(/(\.\d{2,}?)0+$/, "$1")}`;

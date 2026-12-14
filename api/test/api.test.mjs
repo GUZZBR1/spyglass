@@ -654,6 +654,50 @@ test("included discovery is refunded only by a completed linked annotate", async
   assert.equal(again.status, 409, "one discovery earns one refund");
 });
 
+const includedDiscovery = async (token, key) => {
+  const { data: job } = await call("/v1/jobs", { method: "POST", token,
+    json: { kind: "discover", included: true, files: [{ name: "a.jpg", size: 3 }], max_cost_micro: 250_000 },
+    headers: { "idempotency-key": key } });
+  await upload(token, job.id);
+  await start(token, job.id);
+  await call(`/internal/jobs/${job.id}/done`, { method: "POST", token: lastJob.secret,
+    json: { report: { kind: "discover", sampled_frames: 1, images: 1, concepts: [], failures: [] } } });
+  return job.id;
+};
+
+test("an annotate accepted in time is refunded even if it finishes after the window and the discovery is purged", async () => {
+  const { token } = await account("late-refund", 10_000);
+  const before = await balanceMicro(token);
+  const discovery = await includedDiscovery(token, "late-disc");
+  const { data: annotate } = await create(token, "late-ann", { included_discovery_job: discovery });
+  await upload(token, annotate.id);
+  await start(token, annotate.id);
+  const secret = lastJob.secret;
+  const old = Math.floor(Date.now() / 1000) - 2 * 86400;
+  sql(`UPDATE jobs SET created_at = ${old}, updated_at = ${old} WHERE id = '${discovery}'`);
+  assert.equal((await fetch(`${API}/cdn-cgi/local/scheduled`)).status, 200);
+  assert.equal((await call(`/v1/jobs/${discovery}`, { token })).status, 404, "discovery metadata is purged");
+  await call(`/internal/jobs/${annotate.id}/outputs/images%2F000000.jpg`, { method: "PUT", token: secret, body: "img" });
+  await call(`/internal/jobs/${annotate.id}/done`, { method: "POST", token: secret, json: { report: { images: 1 } } });
+  assert.equal(await balanceMicro(token), before - 2_000);
+});
+
+test("concurrent annotate jobs cannot share a discovery, and a cancelled one frees it", async () => {
+  const { token } = await account("link-race", 10_000);
+  const discovery = await includedDiscovery(token, "race-disc");
+  const before = await balanceMicro(token);
+  const link = { included_discovery_job: discovery };
+  const replies = await Promise.all(["coco", "yolo", "yolo-seg"].map((format) => create(token, `race-${format}`, { ...link, format })));
+  assert.deepEqual(replies.map((r) => r.status).sort(), [201, 409, 409]);
+  assert.ok(replies.filter((r) => r.status === 409).every((r) => r.data.error.code === "discovery_link_used"));
+  assert.equal(await balanceMicro(token), before - 2_000, "the refused requests reserved nothing");
+  const winner = replies.find((r) => r.status === 201).data.id;
+  await cancel(token, winner);
+  const retry = await create(token, "race-retry", link);
+  assert.equal(retry.status, 201, JSON.stringify(retry.data));
+  await cancel(token, retry.data.id);
+});
+
 test("invite in the old credits format is refused, explicit zero grants nothing", async () => {
   const email = `old-format-${run}@example.com`;
   const old = await call("/v1/admin/invites", { method: "POST", token: vars.ADMIN_SECRET,

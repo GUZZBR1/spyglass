@@ -35,7 +35,9 @@ returns `409`; use a new ref with balance_usd 0 to send a new link. Money is
 integer microdollars in the ledger (`src/pricing.ts` is the single source of
 truth: video US$6/hour at 1 FPS charged per produced frame, images US$2/1,000,
 discovery included with annotate up to 20 sampled frames and US$0.25 standalone,
-failed jobs free). Historical ledger rows carry unit='credit' and never enter
+failed jobs free). An included discovery
+is charged like a standalone one and refunded when the one annotate job linked to it completes; the 24-hour
+limit applies when the link is accepted. Historical ledger rows carry unit='credit' and never enter
 a dollar balance (migration 0005). Device-code polling is limited to 60 requests per client IP per minute by default (configurable with
 `DEVICE_POLL_RATE_LIMIT`). Result-file downloads have a separate 5,000-request per-user/minute limit
 (configurable with `RESULT_FILE_RATE_LIMIT`) so large datasets

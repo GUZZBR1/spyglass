@@ -44,7 +44,7 @@ const PROCESSING_LIMIT = 75 * 60; // runner timeout is 60 minutes; allow result 
 const QUEUE_LIMIT = 4 * 3600; // jobs run one at a time, so waiting can be long
 
 type FileSpec = { name: string; size: number };
-type Config = { kind: "annotate" | "discover"; objects: string[]; format: string; frames: number; dedup: number | null; interval: number | null; included?: boolean; images?: number; included_discovery_job?: string };
+type Config = { kind: "annotate" | "discover"; objects: string[]; format: string; frames: number; dedup: number | null; interval: number | null; included?: boolean; images?: number; included_discovery_job?: string; discovery_refund_micro?: number };
 type Job = { id: string; user_id: string; state: string; config: string; files: string; reserved: number; used: number | null; unit: string; error: string | null; report: string | null; callback_hash: string | null; created_at: number; updated_at: number; purged_at: number | null };
 
 class Fail extends Error {
@@ -167,6 +167,7 @@ function producedMicro(config: Config, report: { images: number; produced?: { vi
 async function finish(env: Env, job: Job, state: "completed" | "failed" | "cancelled", used: number, extra: { error?: string; report?: string; units?: number } = {}) {
   const spent = Math.min(job.reserved, Math.max(0, used));
   const at = now();
+  const config = JSON.parse(job.config) as Config;
   const [changed] = await env.DB.batch([
     env.DB.prepare("UPDATE jobs SET state = ?, used = ?, error = ?, report = ?, updated_at = ? WHERE id = ? AND state IN ('uploading','queued','processing')")
       .bind(state, spent, extra.error ?? null, extra.report ?? null, at, job.id),
@@ -176,17 +177,13 @@ async function finish(env: Env, job: Job, state: "completed" | "failed" | "cance
     // never mix in a balance.
     env.DB.prepare("INSERT OR IGNORE INTO ledger (user_id, kind, amount, units, ref, at, unit) SELECT user_id, 'release', reserved - used, 0, id, ?, unit FROM jobs WHERE id = ? AND state IN ('completed','failed','cancelled')").bind(at, job.id),
     env.DB.prepare("INSERT OR IGNORE INTO ledger (user_id, kind, amount, units, ref, at, unit) SELECT user_id, 'capture', 0, ?, id, ?, unit FROM jobs WHERE id = ? AND state IN ('completed','failed','cancelled')").bind(extra.units ?? 0, at, job.id),
-    // Included discovery earns its refund only here: a completed annotate
-    // job linked to a completed included discovery of the same account.
+    // Included discovery earns its refund only here, when the linked annotate
+    // job completes. Eligibility and amount were fixed when the job was
+    // accepted, so neither the 24 hours nor retention can take them back.
     // UNIQUE(ref, kind) makes the refund exactly-once even under retries.
-    ...(state === "completed" && job.unit === "micro_usd" && (JSON.parse(job.config) as Config).included_discovery_job
-      ? [env.DB.prepare(`INSERT OR IGNORE INTO ledger (user_id, kind, amount, units, ref, at, unit)
-          SELECT j.user_id, 'adjustment', ?, 0, 'discovery-refund:' || d.id, ?, 'micro_usd'
-          FROM jobs j JOIN jobs d ON d.id = json_extract(j.config, '$.included_discovery_job')
-          WHERE j.id = ? AND j.state = 'completed' AND d.user_id = j.user_id AND d.state = 'completed'
-            AND d.unit = 'micro_usd' AND json_extract(d.config, '$.kind') = 'discover'
-            AND json_extract(d.config, '$.included') = 1 AND d.created_at > ? - 86400`)
-          .bind(PRICING.discover_standalone_micro, at, job.id, at)]
+    ...(state === "completed" && job.unit === "micro_usd" && config.discovery_refund_micro
+      ? [env.DB.prepare("INSERT OR IGNORE INTO ledger (user_id, kind, amount, units, ref, at, unit) SELECT user_id, 'adjustment', ?, 0, ?, ?, 'micro_usd' FROM jobs WHERE id = ? AND state = 'completed'")
+          .bind(config.discovery_refund_micro, `discovery-refund:${config.included_discovery_job}`, at, job.id)]
       : []),
   ]);
   return changed.meta.changes > 0;
@@ -614,13 +611,7 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
       if (!linked || linked.state !== "completed" || linked.unit !== "micro_usd" ||
           linkedConfig?.kind !== "discover" || !linkedConfig.included || linked.created_at <= now() - 86400)
         throw new Fail(400, "bad_discovery_link", "included_discovery_job must be your completed included discovery from the last 24 hours.");
-      const refunded = await env.DB.prepare("SELECT 1 AS x FROM ledger WHERE ref = ? AND kind = 'adjustment'")
-        .bind(`discovery-refund:${linked.id}`).first();
-      const claimed = await env.DB.prepare(
-        "SELECT 1 AS x FROM jobs WHERE user_id = ? AND json_extract(config, '$.included_discovery_job') = ? AND state IN ('uploading','queued','processing','completed')")
-        .bind(me.id, linked.id).first();
-      if (refunded || claimed)
-        throw new Fail(409, "discovery_link_used", "That discovery already earned its included refund.");
+      config.discovery_refund_micro = linked.used ?? 0;
     }
     if (!Number.isInteger(input.max_cost_micro) || costMicro > input.max_cost_micro!)
       throw new Fail(402, "over_max_cost", `This job can cost ${dollars(costMicro)}, above the authorized maximum.`);
@@ -631,8 +622,15 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     // rows after ~24h, long before the 30-day window closes. A reservation
     // counts its captured units once settled, its reserved units until then.
     const spentSince = "(SELECT COALESCE(SUM(COALESCE((SELECT c.units FROM ledger c WHERE c.ref = r.ref AND c.kind = 'capture'), r.units)), 0) FROM ledger r WHERE r.kind = 'reservation' AND r.unit = 'micro_usd' AND r.at > ?)";
-    // One statement decides: balance, global caps, concurrency and the
-    // attempt sequence cannot be raced past.
+    // A discovery backs one annotate job: a live or completed one holds the
+    // link, and the refund row outlives it. Failed and cancelled jobs free it.
+    const linkTaken = (user: string, link: string, refund: string) =>
+      `(EXISTS (SELECT 1 FROM jobs j WHERE j.user_id = ${user} AND json_extract(j.config, '$.included_discovery_job') = ${link} AND j.state IN ('uploading','queued','processing','completed'))
+        OR EXISTS (SELECT 1 FROM ledger WHERE ref = ${refund} AND kind = 'adjustment'))`;
+    const linkId = config.included_discovery_job ?? null;
+    const refundRef = linkId && `discovery-refund:${linkId}`;
+    // One statement decides: balance, global caps, concurrency, the discovery
+    // link and the attempt sequence cannot be raced past.
     // Included discovery is free, so its abuse bound is a count, not money:
     // at most LIMITS.includedDiscoverPerDay included executions per account
     // per day, checked inside the same atomic reservation statement.
@@ -645,8 +643,8 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
        WHERE (SELECT COALESCE(SUM(amount), 0) FROM ledger WHERE user_id = ?1 AND unit = 'micro_usd') >= ?2
        AND ${spentSince.replace("?", "?5")} + ?14 <= ?6 AND ${spentSince.replace("?", "?7")} + ?14 <= ?8
        AND (SELECT COUNT(*) FROM ledger r WHERE r.user_id = ?1 AND r.kind = 'reservation' AND NOT EXISTS (SELECT 1 FROM ledger c WHERE c.ref = r.ref AND c.kind = 'capture')) < ?9
-       AND NOT ${laterAttempt("?1", "?10", "?11")} ${includedToday}`)
-      .bind(me.id, costMicro, jobId, at, at - 86400, Number(env.DAILY_UNIT_CAP), at - 30 * 86400, Number(env.MONTHLY_UNIT_CAP), LIMITS.activeJobs, seq.base, seq.attempt, at - 86400, includedDiscoverPerDay(env), units);
+       AND NOT ${laterAttempt("?1", "?10", "?11")} AND NOT ${linkTaken("?1", "?15", "?16")} ${includedToday}`)
+      .bind(me.id, costMicro, jobId, at, at - 86400, Number(env.DAILY_UNIT_CAP), at - 30 * 86400, Number(env.MONTHLY_UNIT_CAP), LIMITS.activeJobs, seq.base, seq.attempt, at - 86400, includedDiscoverPerDay(env), units, linkId, refundRef);
     // Both or neither: a batch is one transaction. A repeated key fails the insert and rolls the reservation back.
     const insert = env.DB.prepare(
       `INSERT INTO jobs (id, user_id, request_key, state, config, files, reserved, created_at, updated_at, unit) SELECT ?1, ?2, ?3, 'uploading', ?4, ?5, ?6, ?7, ?7, 'micro_usd' WHERE EXISTS (SELECT 1 FROM ledger WHERE ref = ?1 AND kind = 'reservation') AND NOT ${laterAttempt("?2", "?8", "?9")}`)
@@ -664,6 +662,8 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
       // resume it instead of charging again.
       const later = await attemptJob(env, me.id, key, resumeSequence);
       if (later) return Response.json(view(await reconcile(env, later)));
+      if (linkId && await env.DB.prepare(`SELECT 1 AS x WHERE ${linkTaken("?1", "?2", "?3")}`).bind(me.id, linkId, refundRef).first())
+        throw new Fail(409, "discovery_link_used", "That discovery is already linked to another annotate job.");
       if ((await balance(env, me.id)) < costMicro) throw new Fail(402, "insufficient_balance", `Needs ${dollars(costMicro)}; balance is ${dollars(await balance(env, me.id))}.`);
       throw new Fail(429, "limit_reached", "Too many active jobs, or the service budget is used up for now.");
     }
