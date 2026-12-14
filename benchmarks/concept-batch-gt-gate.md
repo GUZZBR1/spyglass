@@ -85,3 +85,34 @@ with both results recorded side by side. It does not justify
 raising the 10-concept API cap: 11–20 concepts is a different
 regime (speed, VRAM, equivalence and GT quality all unmeasured
 there) and a pricing decision, since credits are per image.
+
+## Result (2026-12-14, preliminary gate PASSED)
+
+One L4 session, US$ 0.0306 estimated (98.4 billed seconds: load
+20.47 + fetch 1.63 + compute 46.26 + 30 scaledown) inside the rigid
+US$ 0.04 cap. Full record:
+`results/2026-12-14-concept-batch-gt-gate.json`.
+
+Sample 50 (342 GT): serial TP/FP/FN 264/132/78 — exactly the
+2026-12-13 quality benchmark, which validates the harness — vs
+adaptive batched 264/133/78. Precision 0.6667 -> 0.6650 (-0.17 pp),
+recall identical 0.7719, mean matched IoU identical 0.8235, review
+minutes +0.167%. The single divergence: one added FP (image 76547,
+dining table, score 0.5039, 10 concepts). Mean latency 386.2 ->
+320.9 ms/frame on this workload.
+
+Dense 6 (320 prompted GT), separate: serial 204/306/116 vs batched
+205/305/115 — precision +0.20 pp, recall +0.31 pp, mean IoU +0.0002,
+review -0.699%, latency 757.2 -> 511.7 ms/frame. Divergences: one
+recall gained (31296 chair, IoU 0.8695, score 0.5039), one FP removed
+(303566 apple, serial score 0.5078).
+
+Every pre-declared margin passed. Honesty: the paired per-image
+bootstrap 95% CI for precision delta is [-0.6, 0.0] pp, which crosses
+the -0.5 pp margin — this is a point pass at this sample size, not
+statistical proof of non-inferiority. Per Lucas's decision table
+(quality preserved on the initial set -> validate on a larger
+sample), the next step is a larger independent validation before
+enabling the adaptive strategy by default. The equivalence gate2
+stays failed and recorded as failed; default stays off; the
+10-concept API cap does not move on this result.
