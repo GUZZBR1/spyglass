@@ -1,7 +1,7 @@
 # Spyglass API
 
 Cloudflare Worker with D1 (ledger, jobs) and R2 (temporary files).
-Deployed at https://spyglass-api.reforma-ai-lucas-coimbra.workers.dev. Invites are made at `/admin` (password: `ADMIN_SECRET`).
+Deployed at https://api.spyglass-ai.workers.dev. Invites are made at `/admin` (password: `ADMIN_SECRET`).
 
 ## Local development and tests
 

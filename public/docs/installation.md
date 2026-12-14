@@ -72,7 +72,7 @@ Uninstalling the package does not delete your saved sign in. Run `spyglass logou
 The CLI needs an API address. `spyglass join` sets it from the invite link. You can also set it yourself:
 
 ```bash
-export SPYGLASS_API="https://spyglass-api.reforma-ai-lucas-coimbra.workers.dev"
+export SPYGLASS_API="https://api.spyglass-ai.workers.dev"
 ```
 
 The API address must use `https`. The only exception is `localhost` and `127.0.0.1`, for local testing.
