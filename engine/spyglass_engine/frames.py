@@ -151,9 +151,10 @@ def _decoded_times(video, start):
     """Presentation times of the frames the decoder returns from the keyframe before `start` to the end."""
     result = subprocess.run(
         ["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", CONTAINERS, "-select_streams", STREAM,
-         "-read_intervals", f"{start:.6f}", "-show_entries", "frame=pts_time", "-of", "json", str(video.resolve())],
+         "-read_intervals", f"{start:.6f}", "-show_entries", "frame=pts_time,pkt_pts_time", "-of", "json", str(video.resolve())],
         capture_output=True, text=True, timeout=600)
-    return [float(f["pts_time"]) for f in json.loads(result.stdout)["frames"] if "pts_time" in f]
+    shown = (f.get("pts_time", f.get("pkt_pts_time")) for f in json.loads(result.stdout)["frames"])  # 4.x: pkt_
+    return [float(t) for t in shown if t is not None]
 
 
 def frame_times(video, fps):

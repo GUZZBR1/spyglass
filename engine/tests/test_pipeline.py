@@ -610,12 +610,13 @@ def test_a_frame_trimmed_by_an_edit_list_is_not_sampled(tmp_path):
         assert failures == [] and [number_of(path) for path, *_ in selected] == list(range(50))
 
 
+@pytest.mark.parametrize("key", ["pts_time", "pkt_pts_time"])  # ffprobe 4.x uses the second
 @pytest.mark.parametrize("decoded, expected", [(["0.0", "0.1"], 2), (["0.0"], 1)])
-def test_a_discarded_last_packet_counts_only_if_it_decodes(monkeypatch, tmp_path, decoded, expected):
+def test_a_discarded_last_packet_counts_only_if_it_decodes(monkeypatch, tmp_path, decoded, expected, key):
     """Stands in for the muxers that flag a visible final frame, which current ffmpeg does not reproduce."""
     packets = {"format": {"format_name": "mov,mp4", "start_time": "0"}, "streams": [{}],
                "packets": [{"pts_time": "0.0", "flags": "K__"}, {"pts_time": "0.1", "flags": "_D_"}]}
-    frame_list = {"frames": [{"pts_time": t} for t in decoded]}
+    frame_list = {"frames": [{key: t} for t in decoded]}
 
     def run(command, **_):
         out = frame_list if "-read_intervals" in command else packets
