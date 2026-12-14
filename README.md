@@ -32,8 +32,8 @@ repository secrets: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `MODAL_TOKE
 What agents read is in `public/`: `llms.txt`, `skill.md` (same as `cli/SKILL.md`), `docs.md`, `index.md`,
 `robots.txt` and `sitemap.xml`.
 
-Each folder has its own README. The CLI is published to npm as `@spyglass-ai/cli`
-(`npm install -g @spyglass-ai/cli`). To release: bump `cli/package.json` version
-(and the matching `.version()` in `cli/src/index.ts`), merge, then tag
+`api/`, `engine/`, `cli/` and `benchmarks/` each have their own README. The CLI is published to npm as `@spyglass-ai/cli`
+(`npm install -g @spyglass-ai/cli`). To release: bump the version in `cli/package.json`
+(the CLI reads it at startup, and a CLI test asserts `--version` matches), merge, then tag
 `cli-v<version>` and push the tag; the publish workflow tests and publishes
 with provenance via trusted publishing.
