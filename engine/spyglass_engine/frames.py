@@ -1,7 +1,9 @@
 """Input validation and frame selection. CPU only: nothing here needs a GPU."""
 
+import functools
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -105,30 +107,17 @@ def decode_threads():
     return int(raw) if raw.isdigit() and int(raw) > 0 else os.cpu_count()
 
 
-def _ffmpeg_version():
-    """(major, minor) of the ffmpeg on PATH, probed once; (0, 0) when it cannot be read."""
-    if not hasattr(_ffmpeg_version, "cached"):
-        found = (0, 0)
-        try:
-            banner = subprocess.run(["ffmpeg", "-version"], capture_output=True, text=True, timeout=20).stdout
-            name = banner.split()[2] if banner.startswith("ffmpeg version") else ""  # "n9.0.2-..." or "4.2.2-static"
-            digits = "".join(c for c in name.split("-")[0].lstrip("n") if c.isdigit() or c == ".")
-            parts = [int(p) for p in digits.split(".")[:2] if p]
-            found = tuple((parts + [0, 0])[:2])
-        except Exception:
-            pass
-        _ffmpeg_version.cached = found
-    return _ffmpeg_version.cached
-
-
+@functools.lru_cache(maxsize=1)
 def fps_mode_option():
     """The option that keeps one output file per selected frame, spelled for this ffmpeg.
 
-    ffmpeg 5 renamed -vsync to -fps_mode and ffmpeg 9 removed the old name ("Unrecognized
-    option 'vsync'" fails the whole command), while 4.x does not know -fps_mode. Same
-    meaning either way: write exactly the frames the select filter passed.
+    -vsync became -fps_mode in 5.1 (5.0 does not have it) and ffmpeg 9 removed the old name, and an
+    unknown option fails the whole command. Asked of the binary, once: version banners of git and
+    distribution builds do not all say which release they are.
     """
-    return ["-fps_mode" if _ffmpeg_version() >= (5, 0) else "-vsync", "passthrough"]
+    text = subprocess.run(["ffmpeg", "-hide_banner", "-h", "full"], capture_output=True, text=True,
+                          errors="replace", timeout=20).stdout
+    return ("-fps_mode" if re.search(r"^-fps_mode\b", text, re.MULTILINE) else "-vsync", "passthrough")
 
 
 def hardware_decoder():
@@ -158,11 +147,20 @@ def extract(video, seconds, target, threads=None):
         capture_output=True, text=True, timeout=120).returncode == 0 and target.exists()
 
 
+def _decoded_times(video, start):
+    """Presentation times of the frames the decoder returns from the keyframe before `start` to the end."""
+    result = subprocess.run(
+        ["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", CONTAINERS, "-select_streams", STREAM,
+         "-read_intervals", f"{start:.6f}", "-show_entries", "frame=pts_time", "-of", "json", str(video.resolve())],
+        capture_output=True, text=True, timeout=600)
+    return [float(f["pts_time"]) for f in json.loads(result.stdout)["frames"] if "pts_time" in f]
+
+
 def frame_times(video, fps):
     """(presentation time of every frame in order, on the clock of ffmpeg's -ss and select; is it AVI;
     when the last frame leaves the screen).
 
-    Read from the packets, so nothing is decoded. AVI stores only decoding times. Sorted, they are still the
+    Read from the packets; only a tail flagged as discarded is decoded. AVI stores only decoding times. Sorted, they are still the
     times at which the frames are shown, including the slots a recorder left empty when it dropped frames.
     """
     result = subprocess.run(
@@ -176,11 +174,14 @@ def frame_times(video, fps):
         clock = "dts_time" if avi else "pts_time"
         usable = [p for p in data["packets"] if clock in p]
         shown = [p for p in usable if "D" not in p.get("flags", "")]  # D: decoded but never shown
-        # Some muxers (ffmpeg 4.x among them) flag the final packet discarded, since nothing
-        # follows it -- but that frame is still on screen until it ends, so it does count.
-        # Dropping it loses the last frame of every such video, silently.
-        if usable and (not shown or shown[-1] is not usable[-1]):
-            shown.append(usable[-1])
+        # A D packet after the last shown one is normally outside what the file says to play (an edit list
+        # that trims the end). Some muxers (ffmpeg 4.x among them) also flag a final frame that is on screen,
+        # so ask the decoder which of those it returns.
+        last = max((float(p[clock]) for p in shown), default=float("-inf"))
+        tail = [p for p in usable if "D" in p.get("flags", "") and float(p[clock]) > last]
+        if tail and not avi:
+            decoded = _decoded_times(video, min(float(p[clock]) for p in tail))
+            shown += [p for p in tail if any(abs(float(p[clock]) - t) < 1e-5 for t in decoded)]
         packets = sorted((float(p[clock]), float(p.get("duration_time", 0))) for p in shown)
         times = [t for t, _ in packets]
         start = times[0] if avi and times else float(data["format"].get("start_time", 0))
