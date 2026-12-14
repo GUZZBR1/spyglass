@@ -122,6 +122,7 @@ const json = async <T>(path: string, data?: unknown, headers: Record<string, str
 type Concept = { name: string; categories: Record<string, number>; frames_seen: number; example_phrases: string[]; verified: boolean | null };
 type Job = { id: string; state: string; reserved_micro: number; used_micro: number | null;
   reserved_usd: number; used_usd: number | null; error: string | null;
+  config?: { objects?: string[] } & Record<string, unknown>;
   report: { images: number; objects: number; failures: unknown[]; kind?: string; sampled_frames?: number; concepts?: Concept[] } | null };
 
 const MAX_BYTES = 2 * 1024 ** 3;
@@ -427,6 +428,28 @@ annotation(program.command("annotate"))
     let budget = o.maxCost!;
     let discovered: Concept[] | undefined;
     let discoveryJobId: string | undefined;
+    // An auto run's annotate key depends only on files and options, never on
+    // the discovered objects: a repeat finds the existing annotation before
+    // any discovery is redone, so an expired discovery can never re-charge
+    // the hold or spawn a second annotation with different objects.
+    const autoKey = o.objects.trim() === "auto"
+      ? jobKey([{ format: o.format, frames: o.frames, dedup: o.dedup ?? null, interval: o.interval ?? null,
+          discoverFrames: o.discoverFrames }, files.map((f) => [f.source, f.mtime]), resolve(o.output), o.maxCost, "auto-annotate"])
+      : null;
+    const existing = autoKey ? await resumableJob(autoKey) : null;
+    if (existing) {
+      const job = await submit(existing.config ?? settings(files, o), files, autoKey!, existing.reserved_micro);
+      if (!o.wait) return print(job, job.id);
+      const done = await follow(job.id);
+      const output = await download(done.id, o.output);
+      const partial = done.report!.failures.length;
+      const summary = { ...done, output, cost_used_micro: done.used_micro, cost_used_usd: done.used_usd,
+        discovered_objects: done.config?.objects ?? [],
+        elapsed_seconds: Math.round((Date.now() - started) / 1000) };
+      print(summary, `${done.report!.images} images, ${done.report!.objects} objects in ${output}. Used ${dollars(done.used_micro)} in ${summary.elapsed_seconds}s.${partial ? ` ${partial} inputs failed; see report.json.` : ""}`);
+      if (partial) process.exitCode = 1;
+      return;
+    }
     if (o.objects.trim() === "auto") {
       const [discoverEst, annotateEst] = await Promise.all([
         estimate(discoverSettings(files, o.discoverFrames, true)),
@@ -466,8 +489,9 @@ annotation(program.command("annotate"))
     const annotate = settings(files, { ...o, objects });
     const config = { ...annotate, ...(discoveryJobId ? { included_discovery_job: discoveryJobId } : {}) };
     // The same command on the same files resumes the same job; it is never billed twice. --output marks a new run.
-    // The discovery link stays out of the key: an expired discovery is redone under a new id.
-    const key = jobKey([annotate, files.map((f) => [f.source, f.mtime]), resolve(o.output), o.maxCost]);
+    // Auto runs key on files+options only (autoKey, looked up before any
+    // discovery); explicit objects key on the full config minus the link.
+    const key = autoKey ?? jobKey([annotate, files.map((f) => [f.source, f.mtime]), resolve(o.output), o.maxCost]);
     const job = await submit(config, files, key, budget);
     if (!o.wait) return print(discovered ? { ...job, discovered_objects: discovered.map((c) => c.name) } : job, job.id);
     const done = await follow(job.id);

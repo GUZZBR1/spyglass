@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -141,7 +141,7 @@ test("annotate --objects auto keeps the paid annotation when only the discovery 
   const again = await run(args);
   assert.equal(again.code, 0, again.stdout + again.stderr);
   assert.equal(JSON.parse(again.stdout).id, annotation.id);
-  assert.equal(jobs.size, before + 1, "only the discovery is redone");
+  assert.equal(jobs.size, before, "discovery is not redone at all");
 });
 
 test("annotate --objects auto refuses when the total exceeds --max-cost", async () => {
@@ -192,4 +192,24 @@ test("--max-cost parses dollars exactly and rejects unrepresentable amounts", as
   }
   const ok = await run(["discover", input, "--frames", "5", "--max-cost", "0.250000"]);
   assert.equal(ok.code, 0, ok.stdout + ok.stderr);
+});
+
+test("repeating auto after discovery expiry finds the annotation, never re-discovers", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "spyglass-cli-out-"));
+  const args = ["annotate", input, "--objects", "auto", "--frames", "25",
+    "--discover-frames", "3", "--max-cost", "0.31"];
+  const first = await run([...args, "--output", join(dir, "dataset")]);
+  assert.equal(first.code, 0, first.stdout + first.stderr);
+  const firstData = JSON.parse(first.stdout);
+  const jobsAfterFirst = jobs.size;
+  // Expire the discovery job: its key now resolves to a purged attempt, and
+  // the balance no longer covers a fresh hold plus annotation.
+  for (const [key, id] of keys) if (jobs.get(id).config.kind === "discover" && jobs.get(id).config.frames === 3) keys.delete(key);
+  balance = 0;
+  await rm(join(dir, "dataset"), { recursive: true });
+  const repeat = await run([...args, "--output", join(dir, "dataset")]);
+  balance = 20_000_000;
+  assert.equal(repeat.code, 0, repeat.stdout + repeat.stderr);
+  assert.equal(JSON.parse(repeat.stdout).id, firstData.id, "same annotation resumed");
+  assert.equal(jobs.size, jobsAfterFirst, "no new discovery, no second annotation");
 });
