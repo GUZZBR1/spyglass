@@ -43,7 +43,7 @@ spyglass logout
 Set two environment variables. No browser is needed.
 
 ```bash
-export SPYGLASS_API="https://spyglass-api.reforma-ai-lucas-coimbra.workers.dev"
+export SPYGLASS_API="https://spyglass-api.spyglass-ai.workers.dev"
 export SPYGLASS_TOKEN="<token>"
 spyglass credits
 ```
