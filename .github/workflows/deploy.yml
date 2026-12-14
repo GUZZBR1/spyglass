@@ -1,25 +1,54 @@
 name: Deploy
 on:
+  # Every push to main, no paths filter: the changes job decides per
+  # service. A docs-only push must still schedule a triage, because it can
+  # invalidate a running deploy's target SHA (stale-target guard) without
+  # otherwise replacing it — and triage alone publishes nothing.
   push:
     branches: [main]
-    paths:
-      - "api/**"
-      - "engine/**"
-      # The Worker bundles these from the site (see api/src/index.ts and api/scripts/scene-entry.ts).
-      - "src/components/**"
-      - "src/app/tokens.css"
-      - "src/app/icon.svg"
-      - "src/app/favicon.ico"
-      - ".github/workflows/deploy.yml"
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
+  deployments: write
 concurrency:
   group: deploy
   cancel-in-progress: false
 jobs:
+  changes:
+    name: Decide what changed
+    runs-on: ubuntu-latest
+    outputs:
+      api: ${{ steps.diff.outputs.api }}
+      engine: ${{ steps.diff.outputs.engine }}
+      target: ${{ steps.target.outputs.sha }}
+    steps:
+      # Deploy the current main tip, not the event commit: re-running an
+      # old push must never restore its tree over newer production.
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      # Resolve the target once: both deploy jobs publish this exact SHA,
+      # and record it, so history never infers it from the event commit.
+      - name: Resolve target SHA
+        id: target
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Diff against the last successful deployment of each service
+        id: diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          # References are per-service last-deployed SHAs, not event.before:
+          # the concurrency queue can replace a pending engine deploy with an
+          # API-only push, and that push alone must not strand the engine.
+          set -- $(python3 scripts/deploy-prev.py cloudflare-api modal-engine)
+          echo "Previous deployments: api=$1 engine=$2"
+          sh scripts/deploy-changes.sh "$1" "$2"
   api:
-    if: github.ref == 'refs/heads/main'
+    needs: changes
+    if: github.ref == 'refs/heads/main' && needs.changes.outputs.api == 'true'
     name: Deploy API to Cloudflare
     runs-on: ubuntu-latest
     defaults:
@@ -27,6 +56,29 @@ jobs:
         working-directory: api
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.changes.outputs.target }}
+      - name: Refuse a stale target
+        run: |
+          # A partial re-run reuses the target resolved by the original
+          # changes job; if main has moved since, publishing it would
+          # restore an old tree over newer production.
+          tip=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [ "$tip" != "${{ needs.changes.outputs.target }}" ]; then
+            echo "Target ${{ needs.changes.outputs.target }} is no longer the main tip ($tip)."
+            echo "Re-run the whole workflow so target and services are recomputed."
+            exit 1
+          fi
+      - name: Record deployment attempt
+        id: record
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # No record, no deploy: an unrecorded publish makes the next
+          # triage diff against a stale reference and skip a revert.
+          id=$(python3 ../scripts/deploy-record.py create cloudflare-api ${{ needs.changes.outputs.target }})
+          test -n "$id"
+          echo "id=$id" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -55,8 +107,14 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - name: Record deployment result
+        if: always() && steps.record.outputs.id
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 ../scripts/deploy-record.py status ${{ steps.record.outputs.id }} ${{ job.status == 'success' && 'success' || 'failure' }}
   engine:
-    if: github.ref == 'refs/heads/main'
+    needs: changes
+    if: github.ref == 'refs/heads/main' && needs.changes.outputs.engine == 'true'
     name: Deploy engine to Modal
     runs-on: ubuntu-latest
     defaults:
@@ -64,6 +122,29 @@ jobs:
         working-directory: engine
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.changes.outputs.target }}
+      - name: Refuse a stale target
+        run: |
+          # A partial re-run reuses the target resolved by the original
+          # changes job; if main has moved since, publishing it would
+          # restore an old tree over newer production.
+          tip=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [ "$tip" != "${{ needs.changes.outputs.target }}" ]; then
+            echo "Target ${{ needs.changes.outputs.target }} is no longer the main tip ($tip)."
+            echo "Re-run the whole workflow so target and services are recomputed."
+            exit 1
+          fi
+      - name: Record deployment attempt
+        id: record
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # No record, no deploy: an unrecorded publish makes the next
+          # triage diff against a stale reference and skip a revert.
+          id=$(python3 ../scripts/deploy-record.py create modal-engine ${{ needs.changes.outputs.target }})
+          test -n "$id"
+          echo "id=$id" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -76,3 +157,8 @@ jobs:
         env:
           MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
           MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+      - name: Record deployment result
+        if: always() && steps.record.outputs.id
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 ../scripts/deploy-record.py status ${{ steps.record.outputs.id }} ${{ job.status == 'success' && 'success' || 'failure' }}
