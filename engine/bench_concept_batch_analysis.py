@@ -279,6 +279,12 @@ GATE_GT = {"max_precision_drop_pp": 0.5, "max_recall_drop_pp": 0.5,
            "max_dense_precision_drop_pp": 1.0,
            "max_dense_recall_drop_pp": 1.0, "rigid_cap_usd": 0.04,
            "match_iou_floor": 0.5}
+# Independent 300-image validation (Lucas approved US$ 0.10 rigid cap
+# 2026-12-14 after the preliminary gate passed every margin; design in
+# benchmarks/concept-batch-gt-gate.md). Same margins, new seed, the
+# preliminary 50 + dense 6 excluded. 300 images tightens the interval
+# but does not guarantee it lands inside the margin.
+GATE_GT_VALIDATION = {**GATE_GT, "rigid_cap_usd": 0.10}
 # Review model recorded in the quality study: deleting a false positive
 # ~5 s, adding a missed instance ~30 s. Same model both arms.
 REVIEW_FP_SECONDS = 5.0
@@ -467,28 +473,30 @@ def divergence_examples(items, serial_per_image, batched_per_image,
             "examples": examples[:cap]}
 
 
-def gt_gate_verdict(serial, batched, dense_serial, dense_batched):
-    """Verdict against the pre-declared GATE_GT margins, per margin."""
+def gt_gate_verdict(serial, batched, dense_serial, dense_batched,
+                    gate=None):
+    """Verdict against the pre-declared margins, per margin."""
+    gate = gate or GATE_GT
     diff = _diff_metrics(serial, batched)
     dense_diff = _diff_metrics(dense_serial, dense_batched)
     checks = {
         "precision": diff["precision_delta_pp"] is not None and
-            diff["precision_delta_pp"] >= -GATE_GT["max_precision_drop_pp"],
+            diff["precision_delta_pp"] >= -gate["max_precision_drop_pp"],
         "recall": diff["recall_delta_pp"] is not None and
-            diff["recall_delta_pp"] >= -GATE_GT["max_recall_drop_pp"],
+            diff["recall_delta_pp"] >= -gate["max_recall_drop_pp"],
         "mean_iou": diff["mean_iou_delta"] is not None and
-            diff["mean_iou_delta"] >= -GATE_GT["max_mean_iou_drop"],
+            diff["mean_iou_delta"] >= -gate["max_mean_iou_drop"],
         "review_minutes": diff["review_minutes_delta_pct"] is not None and
             diff["review_minutes_delta_pct"]
-            <= GATE_GT["max_review_minutes_increase_pct"],
+            <= gate["max_review_minutes_increase_pct"],
         "dense_precision": dense_diff["precision_delta_pp"] is not None and
             dense_diff["precision_delta_pp"]
-            >= -GATE_GT["max_dense_precision_drop_pp"],
+            >= -gate["max_dense_precision_drop_pp"],
         "dense_recall": dense_diff["recall_delta_pp"] is not None and
             dense_diff["recall_delta_pp"]
-            >= -GATE_GT["max_dense_recall_drop_pp"],
+            >= -gate["max_dense_recall_drop_pp"],
     }
     return {"passed": all(checks.values()), "checks": checks,
             "diff_batched_minus_serial": diff,
             "dense_diff_batched_minus_serial": dense_diff,
-            "margins_declared_before_running": GATE_GT}
+            "margins_declared_before_running": gate}

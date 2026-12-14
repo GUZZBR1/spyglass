@@ -35,14 +35,21 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "benchmarks"))
 
 from bench_concept_batch_analysis import (  # noqa: E402
-    _arm_metrics, divergence_examples, gt_gate_verdict, paired_bootstrap,
-    score_image, summarize_latencies)
+    GATE_GT_VALIDATION, RATE_USD_PER_SECOND, _arm_metrics,
+    divergence_examples, gt_gate_verdict, paired_bootstrap, score_image,
+    summarize_latencies)
 from quality import decode_rle, gt_mask, load_gt  # noqa: E402
 
 SEED = 42
 SAMPLE_N = 50
 MAX_CONCEPTS = 10
 DENSE_IDS = [435081, 470924, 18380, 303566, 31296, 36494]
+# Independent validation (Lucas approved US$ 0.10 rigid cap 2026-12-14):
+# new seed, preliminary 50 + dense 6 excluded, dense subset declared
+# inside the 300 by prompted-GT count before running.
+VALIDATION_SEED = 20261214
+VALIDATION_N = 300
+DENSE_MIN_PROMPTED_GT = 20
 
 
 def _item(cats, images, anns, image_id, subset):
@@ -77,6 +84,37 @@ def build_workload(gt_path):
         "prompt_selection": "GT categories present, capped at 10 by GT "
                             "instance count desc, name tie-break; only "
                             "prompted-category GT instances scored",
+        "items": items,
+    }
+
+
+def build_validation_workload(gt_path):
+    cats, images, anns = load_gt(gt_path)
+    eligible = sorted(i for i in images if anns[i])
+    excluded = set(random.Random(SEED).sample(eligible, SAMPLE_N))
+    excluded |= set(DENSE_IDS)
+    pool = [i for i in eligible if i not in excluded]
+    chosen = random.Random(VALIDATION_SEED).sample(pool, VALIDATION_N)
+    items = []
+    for image_id in chosen:
+        item = _item(cats, images, anns, image_id, "validation300")
+        item["dense"] = (item["gt_instances_prompted"]
+                         >= DENSE_MIN_PROMPTED_GT)
+        items.append(item)
+    return {
+        "dataset": "COCO val2017",
+        "sample": f"{VALIDATION_N} images, random.Random"
+                  f"({VALIDATION_SEED}) over images with >=1 non-crowd "
+                  "polygon instance, excluding the preliminary gate's "
+                  "50 (seed 42) and the 6 densest images",
+        "dense": f"subset of the {VALIDATION_N} with >= "
+                 f"{DENSE_MIN_PROMPTED_GT} prompted GT instances, "
+                 "declared before running, reported separately",
+        "prompt_cap": MAX_CONCEPTS,
+        "prompt_selection": "GT categories present, capped at 10 by GT "
+                            "instance count desc, name tie-break; only "
+                            "prompted-category GT instances scored",
+        "excluded_ids": sorted(excluded),
         "items": items,
     }
 
@@ -116,21 +154,52 @@ def score(gt_path, workload, raw):
         pred_categories[arm] = preds_all
         latencies[arm] = lat
 
+    validation = any(i["subset"] == "validation300" for i in items)
+    main_name = "validation300" if validation else "sample50"
+    dense_name = "dense_subset" if validation else "dense6"
     subsets = {}
-    for subset in ("sample50", "dense6"):
-        idx = [i for i, item in enumerate(items) if item["subset"] == subset]
+    for subset, idx in (
+            (main_name, [i for i, item in enumerate(items)
+                         if item["subset"] == main_name]),
+            (dense_name, [i for i, item in enumerate(items)
+                          if item.get("dense")
+                          or item["subset"] == "dense6"])):
         subsets[subset] = {
             arm: _arm_metrics([per_arm[arm][i] for i in idx])
             for arm in per_arm}
         subsets[subset]["latency_per_frame"] = {
             arm: summarize_latencies([latencies[arm][i] for i in idx])
             for arm in per_arm}
+        subsets[subset]["cost_per_1000_frames_usd"] = {
+            arm: round(subsets[subset]["latency_per_frame"][arm]["mean_ms"]
+                       / 1000 * 1000 * RATE_USD_PER_SECOND, 4)
+            for arm in per_arm}
 
     sample_idx = [i for i, item in enumerate(items)
-                  if item["subset"] == "sample50"]
+                  if item["subset"] == main_name]
     verdict = gt_gate_verdict(
-        subsets["sample50"]["serial"], subsets["sample50"]["batched_adaptive"],
-        subsets["dense6"]["serial"], subsets["dense6"]["batched_adaptive"])
+        subsets[main_name]["serial"],
+        subsets[main_name]["batched_adaptive"],
+        subsets[dense_name]["serial"],
+        subsets[dense_name]["batched_adaptive"],
+        gate=GATE_GT_VALIDATION if validation else None)
+    bands = {}
+    for label, lo, hi in (("1-2", 1, 2), ("3-4", 3, 4), ("5-10", 5, 10)):
+        idx = [i for i in sample_idx
+               if lo <= len(items[i]["concepts"]) <= hi]
+        if not idx:
+            continue
+        lat = {arm: summarize_latencies([latencies[arm][i] for i in idx])
+               for arm in per_arm}
+        bands[label] = {
+            "images": len(idx),
+            "latency_per_frame": lat,
+            "speedup": round(lat["serial"]["mean_ms"]
+                             / lat["batched_adaptive"]["mean_ms"], 3),
+            "serial": _arm_metrics([per_arm["serial"][i] for i in idx]),
+            "batched_adaptive": _arm_metrics(
+                [per_arm["batched_adaptive"][i] for i in idx]),
+        }
     per_image_diffs = []
     for i in sample_idx:
         s, b = per_arm["serial"][i], per_arm["batched_adaptive"][i]
@@ -150,10 +219,11 @@ def score(gt_path, workload, raw):
             str(n): concept_counts[n] for n in sorted(concept_counts)},
         "subsets": subsets,
         "verdict": verdict,
-        "bootstrap_paired_per_image_sample50": paired_bootstrap(
+        "bootstrap_paired_per_image_main": paired_bootstrap(
             [per_arm["serial"][i] for i in sample_idx],
             [per_arm["batched_adaptive"][i] for i in sample_idx]),
-        "per_image_count_diffs_sample50": per_image_diffs,
+        "per_image_count_diffs_main": per_image_diffs,
+        "by_concept_count_band": bands,
         "divergences": divergence_examples(
             items, per_arm["serial"], per_arm["batched_adaptive"],
             gt_categories, {"serial": pred_categories["serial"],
@@ -176,6 +246,15 @@ if __name__ == "__main__":
               f"{sum(i['gt_instances_prompted'] for i in items if i['subset'] == 'sample50')}, "
               f"dense GT prompted "
               f"{sum(i['gt_instances_prompted'] for i in items if i['subset'] == 'dense6')}")
+    elif mode == "workload300":
+        workload = build_validation_workload(sys.argv[2])
+        Path(sys.argv[3]).write_text(json.dumps(workload, indent=1) + "\n")
+        items = workload["items"]
+        print(f"{len(items)} items, "
+              f"{sum(len(i['concepts']) for i in items)} prompts, "
+              f"GT prompted {sum(i['gt_instances_prompted'] for i in items)}, "
+              f"dense {sum(i['dense'] for i in items)} images / "
+              f"{sum(i['gt_instances_prompted'] for i in items if i['dense'])} GT")
     elif mode == "score":
         workload = json.loads(Path(sys.argv[3]).read_text())
         raw = json.loads(Path(sys.argv[4]).read_text())

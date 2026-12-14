@@ -116,3 +116,42 @@ sample), the next step is a larger independent validation before
 enabling the adaptive strategy by default. The equivalence gate2
 stays failed and recorded as failed; default stays off; the
 10-concept API cap does not move on this result.
+
+## Independent validation, 300 images (approved 2026-12-14, rigid cap US$ 0.10)
+
+Lucas approved after the preliminary pass, with the caveat recorded:
+300 images raise statistical confidence but do not guarantee the
+confidence interval lands inside the margin — that depends on the
+errors found. Design declared before running:
+
+- **Sample**: 300 COCO val2017 images, `random.Random(20261214)`
+  over eligible images (≥1 non-crowd polygon instance), excluding
+  the preliminary 50 (seed 42) and the 6 densest images. Workload:
+  `benchmarks/concept-batch-gt-validation-workload.json` (871 prompts,
+  2,144 prompted GT instances; concept-count distribution recorded
+  in the result).
+- **Dense subset**: inside the 300, images with ≥ 20 prompted GT
+  instances (21 images, 526 GT), declared before running, reported
+  separately against the dense margins.
+- **Arms and margins**: identical to the preliminary gate — serial
+  bf16 vs adaptive batched bf16 (serial <3 concepts, batched ≥3),
+  prompts capped at 10, same non-inferiority margins (precision and
+  recall Δ ≥ −0.5 pp, mean IoU Δ ≥ −0.002, review ≤ +1%, dense
+  Δ ≥ −1 pp), paired per-image bootstrap, per-concept-count-band
+  latency/quality, cost per 1,000 frames. The equivalence gate2
+  stays failed and recorded as failed.
+- **Budget**: rigid US$ 0.10 ≈ 321 billed seconds at the recorded
+  rate. Estimate: load ~21 s + fetch of 300 jpgs (32-way parallel)
+  ~15 s + two arms (serial profile estimate 111 s, batched arm
+  conservatively also 111 s in the abort guard; measured adaptive
+  gain makes ~200 s compute likelier) + 30 s scaledown ≈ 270–290
+  billed seconds ≈ US$ 0.084–0.090. The in-session abort guard uses
+  the conservative planned compute; a failure mid-run is recorded,
+  never re-run.
+- **Decision rule (Lucas)**: if non-inferiority confirms inside the
+  margins, prepare adaptive-by-default activation in PR #38
+  (automatic serial 1–2 / batched ≥3, env kill switch) and close
+  this research front; merge/deploy stay his. Dense-concentrated
+  degradation sends us to FP32-head investigation; significant
+  degradation keeps serial. No FP32 head, no cap/threshold/margin
+  changes in this round.

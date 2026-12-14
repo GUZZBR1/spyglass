@@ -53,7 +53,8 @@ from pathlib import Path
 
 import modal
 
-from bench_concept_batch_analysis import GATE_GT, RATE_USD_PER_SECOND
+from bench_concept_batch_analysis import (
+    GATE_GT, GATE_GT_VALIDATION, RATE_USD_PER_SECOND)
 from modal_app import GPU, weights
 from modal_app import image as _image
 
@@ -62,8 +63,7 @@ image = _image.add_local_python_source(
     "bench_concept_batch_gt_modal")
 app = modal.App("spyglass-concept-batch-benchmark", image=image)
 
-CAP_USD = GATE_GT["rigid_cap_usd"]
-CAP_SECONDS = CAP_USD / RATE_USD_PER_SECOND  # ~128.7 billed seconds
+CAP_USD = GATE_GT["rigid_cap_usd"]  # default; --cap-usd overrides
 SCALEDOWN_SECONDS = 30
 ADAPTIVE_MIN_CONCEPTS = 3  # serial 1-2, batched >= 3 (rounds 1-2 curve)
 
@@ -89,7 +89,7 @@ class Bench:
         weights.commit()
 
     @modal.method()
-    def run(self, items):
+    def run(self, items, cap_usd=CAP_USD):
         import torch
 
         self.torch = torch
@@ -98,6 +98,9 @@ class Bench:
         fetch_seconds = round(time.monotonic() - started, 2)
         fixed = self.load_seconds + fetch_seconds + SCALEDOWN_SECONDS
         planned = planned_compute_seconds(items)
+        cap_seconds = cap_usd / RATE_USD_PER_SECOND
+        gate = GATE_GT_VALIDATION if cap_usd > GATE_GT["rigid_cap_usd"] \
+            else GATE_GT
         record = {
             "operation": "concept_batch_gt_quality_gate",
             "measured": date.today().isoformat(),
@@ -107,33 +110,33 @@ class Bench:
             "environment": {"provider": "modal",
                             "gpu": torch.cuda.get_device_name(), "cpu": 8,
                             "model": "SAM 3 (official, bf16 autocast)"},
-            "workload": "50 COCO val2017 quality-benchmark images (seed 42) "
-                        "+ 6 densest val2017 images separate; GT category "
-                        "prompts capped at 10/image; arms serial bf16 vs "
-                        "adaptive batched bf16 (serial <3 concepts, one "
-                        "batched pass >=3); scored locally vs GT",
+            "workload": f"{len(items)} COCO val2017 images from the "
+                        "committed workload file; GT category prompts "
+                        "capped at 10/image; arms serial bf16 vs adaptive "
+                        "batched bf16 (serial <3 concepts, one batched "
+                        "pass >=3); scored locally vs GT",
             "metrics": {
                 "load_seconds": self.load_seconds,
                 "fetch_seconds": fetch_seconds,
                 "images": len(items),
                 "prompts_total": sum(len(i["concepts"]) for i in items),
-                "rigid_cap_usd": CAP_USD,
-                "rigid_cap_billed_seconds": round(CAP_SECONDS, 1),
+                "rigid_cap_usd": cap_usd,
+                "rigid_cap_billed_seconds": round(cap_seconds, 1),
                 "planned_compute_seconds_conservative": planned,
-                "margins_declared_before_running": GATE_GT,
+                "margins_declared_before_running": gate,
             },
-            "caveats": "Preliminary gate: 50 images/342 GT instances "
-                       "cannot prove non-inferiority at 0.5 pp margins "
-                       "(~1.7 instances); read a pass as no degradation "
-                       "visible at this sample size. Equivalence gate2 "
-                       "stays failed. Dense prompts capped at 10 by GT "
-                       "instance count; only prompted-category GT scored.",
+            "caveats": "Equivalence gate2 stays failed and recorded as "
+                       "failed; this GT gate does not relax it. Dense "
+                       "prompts capped at 10 by GT instance count; only "
+                       "prompted-category GT scored. A larger sample "
+                       "tightens the interval but does not guarantee it "
+                       "lands inside the margin.",
         }
-        if fixed + planned > CAP_SECONDS:
+        if fixed + planned > cap_seconds:
             record["metrics"]["aborted_before_arms"] = (
                 f"load+fetch+scaledown {fixed:.1f} s + planned compute "
                 f"{planned} s would exceed the rigid cap of "
-                f"{CAP_SECONDS:.1f} billed seconds (US$ {CAP_USD})")
+                f"{cap_seconds:.1f} billed seconds (US$ {cap_usd})")
             record["metrics"]["billed_seconds_estimate"] = round(fixed, 1)
             record["metrics"]["cost_usd_estimate"] = round(
                 fixed * RATE_USD_PER_SECOND, 4)
@@ -152,7 +155,7 @@ class Bench:
             record["metrics"]["billed_seconds_estimate"] = round(billed, 1)
             record["metrics"]["cost_usd_estimate"] = round(
                 billed * RATE_USD_PER_SECOND, 4)
-            record["metrics"]["within_rigid_cap"] = billed <= CAP_SECONDS
+            record["metrics"]["within_rigid_cap"] = billed <= cap_seconds
             record["arms"] = {}
             return record
         compute_seconds = time.monotonic() - compute_started
@@ -166,7 +169,7 @@ class Bench:
                           "+ 30 s scaledown) x US$ "
                           f"{RATE_USD_PER_SECOND:.7f}/s; memory not included; "
                           "estimate, not an invoice",
-            "within_rigid_cap": billed <= CAP_SECONDS,
+            "within_rigid_cap": billed <= cap_seconds,
         })
         record["arms"] = arms
         return record
@@ -215,16 +218,16 @@ def fetch_images(items):
         data = urllib.request.urlopen(item["url"], timeout=60).read()
         return Image.open(io.BytesIO(data)).convert("RGB")
 
-    with ThreadPoolExecutor(max_workers=8) as pool:
+    with ThreadPoolExecutor(max_workers=32) as pool:
         return list(pool.map(fetch, items))
 
 
 @app.local_entrypoint()
-def main(workload: str = "", out: str = ""):
+def main(workload: str = "", out: str = "", cap_usd: float = CAP_USD):
     if not workload or not out:
         raise SystemExit("--workload and --out are required")
     items = json.loads(Path(workload).read_text())["items"]
-    record = Bench().run.remote(items)
+    record = Bench().run.remote(items, cap_usd)
     Path(out).write_text(json.dumps(record) + "\n")
     summary = {key: record[key] for key in ("operation", "measured", "metrics")}
     summary["arms"] = {name: len(per_item)
