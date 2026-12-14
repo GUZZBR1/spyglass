@@ -87,6 +87,11 @@ export function slugify(text: string): string {
   return text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 }
 
+/** A heading as plain words, for the contents list: the same inline markup as inline(), without the marks. */
+export function plainText(text: string): string {
+  return text.replace(/`([^`]+)`|\*\*([^*]+)\*\*|\[([^\]]+)\]\([^)\s]+\)/g, "$1$2$3");
+}
+
 /** Inline code, **bold** and [links](url). Everything else is plain text, escaped by React. */
 function inline(text: string): ReactNode[] {
   return text.split(/(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\([^)\s]+\))/).map((part, n) => {
@@ -138,6 +143,9 @@ function highlight(code: string, lang: string): ReactNode[] {
   return code.split(rule.pattern).map((part, n) => (n % 2 === 1 ? <span key={n} className={rule.kind(part)}>{part}</span> : part));
 }
 
+// Shell and plain-text blocks show no language label; the copy button stays.
+const UNLABELED = new Set(["bash", "sh", "text"]);
+
 export function Markdown({ blocks }: { blocks: Block[] }) {
   return (
     <>
@@ -152,10 +160,19 @@ export function Markdown({ blocks }: { blocks: Block[] }) {
             );
           }
           case "code":
+            // A ```tree fence is a picture of files, not something to run: no header and no copy button.
+            if (block.lang === "tree")
+              return (
+                <div key={n} className="docs-code docs-tree">
+                  <pre>
+                    <code>{block.text}</code>
+                  </pre>
+                </div>
+              );
             return (
               <div key={n} className="docs-code">
                 <div className="docs-code-head">
-                  <span>{block.lang}</span>
+                  {!UNLABELED.has(block.lang) && <span>{block.lang}</span>}
                   <CopyButton text={block.text} label="Copy" />
                 </div>
                 <pre>

@@ -1,6 +1,6 @@
 # Benchmarks
 
-Spyglass measured its labeling quality on COCO val2017 (50 images, fixed seed 42, ground-truth category prompts, 342 instances; methodology and raw result in `benchmarks/` in the repository):
+spyglass measured its labeling quality on COCO val2017 (50 images, fixed seed 42, ground-truth category prompts, 342 instances; methodology and raw result in `benchmarks/` in the repository):
 
 | Metric | Result |
 |---|---|
@@ -13,7 +13,7 @@ Small sample, and prompts were the correct categories, so this measures labeling
 
 ## Concept batching: same model, better performance (December 2026)
 
-Spyglass labels by concept name using SAM 3. The naive way to label N concepts is N passes through the grounding head, one per concept. We profiled that head at 58 ms per concept — 41% of inference time — so Spyglass now sends all requested concepts (up to the 10-concept job limit) as queries in a single native pass when a job asks for 3 or more concepts, and keeps the serial path for 1–2 concepts, where batching measured slower (0.97× at 2 concepts). The selection is automatic; clients configure nothing. No model weights changed, no additional model was added, and nothing was retrained.
+spyglass labels by concept name using SAM 3. The naive way to label N concepts is N passes through the grounding head, one per concept. We profiled that head at 58 ms per concept — 41% of inference time — so spyglass now sends all requested concepts (up to the 10-concept job limit) as queries in a single native pass when a job asks for 3 or more concepts, and keeps the serial path for 1–2 concepts, where batching measured slower (0.97× at 2 concepts). The selection is automatic; clients configure nothing. No model weights changed, no additional model was added, and nothing was retrained.
 
 Headline result: **33% higher throughput on 5–10 concept workloads**, 10.4% lower estimated inference cost, recall variation of −0.05 percentage points against ground truth.
 
@@ -60,7 +60,7 @@ After merging and deploying, we ran one real job through the production product 
 
 ### What this does not show
 
-- It does not show Spyglass labels better than SAM 3. In annotate mode the perception quality is SAM 3's; our contribution is scheduling, pipeline, and the agent-native interface.
+- It does not show spyglass labels better than SAM 3. In annotate mode the perception quality is SAM 3's; our contribution is scheduling, pipeline, and the agent-native interface.
 - It does not cover more than 10 concepts per job. Throughput at 11–20 concepts is unmeasured, and the job limit is unchanged.
 - Concepts were given (the categories present in each image), so this measures the labeling path, not concept discovery.
 - One dataset (COCO val2017), one GPU (NVIDIA L4), one score threshold (0.5). Absolute precision/recall figures are properties of that setup, not promises about your data.
@@ -75,7 +75,7 @@ Workloads, margins, and raw results are public in the repository:
 - [Independent validation result (300 images)](https://github.com/santleme/spyglass/blob/main/benchmarks/results/2026-12-14-concept-batch-gt-validation300.json)
 - [Equivalence rounds](https://github.com/santleme/spyglass/blob/main/benchmarks/results/2026-12-14-concept-batch-ab.json) and [round 2](https://github.com/santleme/spyglass/blob/main/benchmarks/results/2026-12-14-concept-batch-ab-round2.json) — the failed equivalence gate, recorded unedited.
 
-## What Spyglass records for each job
+## What spyglass records for each job
 
 Each completed job writes these values to `report.json`:
 
@@ -91,7 +91,7 @@ Use them to measure your own inputs. See [Methodology](/docs/methodology).
 
 ## Published SAM 3 results
 
-SAM 3 is the model Spyglass runs. Meta publishes its results on the SA-Co/Gold benchmark in the [SAM 3 README](https://github.com/facebookresearch/sam3#sa-co-dataset). The metric is mask cgF1. These numbers are Meta's, not Spyglass's.
+SAM 3 is the model spyglass runs. Meta publishes its results on the SA-Co/Gold benchmark in the [SAM 3 README](https://github.com/facebookresearch/sam3#sa-co-dataset). The metric is mask cgF1. These numbers are Meta's, not spyglass's.
 
 | Model | mask cgF1 |
 |---|---|
@@ -100,11 +100,11 @@ SAM 3 is the model Spyglass runs. Meta publishes its results on the SA-Co/Gold b
 | OWLv2* | 24.6 |
 | DINO-X | 21.3 |
 | Gemini 2.5 | 13.0 |
-| Spyglass | Not scored on SA-Co/Gold (COCO sample above) |
+| spyglass | Not scored on SA-Co/Gold (COCO sample above) |
 
 The source marks OWLv2 with an asterisk. Read the SAM 3 README for the meaning and the conditions of each row.
 
 ## Before you cite a result
 
-- A Spyglass number needs a run with a stated input, object list, format, frame count and hardware.
+- A spyglass number needs a run with a stated input, object list, format, frame count and hardware.
 - A result from one run is one observation. Repeat the run before you report it.

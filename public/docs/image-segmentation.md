@@ -1,6 +1,6 @@
 # Image segmentation
 
-Spyglass runs SAM 3 on each frame. For every object it finds, SAM 3 returns a box and a mask. Spyglass writes both to the dataset.
+spyglass runs SAM 3 on each frame. For every object it finds, SAM 3 returns a box and a mask. spyglass writes both to the dataset.
 
 ## What SAM 3 returns
 
@@ -10,7 +10,7 @@ For each object in a frame, SAM 3 returns:
 - A mask: the exact pixels of the object.
 - A score from 0 to 1.
 
-Spyglass keeps detections with a score of 0.5 or higher. Lower scores are dropped. The threshold is recorded in `manifest.json` under `model.score_threshold`.
+spyglass keeps detections with a score of 0.5 or higher. Lower scores are dropped. The threshold is recorded in `manifest.json` under `model.score_threshold`.
 
 ## Which format keeps which data
 
@@ -24,7 +24,7 @@ Use `yolo-seg` when you train a segmentation model. Use `yolo` for a detection m
 
 ## Polygon limits in `yolo-seg`
 
-A YOLO-seg label is one polygon per object. Spyglass keeps only the largest outline of each mask. A mask with holes or several separate parts loses the smaller parts. The number of affected instances is written to `report.json`:
+A YOLO-seg label is one polygon per object. spyglass keeps only the largest outline of each mask. A mask with holes or several separate parts loses the smaller parts. The number of affected instances is written to `report.json`:
 
 ```text
 "limitations": [

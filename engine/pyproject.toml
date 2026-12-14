@@ -4,7 +4,7 @@
 [project]
 name = "spyglass-engine"
 version = "0.1.0"
-description = "Spyglass GPU engine: frame selection, SAM 3 inference, dataset export"
+description = "spyglass GPU engine: frame selection, SAM 3 inference, dataset export"
 requires-python = ">=3.12"
 
 [tool.ruff]

@@ -72,7 +72,7 @@ export function fullMarkdown(): string {
     );
     return `## ${group}\n\n${pages.join("\n\n")}`;
   });
-  return `# Spyglass documentation\n\n${parts.join("\n\n")}\n`;
+  return `# spyglass documentation\n\n${parts.join("\n\n")}\n`;
 }
 
 export type SearchEntry = { slug: string; title: string; group: string; headings: string[]; text: string };

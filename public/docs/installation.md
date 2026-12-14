@@ -34,10 +34,6 @@ Check the install:
 spyglass --version
 ```
 
-```text
-0.2.x
-```
-
 ### `spyglass: command not found` after installing
 
 npm's global bin folder is not always on `PATH` (custom prefix, version-manager

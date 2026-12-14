@@ -1,4 +1,4 @@
-"""Spyglass quality benchmark on COCO val2017.
+"""spyglass quality benchmark on COCO val2017.
 
 Methodology (pre-registered, seed fixed):
 - Sample: 50 images drawn with random.Random(42) from val2017 images that have

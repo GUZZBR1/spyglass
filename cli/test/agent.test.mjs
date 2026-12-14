@@ -15,7 +15,7 @@ let server, api;
 
 function handler(req, res) {
   const json = (body) => res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
-  if (req.url === "/") return json({ service: "Spyglass API", version: "v1" });
+  if (req.url === "/") return json({ service: "spyglass API", version: "v1" });
   if (req.headers.authorization !== "Bearer test-token") return res.writeHead(401, { "content-type": "application/json" })
     .end(JSON.stringify({ error: { code: "not_authenticated", message: "bad token" } }));
   if (req.url === "/v1/me") return json({ email: "a@example.com" });

@@ -1,4 +1,4 @@
-# Spyglass API
+# spyglass API
 
 Cloudflare Worker with D1 (ledger, jobs) and R2 (temporary files).
 Proprietary: the API and infrastructure are not open source. See ../LICENSING.md

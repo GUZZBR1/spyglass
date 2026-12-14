@@ -7,7 +7,7 @@ One job can take many inputs: a folder of images, a folder of videos, or direct 
 A job takes one of these:
 
 - One image or one video.
-- A folder. Spyglass reads the media files in that folder. It does not read subfolders or hidden files.
+- A folder. spyglass reads the media files in that folder. It does not read subfolders or hidden files.
 - A direct link to a media file, such as `https://example.com/clip.mp4`. Your machine downloads the file, then uploads it. The link must point at the file itself, not at a web page. Links and redirects must resolve to public hosts; local/private network addresses and HTTPS-to-HTTP redirects are rejected.
 
 ```bash
@@ -46,7 +46,7 @@ spyglass cancel job_9b03e2
 
 ## Run without waiting
 
-`--no-wait` returns the job ID at once. Check it later:
+`--no-wait` submits the job and returns at once: the job ID in human mode, the full job object in JSON mode. Check it later:
 
 ```bash
 spyglass annotate ./footage --objects "hand" --max-cost 1.00 --no-wait

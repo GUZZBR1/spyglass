@@ -127,7 +127,7 @@ type Job = { id: string; state: string; reserved_micro: number; used_micro: numb
 
 const MAX_BYTES = 2 * 1024 ** 3;
 
-/** A direct link to a media file is fetched by this machine, never by Spyglass servers. */
+/** A direct link to a media file is fetched by this machine, never by spyglass servers. */
 async function fetchLink(link: string) {
   const url = new URL(link);
   const name = basename(decodeURIComponent(url.pathname));
@@ -400,7 +400,7 @@ program.command("discover")
   .argument("<input>", INPUT)
   .option("--frames <n>", "frames to look at, 1 to 20; standalone discovery is a flat $0.25", integer, 20)
   .requiredOption("--max-cost <usd>", "your dollar cap, required; you are never charged above it", money)
-  .option("--no-wait", "return the job id without waiting")
+  .option("--no-wait", "submit the job and return at once: the job ID in human mode, the full job object in JSON mode")
   .action(async (input, o: { frames: number; maxCost: number; wait: boolean }) => {
     const files = await collect(input);
     const config = discoverSettings(files, o.frames);
@@ -419,7 +419,7 @@ program.command("discover")
 annotation(program.command("annotate"))
   .requiredOption("--max-cost <usd>", "your dollar cap, required, discovery included; you are never charged above it", money)
   .option("--output <dir>", "where to put the dataset", "./dataset")
-  .option("--no-wait", "return the job id without waiting (discovery still runs first for --objects auto)")
+  .option("--no-wait", "submit the job and return at once: the job ID in human mode, the full job object in JSON mode (with --objects auto, discovery runs first and the object also has discovered_objects)")
   .action(async (input, o: Options) => {
     const started = Date.now();
     if ((await readdir(o.output).catch(() => [])).length) throw new CliError(`Output directory is not empty: ${o.output}`, 2, "output_not_empty");

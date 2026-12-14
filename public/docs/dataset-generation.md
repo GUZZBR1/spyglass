@@ -14,7 +14,7 @@ COCO:
 dataset/
 ├── annotations.json
 ├── images/
-│   ├── 000001.jpg
+│   ├── 000000.jpg
 │   └── …
 ├── manifest.json
 └── report.json
@@ -26,16 +26,16 @@ YOLO and YOLO-seg:
 dataset/
 ├── data.yaml
 ├── images/
-│   ├── 000001.jpg
+│   ├── 000000.jpg
 │   └── …
 ├── labels/
-│   ├── 000001.txt
+│   ├── 000000.txt
 │   └── …
 ├── manifest.json
 └── report.json
 ```
 
-Images are numbered in the order they were selected, starting at `000001`. A label file has the same name as its image.
+Images are numbered by their position in the selection, starting at `000000`. If a selected frame fails, its number is skipped, so the folder has gaps, and the failure is listed in `failures` in `report.json`. A label file has the same name as its image.
 
 ## Files
 
@@ -61,7 +61,60 @@ seconds_total               time for the whole job
 seconds_inference           time spent in SAM 3
 device                      the hardware that ran SAM 3
 limitations                 what the run cannot tell you
+produced                    video frames and still images produced, which set the charge
+concept_batching            optional: how the object names were grouped for SAM 3
 ```
+
+Example values for a YOLO job with `--objects "hand,screwdriver,glove"` on two videos and one photo. The numbers are examples:
+
+```json
+{
+  "produced": { "video_frames": 2, "images": 1 },
+  "images": 3,
+  "objects": 7,
+  "objects_per_class": {
+    "hand": 5,
+    "screwdriver": 2,
+    "glove": 0
+  },
+  "images_without_detections": [
+    "images/000002.jpg"
+  ],
+  "failures": [
+    {
+      "source": "clip.mp4",
+      "timestamp": 14.2,
+      "error": "frame extraction failed"
+    },
+    {
+      "source": "extra.mp4",
+      "error": "skipped: max_frames reached"
+    }
+  ],
+  "near_duplicates_removed": 4,
+  "seconds_total": 96.41,
+  "seconds_inference": 58.07,
+  "device": "cuda",
+  "limitations": [
+    "Annotations come from a model and were not reviewed by a person.",
+    "No detection does not prove an object is absent.",
+    "Each frame is annotated on its own; objects are not tracked across frames.",
+    "data.yaml uses the same images for train and val; split by source before evaluating."
+  ]
+}
+```
+
+Field types:
+
+- `images`, `objects` and `near_duplicates_removed` are integers.
+- `produced` has the integers `video_frames` and `images`.
+- `concept_batching` is an object that only some runs have. Treat it as optional.
+- `objects_per_class` maps each class name to an integer. Every name in `--objects` is a key, so a class with no objects shows `0`.
+- `images_without_detections` is an array of paths relative to the dataset folder, such as `images/000002.jpg`. It is a list, not a count.
+- `failures` is an array of objects with `source` (the input file name) and `error` (a message). `timestamp` is on failures of a frame: seconds into a video, or `null` for a still image. An input that was skipped or could not be read has only `source` and `error`.
+- `seconds_total` and `seconds_inference` are numbers of seconds, rounded to 0.01.
+- `device` is a string such as `cuda` or `cpu`, or `null` when the model reports no device.
+- `limitations` is an array of strings. Every report has the four lines in the example. A fifth line, with the number of instances that lost parts in polygon export, appears only for `yolo-seg` jobs.
 
 Read `report.json` before you train. Check `failures` and `images_without_detections` first.
 

@@ -10,6 +10,7 @@ import { CostEstimator } from "@/components/cost-estimator";
 import { OutputExplorer } from "@/components/output-explorer";
 import { HeroScene } from "@/components/hero-scene";
 import { InstallTabs } from "@/components/install-tabs";
+import { LogoMark } from "@/components/logo-mark";
 import { Opening } from "@/components/opening";
 import { ShoreEdge } from "@/components/shore-edge";
 import { ShoreScene } from "@/components/shore-scene";
@@ -20,27 +21,25 @@ import { Why } from "@/components/why";
 // Public on purpose: it is in the mail link.
 const CONTACT = process.env.NEXT_PUBLIC_CONTACT_EMAIL ?? "";
 
-const MAILTO = `mailto:${CONTACT}?subject=${encodeURIComponent("Spyglass beta access")}&body=${encodeURIComponent("Name:\nOrganization:\nWhat do you want to annotate?\n")}`;
+const MAILTO = `mailto:${CONTACT}?subject=${encodeURIComponent("spyglass beta access")}&body=${encodeURIComponent("Name:\nOrganization:\nWhat do you want to annotate?\n")}`;
 
-const AGENT_PROMPT = "Read https://spyglass-roan.vercel.app/skill.md and help me set up Spyglass.";
+const AGENT_PROMPT = "Read https://spyglass-roan.vercel.app/skill.md and help me set up spyglass.";
 const LD = {
-  "@context": "https://schema.org", "@type": "SoftwareApplication", name: "Spyglass", url: "https://spyglass-roan.vercel.app",
+  "@context": "https://schema.org", "@type": "SoftwareApplication", name: "spyglass", url: "https://spyglass-roan.vercel.app",
   applicationCategory: "DeveloperApplication", operatingSystem: "Linux, macOS, Windows",
-  description: "Turn any video into a labeled computer vision dataset. Spyglass discovers the objects, then labels them. Built for AI agents. Private beta.",
+  description: "Turn any video into a labeled computer vision dataset. spyglass discovers the objects, then labels them. Built for AI agents. Private beta.",
 };
 
 const STEPS: { step: Step; title: string; text: string }[] = [
   { step: "record", title: "Point it at your footage", text: "Images, a folder or hours of video, as they are." },
-  { step: "structure", title: "No need to name anything", text: "Spyglass discovers what is in the footage, then labels it. Or name up to ten things yourself." },
+  { step: "structure", title: "No need to name anything", text: "spyglass discovers what is in the footage, then labels it. Or name up to ten things yourself." },
   { step: "review", title: "Check and train", text: "SAM 3 proposes boxes and masks. Review them, then train." },
 ];
 
 function Logo({ describedBy }: { describedBy: string }) {
   return (
     <a className="logo" href="#top" aria-describedby={describedBy}>
-      <svg viewBox="0 0 30 20" width="42" height="28" aria-hidden="true">
-        <path fill="currentColor" d="M10.5 0h9v9h-9zM21 0h9v9h-9zM0 10.5h9v9H0zM10.5 10.5h9v9h-9z" />
-      </svg>
+      <LogoMark width={42} height={28} />
       spyglass
     </a>
   );
@@ -67,7 +66,7 @@ export default function Home() {
               </nav>
             </header>
             <h1>Turn any video into a dataset.</h1>
-            <p>Spyglass discovers the objects in your footage and labels them: boxes and masks in COCO or YOLO. No need to name anything. Your agent runs it.</p>
+            <p>spyglass discovers the objects in your footage and labels them: boxes and masks in COCO or YOLO. No need to name anything. Your agent runs it.</p>
             <InstallTabs />
             <a className="hero-cta" href="#demo">
               Request access ▷
@@ -106,8 +105,8 @@ export default function Home() {
             </code>
           </pre>
           <p>
-            <Link href="/docs/cli-reference">Commands</Link> · <a href="/skill.md">Agent skill</a> ·{" "}
-            <a href="/llms.txt">llms.txt</a>
+            <Link href="/docs/cli-reference">CLI reference</Link> ·{" "}
+            <Link href="/docs/use-cases/ai-agents">Using your agent</Link>
           </p>
         </section>
 

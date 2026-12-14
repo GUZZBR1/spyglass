@@ -35,6 +35,11 @@ test("sitemap lists every docs page and no stale ones", () => {
   assert.deepEqual(listed.sort(), [...sidebarSlugs()].sort());
 });
 
+test("llms.txt lists every docs page and no stale ones", () => {
+  const listed = [...read("public/llms.txt").matchAll(/\]\(https:\/\/[^/\s)]+\/docs\/([^\s)#?]+)\.md\)/g)].map((match) => match[1]);
+  assert.deepEqual(listed.sort(), [...sidebarSlugs()].sort());
+});
+
 test("every redirect destination is a real docs page", () => {
   const config = read("next.config.ts");
   const moved = [...config.matchAll(/\["([^"]+)", "([^"]+)"\]/g)];

@@ -1,6 +1,6 @@
 # Pricing
 
-Spyglass is priced in dollars. Video is **$0.10 per minute** at 1 frame per
+spyglass is priced in dollars. Video is **$0.10 per minute** at 1 frame per
 second ($6.00 per hour); images are **$2.00 per 1,000**. Object discovery is
 included with annotation. The service is in private beta with no payments
 yet: invited accounts receive **$20.00 of free processing balance**.

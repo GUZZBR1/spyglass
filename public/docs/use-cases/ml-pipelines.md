@@ -1,6 +1,6 @@
 # ML pipelines
 
-Run Spyglass in a script or in CI, then feed the dataset to your training step.
+Run spyglass in a script or in CI, then feed the dataset to your training step.
 
 ## Set the environment
 

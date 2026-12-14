@@ -1,4 +1,4 @@
-/** The only copy of the Spyglass banner. For people at an interactive terminal: anything that reads
+/** The only copy of the spyglass banner. For people at an interactive terminal: anything that reads
  *  the CLI through a pipe, or asks for --json, gets no drawing and no ANSI. */
 import { layout, nextSteps } from "./layout.js";
 import { colorLevel } from "./terminal.js";
