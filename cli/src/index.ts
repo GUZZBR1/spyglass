@@ -123,7 +123,7 @@ type Concept = { name: string; categories: Record<string, number>; frames_seen: 
 type Job = { id: string; state: string; reserved_micro: number; used_micro: number | null;
   reserved_usd: number; used_usd: number | null; error: string | null;
   config?: { objects?: string[] } & Record<string, unknown>;
-  report: { images: number; objects: number; failures: unknown[]; kind?: string; sampled_frames?: number; concepts?: Concept[] } | null };
+  report: { images: number; objects: number; failures: unknown[]; kind?: string; sampled_frames?: number; caption_failed?: number; concepts?: Concept[] } | null };
 
 const MAX_BYTES = 2 * 1024 ** 3;
 
@@ -332,10 +332,19 @@ const annotation = (command: Command) => command
  *  empty scene: resuming it would refuse forever with no_concepts and
  *  never re-run. Caption failures carry a frame index; selection
  *  warnings (skipped files) do not. */
-const deadDiscovery = (job: Job) => job.state === "completed" && job.report?.kind === "discover"
-  && !(job.report.concepts?.length)
-  && job.report.failures.filter((f) => typeof f === "object" && f !== null && "frame" in f).length
-     >= (job.report.sampled_frames ?? Infinity);
+const deadDiscovery = (job: Job) => {
+  if (job.state !== "completed" || job.report?.kind !== "discover" || job.report.concepts?.length)
+    return false;
+  const sampled = job.report.sampled_frames ?? Infinity;
+  if (typeof job.report.caption_failed === "number")
+    return job.report.caption_failed >= sampled;
+  // Historical reports have no caption_failed count, and decode failures
+  // also carry a frame index. Only an unambiguous caption-stage signature
+  // (GPU OOM) marks a dead attempt; ambiguous paid results are preserved.
+  return job.report.failures.filter((f) => typeof f === "object" && f !== null
+    && "error" in f && /OutOfMemoryError|CUDA out of memory/.test(String((f as { error: unknown }).error))).length
+    >= sampled;
+};
 
 async function submit(config: object, files: Awaited<ReturnType<typeof collect>>, key: string, maxCostMicro: number) {
   let job!: Job;
