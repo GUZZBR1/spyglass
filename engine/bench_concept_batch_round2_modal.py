@@ -219,13 +219,21 @@ class Bench:
         """
         torch = self.torch
         inner = self.model.processor.model
-        # Grounding head only: round 2's first run hooked the first 40
-        # name matches, which were all language-backbone modules that
-        # never fire on a text-cache hit. Exclude the backbone towers.
-        hooked = [(name, module) for name, module in inner.named_modules()
-                  if name and not name.startswith("backbone")
-                  and any(part in name for part in HOOK_NAME_PARTS)]
-        hooked = hooked[:60]
+        # Grounding head only, quota per top-level group: earlier runs
+        # hooked the first name matches, which were all language-backbone
+        # (never fires on a text-cache hit) then all geometry_encoder.
+        # Keep the last modules of each group (deepest stages) so decoder,
+        # dot-product scoring and segmentation head are represented.
+        groups = {}
+        for name, module in inner.named_modules():
+            if not name or name.startswith("backbone"):
+                continue
+            if not any(part in name for part in HOOK_NAME_PARTS):
+                continue
+            groups.setdefault(name.split(".")[0], []).append((name, module))
+        hooked = []
+        for group in sorted(groups):
+            hooked.extend(groups[group][-14:])
         captured = {}
 
         def make_hook(name):
@@ -270,8 +278,14 @@ class Bench:
                     _diff_calls(per_module, name, serial_acts.get(name, []),
                                 batched_acts.get(name, []), len(concepts), torch)
         except Exception as error:  # hooks must not sink the whole round
+            import traceback
+
             return {"error": f"{type(error).__name__}: {error}",
-                    "hooked_modules": [name for name, _ in hooked]}
+                    "traceback_tail": traceback.format_exc()[-1200:],
+                    "hooked_modules": [name for name, _ in hooked],
+                    "all_non_backbone_modules": [
+                        name for name, _ in inner.named_modules()
+                        if name and not name.startswith("backbone")]}
         finally:
             for handle in handles:
                 handle.remove()
@@ -284,43 +298,99 @@ class Bench:
                 "per_stage": per_module}
 
     def fp32_dense(self, dense, concepts):
-        """H2: serial vs batched in fp32 on the dense scenes, N=10.
+        """H2: grounding head in fp32, identical bf16 backbone features.
 
-        Autocast off via monkeypatch (Sam3.__call__ hardcodes bf16
-        autocast; production code stays untouched), text cache cleared so
-        language encodings are fp32 too, weights cast to fp32 if they
-        loaded in bf16 (recorded; cast back afterwards — bf16->fp32->bf16
-        is exact for representable values). Failure is recorded, not fatal:
-        fp32 attention may hit kernels that only exist for half precision.
+        Full-model fp32 breaks inside the ViT backbone (SAM 3 hardcodes
+        bf16 casts there; measured twice: "mat1 and mat2 must have the
+        same dtype, BFloat16 and Float" in vitdet). That is also the wrong
+        isolation: the divergence under investigation is in the head, so
+        backbone features are computed once under the normal bf16 autocast
+        and shared by both arms, then the head runs with autocast off,
+        weights/buffers cast to fp32 and every head input cast to fp32.
+        Language encodings come from the bf16 cache cast to fp32 —
+        identical inputs for serial and batched; only head numerics vary.
+        Failure is recorded, not fatal.
         """
         torch = self.torch
         inner = self.model.processor.model
         param = next(inner.parameters())
         weight_dtype = str(param.dtype)
-        cast = param.dtype != torch.float32
         original_autocast = torch.autocast
         original_amp_autocast = torch.amp.autocast
         try:
-            # Params load fp32 but some buffers/submodules sit in bf16
-            # (first run: "mat1 and mat2 must have the same dtype, BFloat16
-            # and Float"); float() casts params and buffers alike. This
-            # arm runs last, so no restore is needed afterwards.
-            inner.float()
+            # Backbone features first, normal bf16 path, shared by arms.
+            backbone_outs = []
+            self.model.concept_batch = 1
+            with torch.autocast("cuda", dtype=torch.bfloat16), torch.inference_mode():
+                for img in dense:
+                    backbone_outs.append({
+                        key: value.detach().clone() if hasattr(value, "detach") else value
+                        for key, value in
+                        self.model._encode_image(self.model._pixels(img)).items()})
+            language = {concept: {key: value.float()
+                                  for key, value in
+                                  self.model._language_outputs(concept).items()}
+                        for concept in concepts}
+            inner.float()  # head params+buffers fp32; backbone already done
             torch.autocast = lambda *a, **k: contextlib.nullcontext()
             torch.amp.autocast = lambda *a, **k: contextlib.nullcontext()
-            self.model._language.clear()
             self.model._find_stages = {}
             self.model._dummy_prompt = None
+
+            def head_scores(chunk):
+                """Per-(image, concept) query probs from the fp32 head."""
+                captured = []
+                original = self.model._detections
+
+                def recording(class_id, probs, boxes, masks, width, height):
+                    captured.append([round(float(p), 6)
+                                     for p in probs.float().cpu()])
+                    return original(class_id, probs, boxes, masks, width, height)
+
+                self.model._detections = recording
+                try:
+                    with torch.inference_mode():
+                        for img, backbone_out in zip(dense, backbone_outs):
+                            width, height = img.size
+                            step = chunk or len(concepts)
+                            for start in range(0, len(concepts), step):
+                                group = concepts[start:start + step]
+                                inputs = {key: value.float()
+                                          if hasattr(value, "float") else value
+                                          for key, value in backbone_out.items()}
+                                inputs.update({
+                                    key: torch.cat(
+                                        [language[c][key] for c in group],
+                                        dim={"language_features": 1,
+                                             "language_embeds": 1,
+                                             "language_mask": 0}[key])
+                                    for key in language[group[0]]})
+                                find_stage, dummy = self.model._find_stage(len(group))
+                                output = self.model._forward_grounding(
+                                    backbone_out=inputs, find_input=find_stage,
+                                    geometric_prompt=dummy, find_target=None)
+                                probs = (output["pred_logits"].sigmoid()
+                                         * output["presence_logit_dec"].sigmoid()
+                                         .unsqueeze(1)).squeeze(-1)
+                                for index in range(len(group)):
+                                    self.model._detections(
+                                        start + index, probs[index],
+                                        output["pred_boxes"][index],
+                                        output["pred_masks"][index], width, height)
+                finally:
+                    self.model._detections = original
+                return captured
+
             started = time.monotonic()
-            serial_scores = self.capture_scores(concepts, 1, dense)
+            serial_scores = head_scores(1)
             serial_seconds = time.monotonic() - started
             started = time.monotonic()
-            batched_scores = self.capture_scores(concepts, None, dense)
+            batched_scores = head_scores(None)
             batched_seconds = time.monotonic() - started
             band = band_analysis(serial_scores, batched_scores)
             return {
+                "scope": "grounding head fp32, backbone features bf16 shared",
                 "weight_dtype_loaded": weight_dtype,
-                "weights_cast_to_fp32": cast,
                 "serial_seconds_dense6": round(serial_seconds, 2),
                 "batched_seconds_dense6": round(batched_seconds, 2),
                 "threshold_band": band,
@@ -332,13 +402,13 @@ class Bench:
             import traceback
 
             return {"weight_dtype_loaded": weight_dtype,
-                    "weights_cast_to_fp32": cast,
                     "error": f"{type(error).__name__}: {error}",
                     "traceback_tail": traceback.format_exc()[-1500:]}
         finally:
             torch.autocast = original_autocast
             torch.amp.autocast = original_amp_autocast
-            self.model._language.clear()  # drop fp32 text encodings
+            self.model._language.clear()
+
 
 
 def _first_tensor(output):
@@ -407,6 +477,9 @@ def _diff_calls(per_module, name, serial_calls, batched_calls, concepts, torch):
                         and sliced.numel() == serial_values.numel():
                     sliced = sliced.reshape(serial_values.shape)
             if sliced is None or serial_values.shape != sliced.shape:
+                stats["unsliceable"] += 1
+                continue
+            if serial_values.numel() == 0:
                 stats["unsliceable"] += 1
                 continue
             diff = (serial_values - sliced).abs()

@@ -1,0 +1,133 @@
+{
+  "operation": "concept_batch_ab_round2",
+  "measured": "2026-12-14",
+  "code": "perf/concept-batch (SPYGLASS_CONCEPT_BATCH, stacked on PR #36)",
+  "environment": {
+    "provider": "modal",
+    "gpu": "NVIDIA L4",
+    "cpu": 8,
+    "model": "SAM 3 (official, bf16 autocast; fp32 arm autocast off)"
+  },
+  "workload": "same pool as round 1: 24 variants of COCO val2017 000000039769 plus 6 densest val2017 images; timed N=[3, 4, 5, 10] one round serial vs batched; per-query band capture N=5/10 on 12 images; activation diff and fp32 arms on the 6 dense scenes at N=10",
+  "metrics": {
+    "load_seconds": 20.48,
+    "fetch_seconds": 4.74,
+    "dense_images": [
+      {
+        "image_id": 435081,
+        "file_name": "000000435081.jpg",
+        "instance_annotations": 62
+      },
+      {
+        "image_id": 470924,
+        "file_name": "000000470924.jpg",
+        "instance_annotations": 55
+      },
+      {
+        "image_id": 18380,
+        "file_name": "000000018380.jpg",
+        "instance_annotations": 53
+      },
+      {
+        "image_id": 303566,
+        "file_name": "000000303566.jpg",
+        "instance_annotations": 53
+      },
+      {
+        "image_id": 31296,
+        "file_name": "000000031296.jpg",
+        "instance_annotations": 52
+      },
+      {
+        "image_id": 36494,
+        "file_name": "000000036494.jpg",
+        "instance_annotations": 49
+      }
+    ],
+    "gate2_declared_before_running": {
+      "max_unmatched_rate": 0.005,
+      "min_matched_mask_iou": 0.99,
+      "max_matched_score_diff": 0.01,
+      "max_flips_per_10k_queries": 5.0,
+      "match_iou_floor": 0.5,
+      "fp32_max_score_diff": 0.01,
+      "fp32_shrink_factor": 10.0
+    },
+    "per_concept_count": {},
+    "h3_activation_diff_dense_n10": {
+      "error": "RuntimeError: max(): Expected reduction dim to be specified for input.numel() == 0. Specify the reduction dim with the 'dim' argument.",
+      "hooked_modules": [
+        "geometry_encoder",
+        "geometry_encoder.pos_enc",
+        "geometry_encoder.label_embed",
+        "geometry_encoder.cls_embed",
+        "geometry_encoder.points_direct_project",
+        "geometry_encoder.points_pool_project",
+        "geometry_encoder.points_pos_enc_project",
+        "geometry_encoder.boxes_direct_project",
+        "geometry_encoder.boxes_pool_project",
+        "geometry_encoder.boxes_pos_enc_project",
+        "geometry_encoder.final_proj",
+        "geometry_encoder.norm",
+        "geometry_encoder.img_pre_norm",
+        "geometry_encoder.encode",
+        "geometry_encoder.encode.0",
+        "geometry_encoder.encode.0.self_attn",
+        "geometry_encoder.encode.0.self_attn.out_proj",
+        "geometry_encoder.encode.0.cross_attn_image",
+        "geometry_encoder.encode.0.cross_attn_image.out_proj",
+        "geometry_encoder.encode.0.linear1",
+        "geometry_encoder.encode.0.dropout",
+        "geometry_encoder.encode.0.linear2",
+        "geometry_encoder.encode.0.norm1",
+        "geometry_encoder.encode.0.norm2",
+        "geometry_encoder.encode.0.norm3",
+        "geometry_encoder.encode.0.dropout1",
+        "geometry_encoder.encode.0.dropout2",
+        "geometry_encoder.encode.0.dropout3",
+        "geometry_encoder.encode.1",
+        "geometry_encoder.encode.1.self_attn",
+        "geometry_encoder.encode.1.self_attn.out_proj",
+        "geometry_encoder.encode.1.cross_attn_image",
+        "geometry_encoder.encode.1.cross_attn_image.out_proj",
+        "geometry_encoder.encode.1.linear1",
+        "geometry_encoder.encode.1.dropout",
+        "geometry_encoder.encode.1.linear2",
+        "geometry_encoder.encode.1.norm1",
+        "geometry_encoder.encode.1.norm2",
+        "geometry_encoder.encode.1.norm3",
+        "geometry_encoder.encode.1.dropout1",
+        "geometry_encoder.encode.1.dropout2",
+        "geometry_encoder.encode.1.dropout3",
+        "geometry_encoder.encode.2",
+        "geometry_encoder.encode.2.self_attn",
+        "geometry_encoder.encode.2.self_attn.out_proj",
+        "geometry_encoder.encode.2.cross_attn_image",
+        "geometry_encoder.encode.2.cross_attn_image.out_proj",
+        "geometry_encoder.encode.2.linear1",
+        "geometry_encoder.encode.2.dropout",
+        "geometry_encoder.encode.2.linear2",
+        "geometry_encoder.encode.2.norm1",
+        "geometry_encoder.encode.2.norm2",
+        "geometry_encoder.encode.2.norm3",
+        "geometry_encoder.encode.2.dropout1",
+        "geometry_encoder.encode.2.dropout2",
+        "geometry_encoder.encode.2.dropout3",
+        "geometry_encoder.encode_norm",
+        "transformer.encoder",
+        "transformer.encoder.layers",
+        "transformer.encoder.layers.0"
+      ]
+    },
+    "h2_fp32_dense_n10": {
+      "weight_dtype_loaded": "torch.float32",
+      "weights_cast_to_fp32": false,
+      "error": "RuntimeError: mat1 and mat2 must have the same dtype, but got BFloat16 and Float",
+      "traceback_tail": "\n    return forward_call(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/usr/local/lib/python3.12/site-packages/sam3/model/vitdet.py\", line 754, in forward\n    x = x + self.dropout(self.drop_path(self.ls2(self.mlp(self.norm2(x)))))\n                                                 ^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/usr/local/lib/python3.12/site-packages/torch/nn/modules/module.py\", line 1776, in _wrapped_call_impl\n    return self._call_impl(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/usr/local/lib/python3.12/site-packages/torch/nn/modules/module.py\", line 1787, in _call_impl\n    return forward_call(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/usr/local/lib/python3.12/site-packages/sam3/model/vitdet.py\", line 74, in forward\n    x = self.fc2(x)\n        ^^^^^^^^^^^\n  File \"/usr/local/lib/python3.12/site-packages/torch/nn/modules/module.py\", line 1776, in _wrapped_call_impl\n    return self._call_impl(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/usr/local/lib/python3.12/site-packages/torch/nn/modules/module.py\", line 1787, in _call_impl\n    return forward_call(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/usr/local/lib/python3.12/site-packages/torch/nn/modules/linear.py\", line 134, in forward\n    return F.linear(input, self.weight, self.bias)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nRuntimeError: mat1 and mat2 must have the same dtype, but got BFloat16 and Float\n"
+    },
+    "billed_seconds_estimate": 59.3,
+    "cost_usd_estimate": 0.018,
+    "cost_basis": "Modal list prices Dec 2026 (benchmarks/latest.json); load, fetch, timed rounds, capture, hooks, fp32 arm and 30 s scaledown; warmup excluded; memory not included; estimate, not an invoice"
+  },
+  "caveats": "One source image's variants plus 6 dense images, as round 1. Activation tensors above 100k elements are stride-sampled before diffing. fp32 arm disables autocast (and casts weights if they load in bf16, recorded in the record); attention may fall back to math kernels there \u2014 timing of that arm is not a production figure, only its divergence is. 20-concept cost remains a projection, not measured here."
+}
