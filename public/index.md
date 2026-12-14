@@ -1,12 +1,12 @@
 # Spyglass
 
-Let your agent see more. Turn hours of video into labeled datasets: name the objects, get boxes and masks
+Let your agent see more. Turn any video into a labeled dataset: Spyglass discovers the objects, then labels them with boxes and masks
 in COCO, YOLO detection or YOLO segmentation format.
 
 ## How it works
 
 1. Bring images or video. Frames are sampled across each video; near duplicates can be removed.
-2. SAM 3 finds the objects you name and proposes boxes and masks.
+2. Spyglass discovers what is there (or finds the objects you name) and SAM 3 proposes boxes and masks.
 3. Download the dataset with a manifest and a report. Review it before you train.
 
 ## Access
@@ -17,7 +17,7 @@ what you want to annotate. You receive an invite link with credits (1 credit = 1
 ```
 npm install -g @spyglass-ai/cli
 spyglass join "<your invite link>"
-spyglass annotate ./video.mp4 --objects "hand,screwdriver" --frames 200 --format yolo-seg --max-credits 200
+spyglass annotate ./video.mp4 --objects auto --frames 200 --format yolo-seg --max-credits 400
 ```
 
 More: https://spyglass-roan.vercel.app/docs.md and https://spyglass-roan.vercel.app/skill.md

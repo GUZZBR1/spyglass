@@ -1,0 +1,59 @@
+{
+ "measured": "2026-12-13",
+ "branch": "feat/quality-benchmark",
+ "environment": {
+  "annotate_gpu": "L4",
+  "discover_gpu": "T4",
+  "provider": "modal",
+  "model": {
+   "model": "SAM 3",
+   "code_commit": "e5c4f025d249bee7882e25251e6c331f3830d101",
+   "checkpoint": "facebook/sam3/sam3.pt",
+   "checkpoint_revision": "3c879f39826c281e95690f02c7821c4de09afae7",
+   "device": "cuda",
+   "precision": "bfloat16",
+   "score_threshold": 0.5
+  }
+ },
+ "methodology": "benchmarks/quality.py docstring: COCO val2017, 50 images seed 42, GT category prompts, greedy IoU matching, recall@IoU>=0.5; discovery on first 25 images, exact-string concept match vs COCO categories (synonyms and non-COCO scene concepts count as misses/false positives, so discovery precision understates usefulness).",
+ "cost_usd_estimate": 0.5,
+ "cost_basis": "Estimate: annotate ~86 billed L4 seconds incl load+scaledown at USD 0.000206/s; discovery 1665 T4 caption-seconds plus per-container loads at USD 0.59/GPU-hour. One earlier failed startup run included in rounding.",
+ "sample": {
+  "dataset": "COCO val2017",
+  "images": 50,
+  "seed": 42,
+  "instances_gt": 342,
+  "predictions": 396
+ },
+ "annotate": {
+  "recall_iou50": 0.7719,
+  "mean_iou_matched": 0.8235,
+  "false_positives": 132,
+  "precision_iou50": 0.6667,
+  "by_size": {
+   "small": {
+    "gt": 126,
+    "recall_iou50": 0.6746
+   },
+   "medium": {
+    "gt": 123,
+    "recall_iou50": 0.813
+   },
+   "large": {
+    "gt": 93,
+    "recall_iou50": 0.8495
+   }
+  },
+  "seconds_per_image_mean": 0.663,
+  "load_seconds": 23.06
+ },
+ "discover": {
+  "images": 25,
+  "concept_precision": 0.1222,
+  "concept_recall": 0.4154,
+  "concepts_predicted": 221,
+  "concepts_gt": 65,
+  "seconds_per_image_mean": 66.61
+ },
+ "rescored": "2026-12-13, GT masks via pycocotools (COCO rasterization) instead of Pillow polygon fill; same cached predictions, no GPU rerun. Supersedes annotate numbers in 2026-12-13-quality.json."
+}

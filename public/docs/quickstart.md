@@ -1,6 +1,6 @@
 # Quickstart
 
-Spyglass finds the objects you name in images and video. It returns a labeled dataset: boxes and masks, in COCO, YOLO or YOLO-seg format.
+Spyglass turns images and video into a labeled dataset: boxes and masks, in COCO, YOLO or YOLO-seg format. You do not have to name the objects; discovery finds them. See [Object discovery](/docs/object-discovery).
 
 ## Install
 

@@ -1,125 +1,139 @@
 {
-    "not_measured": {
-        "accuracy_own_benchmark": null,
-        "note": "The 54.1 on the landing page is Meta's SAM 3 score (SA-Co/Gold), not a Spyglass measurement.",
-        "queue_seconds_p50_p95": null,
-        "sam3_on_t4_seconds_per_image": null
+ "not_measured": {
+  "note": "The 54.1 on the landing page is Meta's SAM 3 score (SA-Co/Gold), not a Spyglass measurement.",
+  "queue_seconds_p50_p95": null,
+  "sam3_on_t4_seconds_per_image": null
+ },
+ "note": "Last validated value per operation. Provenance and history in results/. Estimates are marked; unknown is null.",
+ "operations": {
+  "annotate_job_end_to_end": {
+   "code": "PR #4 (perf/single-pass-extraction); frame cap and concurrency in PR #5",
+   "environment": {
+    "gpu": "L4",
+    "model": "SAM 3 (official, bf16)",
+    "provider": "modal"
+   },
+   "measured": "2026-12-13",
+   "metrics": {
+    "cost_basis": "Modal list prices, Dec 2026: L4 USD 0.000206/s (rate card read 2026-12-12) plus 8 CPU cores at USD 0.0000131/core/s, over 231 billed seconds (178 job + 23 model load + 30 idle scaledown window); memory not included",
+    "cost_usd_estimate": 0.07,
+    "inference_seconds": 165,
+    "output_coco_mb": 46.3,
+    "total_seconds": 178,
+    "total_seconds_before_single_pass_extraction": 341.3
+   },
+   "source": "results/2026-12-13-annotate-job.json",
+   "workload": "500 frames sampled from 600 s synthetic video, 2 concepts"
+  },
+  "concept_discovery_samtok": {
+   "caveats": "Caption phrases are not clean classes (normalization required, PR #6). Mask count unreliable: 101 masks for 8 phrases on one image; masks are not used.",
+   "environment": {
+    "gpu": "T4",
+    "model": "SAMTok-v2-2B (bf16), phrases only, no tokenizer codec",
+    "provider": "modal"
+   },
+   "measured": "2026-12-13",
+   "metrics": {
+    "cost_basis": "T4 at USD 0.59/GPU-hour (Modal list price, Dec 2026) over 30 s warm",
+    "cost_usd_per_image_estimate": 0.005,
+    "load_seconds_including_download": 145.2,
+    "seconds_first_image_with_warmup": 144.6,
+    "seconds_per_image_warm": 30,
+    "vram_peak_gb": 8.19
+   },
+   "source": "results/2026-12-13-samtok-discovery.json",
+   "workload": "3 COCO val2017 images, dense grounded caption, 512 max tokens"
+  },
+  "frame_extraction": {
+   "code": "PR #4 (perf/single-pass-extraction)",
+   "environment": {
+    "gpu": "L4 container, cpu=8",
+    "model": null,
+    "provider": "modal"
+   },
+   "measured": "2026-12-13",
+   "metrics": {
+    "note": "single-pass range across runs 4.3-6.8 s; sequential baseline 0.36 s/frame, linear (350.6 s at 1000 frames)",
+    "seconds_500_frames_sequential_seeks_before": 180.4,
+    "seconds_500_frames_single_pass": 5.5
+   },
+   "source": "results/2026-12-13-frame-extraction.json",
+   "workload": "synthetic video 600 s, 720p30, 412 MB; 500 sampled frames"
+  },
+  "sam3_inference": {
+   "environment": {
+    "gpu": "L4",
+    "model": "SAM 3 (official, bf16)",
+    "provider": "modal"
+   },
+   "measured": "2026-12-13",
+   "metrics": {
+    "cold_start_load_seconds": 24,
+    "images_per_gpu_hour": 10470,
+    "seconds_per_image_warm": 0.33,
+    "vram_peak_gb": 5.34
+   },
+   "source": "results/2026-12-13-sam3-inference.json",
+   "workload": "100 synthetic images 1280x720, 2 concepts, 432 detections; also 500-frame job"
+  },
+  "annotate_quality_coco": {
+   "measured": "2026-12-13",
+   "source": "results/2026-12-13-quality-rescored.json",
+   "workload": "COCO val2017 sample, 50 images seed 42, GT category prompts, 342 GT instances",
+   "metrics": {
+    "recall_iou50": 0.7719,
+    "mean_iou_matched": 0.8235,
+    "precision_iou50": 0.6667,
+    "recall_small": 0.6746,
+    "recall_medium": 0.813,
+    "recall_large": 0.8495,
+    "seconds_per_image_mean": 0.663
+   },
+   "caveats": "Small sample (50 images); prompts are GT categories, so this measures labeling given correct concepts, not end-to-end auto. Discovery concept P/R in result file; exact-string vs COCO categories understates it."
+  },
+  "hero_day_cycle": {
+   "measured": "2026-12-13",
+   "code": "feat/docs-and-violet-theme, uncommitted changes on fdbe424",
+   "environment": {
+    "provider": "local",
+    "gpu": null,
+    "cpu": 12,
+    "browser": "Chrome Headless Shell 160, software rendering, WSL2"
+   },
+   "workload": "landing hero at 1440x900, next dev",
+   "metrics": {
+    "main_thread_busy_percent": {
+     "with_living_dither": 51.4,
+     "static_dither_before": 49.4
     },
-    "note": "Last validated value per operation. Provenance and history in results/. Estimates are marked; unknown is null.",
-    "operations": {
-        "annotate_job_end_to_end": {
-            "code": "PR #4 (perf/single-pass-extraction); frame cap and concurrency in PR #5",
-            "environment": {
-                "gpu": "L4",
-                "model": "SAM 3 (official, bf16)",
-                "provider": "modal"
-            },
-            "measured": "2026-12-13",
-            "metrics": {
-                "cost_basis": "Modal list prices, Dec 2026: L4 USD 0.000206/s (rate card read 2026-12-12) plus 8 CPU cores at USD 0.0000131/core/s, over 231 billed seconds (178 job + 23 model load + 30 idle scaledown window); memory not included",
-                "cost_usd_estimate": 0.07,
-                "inference_seconds": 165,
-                "output_coco_mb": 46.3,
-                "total_seconds": 178,
-                "total_seconds_before_single_pass_extraction": 341.3
-            },
-            "source": "results/2026-12-13-annotate-job.json",
-            "workload": "500 frames sampled from 600 s synthetic video, 2 concepts"
-        },
-        "concept_discovery_samtok": {
-            "caveats": "Caption phrases are not clean classes (normalization required, PR #6). Mask count unreliable: 101 masks for 8 phrases on one image; masks are not used.",
-            "environment": {
-                "gpu": "T4",
-                "model": "SAMTok-v2-2B (bf16), phrases only, no tokenizer codec",
-                "provider": "modal"
-            },
-            "measured": "2026-12-13",
-            "metrics": {
-                "cost_basis": "T4 at USD 0.59/GPU-hour (Modal list price, Dec 2026) over 30 s warm",
-                "cost_usd_per_image_estimate": 0.005,
-                "load_seconds_including_download": 145.2,
-                "seconds_first_image_with_warmup": 144.6,
-                "seconds_per_image_warm": 30,
-                "vram_peak_gb": 8.19
-            },
-            "source": "results/2026-12-13-samtok-discovery.json",
-            "workload": "3 COCO val2017 images, dense grounded caption, 512 max tokens"
-        },
-        "frame_extraction": {
-            "code": "PR #4 (perf/single-pass-extraction)",
-            "environment": {
-                "gpu": "L4 container, cpu=8",
-                "model": null,
-                "provider": "modal"
-            },
-            "measured": "2026-12-13",
-            "metrics": {
-                "note": "single-pass range across runs 4.3-6.8 s; sequential baseline 0.36 s/frame, linear (350.6 s at 1000 frames)",
-                "seconds_500_frames_sequential_seeks_before": 180.4,
-                "seconds_500_frames_single_pass": 5.5
-            },
-            "source": "results/2026-12-13-frame-extraction.json",
-            "workload": "synthetic video 600 s, 720p30, 412 MB; 500 sampled frames"
-        },
-        "sam3_inference": {
-            "environment": {
-                "gpu": "L4",
-                "model": "SAM 3 (official, bf16)",
-                "provider": "modal"
-            },
-            "measured": "2026-12-13",
-            "metrics": {
-                "cold_start_load_seconds": 24,
-                "images_per_gpu_hour": 10470,
-                "seconds_per_image_warm": 0.33,
-                "vram_peak_gb": 5.34
-            },
-            "source": "results/2026-12-13-sam3-inference.json",
-            "workload": "100 synthetic images 1280x720, 2 concepts, 432 detections; also 500-frame job"
-        },
-        "hero_day_cycle": {
-            "measured": "2026-12-13",
-            "code": "feat/docs-and-violet-theme, uncommitted changes on fdbe424",
-            "environment": {
-                "provider": "local",
-                "gpu": null,
-                "cpu": 12,
-                "browser": "Chrome Headless Shell 160, software rendering, WSL2"
-            },
-            "workload": "landing hero at 1440x900, next dev",
-            "metrics": {
-                "main_thread_busy_percent": {
-                    "with_living_dither": 51.4,
-                    "static_dither_before": 49.4
-                },
-                "dither_step_ms": 80
-            },
-            "caveats": "One run each. Software rendering overstates the cost against a GPU browser; compare the values only with each other.",
-            "source": "results/2026-12-13-hero-living-dither.json"
-        },
-        "lighthouse_scene": {
-            "measured": "2026-12-13",
-            "code": "feat/docs-and-violet-theme, uncommitted changes on fdbe424",
-            "environment": {
-                "provider": "local",
-                "gpu": null,
-                "cpu": 12,
-                "browser": "Chrome Headless Shell 160, software rendering, WSL2"
-            },
-            "workload": "landing final section on screen, next dev, 8 s window",
-            "metrics": {
-                "desktop_1440": {
-                    "fps": 59.8,
-                    "main_thread_busy_percent": 29.1
-                },
-                "mobile_390": {
-                    "fps": 60.1,
-                    "main_thread_busy_percent": 9.8
-                }
-            },
-            "caveats": "One run each. Headless software rendering on a 12 core desktop; not a phone or a GPU browser.",
-            "source": "results/2026-12-13-lighthouse-scene.json"
-        }
+    "dither_step_ms": 80
+   },
+   "caveats": "One run each. Software rendering overstates the cost against a GPU browser; compare the values only with each other.",
+   "source": "results/2026-12-13-hero-living-dither.json"
+  },
+  "lighthouse_scene": {
+   "measured": "2026-12-13",
+   "code": "feat/docs-and-violet-theme, uncommitted changes on fdbe424",
+   "environment": {
+    "provider": "local",
+    "gpu": null,
+    "cpu": 12,
+    "browser": "Chrome Headless Shell 160, software rendering, WSL2"
+   },
+   "workload": "landing final section on screen, next dev, 8 s window",
+   "metrics": {
+    "desktop_1440": {
+     "fps": 59.8,
+     "main_thread_busy_percent": 29.1
     },
-    "updated": "2026-12-13"
+    "mobile_390": {
+     "fps": 60.1,
+     "main_thread_busy_percent": 9.8
+    }
+   },
+   "caveats": "One run each. Headless software rendering on a 12 core desktop; not a phone or a GPU browser.",
+   "source": "results/2026-12-13-lighthouse-scene.json"
+  }
+ },
+ "updated": "2026-12-13"
 }

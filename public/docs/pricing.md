@@ -9,6 +9,17 @@ Spyglass uses credits. One credit is one image produced. Spyglass does not publi
 - `--max-credits` sets the limit. A job never uses more than that number.
 - A job is never billed twice. Running the same `annotate` command again resumes the same job.
 
+## Object discovery
+
+You do not have to name the objects. Discovery samples frames from your footage and names what is there:
+
+- Discovery costs 10 credits per sampled frame, up to 20 frames.
+- `spyglass discover ./video.mp4 --frames 5 --max-credits 50` only discovers: 50 credits at most.
+- `spyglass annotate ./video.mp4 --objects auto` discovers, then labels. It costs both legs: discovery frames at 10 credits each, plus 1 credit per labeled image. One `--max-credits` covers the whole run.
+- `spyglass estimate --objects auto` prints both legs before you spend anything.
+
+See [Object discovery](/docs/object-discovery).
+
 ## Check before you spend
 
 `estimate` uploads nothing and prints the most credits the job can use:
