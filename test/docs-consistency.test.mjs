@@ -67,3 +67,12 @@ test("public surfaces price in dollars, never credits", () => {
     assert.ok(pricing.includes(expected), `pricing page is missing ${expected}`);
   }
 });
+
+test("the curl example authorizes enough for the frames it asks for", () => {
+  const [, frames, max] = read("public/docs/integration-guides.md").match(/"frames":(\d+),"max_cost_micro":(\d+)/);
+  assert.ok(Number(max) >= Math.ceil((Number(frames) * 5000) / 3), `${max} microdollars cannot cover ${frames} frames`);
+});
+
+test("the estimator command samples at the 1 FPS it prices", () => {
+  assert.match(read("src/components/cost-estimator.tsx"), /--interval 1 --frames/);
+});

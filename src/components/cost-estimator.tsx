@@ -27,8 +27,9 @@ export function CostEstimator() {
           <input id="minutes" type="range" min={1} max={33} step={1} value={minutes} onChange={(event) => setMinutes(Number(event.target.value))} />
           <pre>
             <code>{`spyglass annotate ./video.mp4 --objects "hand" \\
-  --frames ${frames} --max-cost ${cost}`}</code>
+  --interval 1 --frames ${frames} --max-cost ${cost}`}</code>
           </pre>
+          <p className="kicker">If the video is longer than the minutes selected, frames are spaced further apart to stay within {frames.toLocaleString("en-US")}.</p>
         </div>
       </div>
     </section>
