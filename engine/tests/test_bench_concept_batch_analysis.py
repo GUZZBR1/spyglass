@@ -59,3 +59,30 @@ def test_band_analysis_counts_flips_and_drift():
     assert band["flips_with_both_scores_in_band"] == 2
     assert band["queries_in_band_0.4_0.6"] == 2
     assert band["score_diff_max"] == 0.02
+
+
+def test_match_detections_survives_a_flip():
+    # Round 1 paired in output order: one extra batched detection shifted
+    # every later pair. Class+IoU matching must pair the real matches and
+    # report the flip as unmatched instead.
+    from bench_concept_batch_analysis import gate2_passed, match_detections
+
+    mask_a = np.zeros((4, 4), dtype=bool)
+    mask_a[:2] = True
+    mask_b = np.zeros((4, 4), dtype=bool)
+    mask_b[2:] = True
+    serial = [[_detection(0.9, mask_a), _detection(0.8, mask_b)]]
+    batched = [[_detection(0.9, mask_a), _detection(0.51, mask_a),
+                _detection(0.8, mask_b)]]
+    matched = match_detections(serial, batched)
+    assert matched["matched_pairs"] == 2
+    assert matched["unmatched_batched"] == 1
+    assert matched["unmatched_serial"] == 0
+    assert matched["matched_min_mask_iou"] == 1.0
+    band = {"threshold_flips": 1, "queries_compared": 200}
+    # 1 flip / 200 queries = 50 per 10k: gate2 must fail on flips alone.
+    assert gate2_passed(matched, band)["passed"] is False
+    clean_band = {"threshold_flips": 4, "queries_compared": 24000}
+    clean = match_detections(serial, serial)
+    assert clean["unmatched_rate_vs_serial"] == 0.0
+    assert gate2_passed(clean, clean_band)["passed"] is True

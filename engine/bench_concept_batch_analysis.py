@@ -14,6 +14,23 @@ CPU_CORES = 8
 RATE_USD_PER_SECOND = GPU_USD_PER_SECOND + CPU_CORES * CPU_USD_PER_CORE_SECOND
 
 GATE = {"counts_equal": True, "max_score_diff": 0.01, "min_mask_iou": 0.99}
+
+# Round 2 gate, declared before running (2026-12-14, Lucas's three
+# hypotheses). Round 1 paired detections in output order, so one threshold
+# flip shifted every later pair in that image and manufactured IoU 0.0
+# pairs; round 2 matches by class + mask IoU (greedy, IoU >= 0.5 to match)
+# for final-output equivalence AND keeps exact per-query pairing for the
+# internal divergence. Production-equivalence bar: at most 0.5% of serial
+# detections unmatched, matched pairs keep min IoU >= 0.99 and max score
+# diff <= 0.01, threshold flips <= 5 per 10k queries (0.05%). H2 (bf16
+# instability) is confirmed clean only if the fp32 max per-query score
+# diff on the dense subset is <= 0.01; a >= 10x shrink vs bf16 on the same
+# subset without reaching 0.01 reads as numerics contributing, residual
+# unexplained. No threshold moves after seeing results.
+GATE2 = {"max_unmatched_rate": 0.005, "min_matched_mask_iou": 0.99,
+         "max_matched_score_diff": 0.01, "max_flips_per_10k_queries": 5.0,
+         "match_iou_floor": 0.5, "fp32_max_score_diff": 0.01,
+         "fp32_shrink_factor": 10.0}
 THRESHOLD = 0.5
 BAND = (0.4, 0.6)  # scores near the keep threshold, where bf16 drift can flip
 
@@ -137,4 +154,81 @@ def band_analysis(serial_scores, batched_scores):
         "queries_in_band_0.4_0.6": in_band,
         "threshold_flips": flips,
         "flips_with_both_scores_in_band": flips_in_band,
+    }
+
+
+def _mask_iou(a, b):
+    import numpy as np
+
+    union = np.logical_or(a, b).sum()
+    if not union:
+        return 1.0
+    return float(np.logical_and(a, b).sum() / union)
+
+
+def match_detections(serial, batched, iou_floor=None):
+    """Final-output equivalence: greedy class+IoU matching per image.
+
+    Round 1 paired in output order; a single threshold flip shifted all
+    later pairs and produced fake IoU-0 pairs. Here pairs are chosen by
+    mask IoU within the same class (greedy, highest IoU first, floor
+    GATE2['match_iou_floor']); what cannot pair is reported as unmatched
+    per arm instead of contaminating the matched statistics. This judges
+    the delivered output only — internal per-query divergence is
+    band_analysis's job, kept alongside on purpose.
+    """
+    floor = GATE2["match_iou_floor"] if iou_floor is None else iou_floor
+    matched_ious, matched_score_diffs = [], []
+    unmatched_serial = unmatched_batched = 0
+    for a_list, b_list in zip(serial, batched):
+        candidates = []
+        for i, a in enumerate(a_list):
+            for j, b in enumerate(b_list):
+                if a["class_id"] != b["class_id"]:
+                    continue
+                iou = _mask_iou(a["mask"], b["mask"])
+                if iou >= floor:
+                    candidates.append((iou, i, j))
+        used_a, used_b = set(), set()
+        for iou, i, j in sorted(candidates, reverse=True):
+            if i in used_a or j in used_b:
+                continue
+            used_a.add(i)
+            used_b.add(j)
+            matched_ious.append(iou)
+            matched_score_diffs.append(abs(a_list[i]["score"] - b_list[j]["score"]))
+        unmatched_serial += len(a_list) - len(used_a)
+        unmatched_batched += len(b_list) - len(used_b)
+    total_serial = sum(len(a) for a in serial)
+    return {
+        "detections_serial": total_serial,
+        "detections_batched": sum(len(b) for b in batched),
+        "matched_pairs": len(matched_ious),
+        "unmatched_serial": unmatched_serial,
+        "unmatched_batched": unmatched_batched,
+        "unmatched_rate_vs_serial": round(
+            (unmatched_serial + unmatched_batched) / total_serial, 6)
+        if total_serial else None,
+        "matched_min_mask_iou": round(min(matched_ious), 6) if matched_ious else None,
+        "matched_mean_mask_iou": round(sum(matched_ious) / len(matched_ious), 6)
+        if matched_ious else None,
+        "matched_max_score_diff": round(max(matched_score_diffs), 6)
+        if matched_score_diffs else None,
+    }
+
+
+def gate2_passed(matched, band):
+    """Round-2 gate on one concept count: matched output + query flips."""
+    flips_per_10k = (band["threshold_flips"] / band["queries_compared"] * 10000
+                      if band["queries_compared"] else None)
+    return {
+        "flips_per_10k_queries": round(flips_per_10k, 3)
+        if flips_per_10k is not None else None,
+        "passed": bool(
+            matched["unmatched_rate_vs_serial"] is not None
+            and matched["unmatched_rate_vs_serial"] <= GATE2["max_unmatched_rate"]
+            and (matched["matched_min_mask_iou"] or 0) >= GATE2["min_matched_mask_iou"]
+            and (matched["matched_max_score_diff"] or 0) <= GATE2["max_matched_score_diff"]
+            and flips_per_10k is not None
+            and flips_per_10k <= GATE2["max_flips_per_10k_queries"]),
     }
