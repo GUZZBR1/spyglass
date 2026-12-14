@@ -1,8 +1,12 @@
 """SAM 3, official implementation, image concept segmentation. No training, no changes to the model."""
 
 import contextlib
+from collections import OrderedDict
 
 SAM3_COMMIT = "e5c4f025d249bee7882e25251e6c331f3830d101"
+# Concepts per job are capped at 10, but the runner reuses one Sam3 across jobs:
+# an unbounded text cache would pin device tensors for every concept ever seen.
+MAX_CACHED_CONCEPTS = 64
 CHECKPOINT_REPO = "facebook/sam3"
 CHECKPOINT_REVISION = "3c879f39826c281e95690f02c7821c4de09afae7"
 CHECKPOINT_FILE = "sam3.pt"
@@ -30,11 +34,11 @@ def _cpu_only():
 class Sam3:
     """predict(image, concepts) -> detections, for the pipeline.
 
-    Two per-job costs are paid once instead of once per frame, without changing what the
-    model computes:
-      - the text encoding of each concept (the language tower never looks at the image);
-      - the input transform, handed in by the pipeline's decode threads already resized
-        (`prepared_input` says so; a PIL image still works and is transformed here).
+    The text encoding of each concept is paid once instead of once per frame (the
+    language tower never looks at the image), in a bounded LRU cache. The input
+    transform is the processor's own, applied on the device exactly as
+    Sam3Processor.set_image applies it — resizing on CPU would round differently
+    from the CUDA kernel and change the backbone's input pixels.
     """
 
     prepared_input = True
@@ -54,7 +58,7 @@ class Sam3:
         # The two calls that dominate a frame, bound once.
         self._encode_image = model.backbone.forward_image
         self._forward_grounding = model.forward_grounding
-        self._language = {}
+        self._language = OrderedDict()
         self._dummy_prompt = None
         self.info = {"model": "SAM 3", "code_commit": SAM3_COMMIT, "checkpoint": f"{CHECKPOINT_REPO}/{CHECKPOINT_FILE}",
                      "checkpoint_revision": CHECKPOINT_REVISION, "device": self.device, "precision": "bfloat16",
@@ -66,25 +70,36 @@ class Sam3:
     def _pixels(self, image):
         """The processor's transform: (1, 3, 1008, 1008) float32 in [-1, 1] on the device.
 
-        From the pipeline's prepared frame when given one, otherwise from a PIL image.
+        Byte-for-byte what Sam3Processor.set_image feeds the backbone: the uint8
+        tensor moves to the device first, then the processor's own transform
+        (Resize, ToDtype, Normalize) runs there. Resizing on CPU instead would use
+        torchvision's integer kernel (round-half-up on AVX2/AVX-512) where CUDA
+        interpolates in float (round-half-even) — different backbone pixels.
         """
-        torch = self.torch
-        if hasattr(image, "pixels"):  # pipeline.ModelInput, resized by the pipeline
-            return torch.from_numpy(image.pixels).to(self.device, torch.float32).permute(2, 0, 1).div(127.5).sub(1).unsqueeze(0)
         from torchvision.transforms import v2
 
-        tensor = v2.functional.to_image(image)
-        return v2.functional.resize(tensor, [1008, 1008], antialias=True).float().div(127.5).sub(1).unsqueeze(0).to(self.device)
+        pil = image.image if hasattr(image, "image") else image  # pipeline.ModelInput or PIL
+        tensor = v2.functional.to_image(pil).to(self.device)
+        return self.processor.transform(tensor).unsqueeze(0)
 
     def _language_outputs(self, concept):
-        """The text prompt encoded once, then reused: identical features do not need a second forward."""
+        """The text prompt encoded once, then reused from a bounded LRU cache.
+
+        Identical features do not need a second forward, but the runner reuses this
+        instance across jobs, so retention is capped: past MAX_CACHED_CONCEPTS the
+        least recently used concept's tensors are dropped.
+        """
         cached = self._language.get(concept)
-        if cached is None:
-            with self._placement(), self.torch.autocast(self.device, dtype=self.torch.bfloat16), \
-                    self.torch.inference_mode():
-                cached = {key: value.detach() for key, value in
-                          self.processor.model.backbone.forward_text([concept], device=self.device).items()}
-            self._language[concept] = cached
+        if cached is not None:
+            self._language.move_to_end(concept)
+            return cached
+        with self._placement(), self.torch.autocast(self.device, dtype=self.torch.bfloat16), \
+                self.torch.inference_mode():
+            cached = {key: value.detach() for key, value in
+                      self.processor.model.backbone.forward_text([concept], device=self.device).items()}
+        self._language[concept] = cached
+        while len(self._language) > MAX_CACHED_CONCEPTS:
+            self._language.popitem(last=False)
         return cached
 
     def __call__(self, image, concepts):
@@ -96,7 +111,7 @@ class Sam3:
         processor = self.processor
         detections = []
         with self._placement(), torch.autocast(self.device, dtype=torch.bfloat16), torch.inference_mode():
-            if hasattr(image, "pixels"):  # pipeline.ModelInput: already resized, no PIL needed
+            if hasattr(image, "image"):  # pipeline.ModelInput
                 width, height = image.width, image.height
             else:
                 width, height = image.size

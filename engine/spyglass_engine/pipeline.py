@@ -15,19 +15,24 @@ from . import frames
 MAX_CONCEPTS = 10
 MAX_FRAMES = 5000
 DEFAULT_PREFETCH = 32
+DEFAULT_PREFETCH_BYTES = 512 * 1024 * 1024
 MODEL_SIZE = 1008  # Sam3Processor's resolution
 
 
 class ModelInput(NamedTuple):
-    """One frame already resized exactly as the model's own transform would resize it.
+    """One decoded frame, ready for the predictor to transform on its own device.
 
-    `pixels` is a uint8 HWC array, `width`/`height` are the original image's size (the
-    coordinates annotations use). Predictors that set `prepared_input = True` receive
-    this instead of the PIL image, so the resize and normalisation happen on a decode
-    thread while the GPU is busy with the previous frame, not while it waits.
+    `image` is the upright RGB PIL image at original size; `width`/`height` are its
+    size (the coordinates annotations use). The resize deliberately does NOT happen
+    here: torchvision's CPU uint8 resize rounds differently from the CUDA kernel the
+    official processor uses (integer round-half-up on AVX2/AVX-512 vs round-half-even
+    in float on CUDA), so resizing on a decode thread would feed the backbone
+    different pixels. Decode, EXIF and RGB conversion still overlap inference; the
+    predictor moves the tensor to its device and applies the processor's transform
+    there, exactly as Sam3Processor.set_image does.
     """
 
-    pixels: object
+    image: object
     width: int
     height: int
 
@@ -44,9 +49,10 @@ def clean_concepts(concepts):
 def prefetch_depth():
     """Frames decoded ahead of the model, so the GPU never waits on ffmpeg, disk or JPEG.
 
-    Each queued frame holds a 1008x1008 model input (about 3 MB), so depth is bounded:
-    an explicit SPYGLASS_PREFETCH wins, then the CPU count (ffmpeg uses every core while
-    it extracts), capped at DEFAULT_PREFETCH. 0 or 1 turns pipelining off.
+    An explicit SPYGLASS_PREFETCH wins, then the CPU count (ffmpeg uses every core while
+    it extracts), capped at DEFAULT_PREFETCH. 0 or 1 turns pipelining off. Depth alone
+    does not bound memory — a queued frame is a full-size decoded original — so the
+    queue is also bounded by bytes (see prefetch_bytes).
     """
     raw = os.environ.get("SPYGLASS_PREFETCH", "").strip()
     if raw:
@@ -57,24 +63,35 @@ def prefetch_depth():
     return min(DEFAULT_PREFETCH, os.cpu_count() or 1)
 
 
-def _resize_hwc(image):
-    """The processor's own transform, up to the normalisation: uint8 RGB HWC at 1008x1008.
+def prefetch_bytes():
+    """Byte budget for frames decoded or being decoded ahead of the model.
 
-    The processor does `v2.Resize([1008, 1008], antialias=True)` in float, then scales to
-    [-1, 1]; only the resize depends on the frame. Doing it here, on the decode threads,
-    keeps it off the GPU's critical path, and keeping the result uint8 keeps a queued
-    frame at 3 MB. Pillow's bilinear filter is the fallback when torchvision is not
-    importable: it scales its filter for downscaling too, so it antialiases as well.
+    SPYGLASS_PREFETCH_BYTES overrides. A frame larger than the whole budget still
+    goes through, alone: the budget bounds how much is held *ahead*, it must not
+    refuse a frame the sequential loop would have processed.
+    """
+    raw = os.environ.get("SPYGLASS_PREFETCH_BYTES", "").strip()
+    if raw:
+        try:
+            return max(1, int(raw))
+        except ValueError:
+            pass
+    return DEFAULT_PREFETCH_BYTES
+
+
+def _frame_bytes(path):
+    """Decoded size estimate from the header, before paying for the decode.
+
+    Pillow's RGB buffer is 4 bytes per pixel; the model input shares the same PIL
+    image, so there is no second copy to count. An unreadable header reserves a
+    nominal amount — the decode will fail at its own position anyway.
     """
     try:
-        from torchvision.transforms import v2
-
-        return v2.functional.resize(v2.functional.to_image(image), [MODEL_SIZE, MODEL_SIZE],
-                                    antialias=True).permute(1, 2, 0).numpy()
+        with Image.open(path) as opened:
+            width, height = opened.size
+        return max(1, width) * max(1, height) * 4
     except Exception:
-        import numpy as np
-
-        return np.asarray(image.resize((MODEL_SIZE, MODEL_SIZE), Image.Resampling.BILINEAR))
+        return 64 * 1024 * 1024
 
 
 def _prepared(path, with_model_input):
@@ -84,17 +101,22 @@ def _prepared(path, with_model_input):
         image = ImageOps.exif_transpose(opened).convert("RGB")
     if not with_model_input:
         return image, None
-    return image, ModelInput(_resize_hwc(image), *image.size)
+    return image, ModelInput(image, *image.size)
 
 
-def _prefetch(selected, depth, with_model_input):
+def _prefetch(selected, depth, with_model_input, byte_budget=None):
     """Decode frames ahead of the inference loop, in order, on a few threads.
 
     Yields one slot per selected frame: [ready event, value, error], in the same order
     as `selected`, so a failed frame is reported exactly where the sequential loop
-    would report it. Bounded: producers block while `depth` slots are unconsumed, so
-    memory stays flat however long the job is.
+    would report it. Bounded twice: at most `depth` unconsumed slots, and at most
+    `byte_budget` of decoded originals held or in preparation (reserved from the
+    header estimate before decoding starts, released once the consumer moves past
+    the slot). 32 frames of 8192x8192 would otherwise pin 8 GiB. A single frame
+    bigger than the budget is still admitted, alone.
     """
+    if byte_budget is None:
+        byte_budget = prefetch_bytes()
     slots = deque()
     done = object()
     work = queue.Queue()
@@ -116,16 +138,23 @@ def _prefetch(selected, depth, with_model_input):
     for thread in threads:
         thread.start()
     try:
-        next_to_start, next_to_yield = 0, 0
+        next_to_start, next_to_yield, held_bytes = 0, 0, 0
+        sizes = {}
         while next_to_yield < len(selected):
             while next_to_start < len(selected) and next_to_start - next_to_yield < depth:
+                size = _frame_bytes(selected[next_to_start][0])
+                if held_bytes and held_bytes + size > byte_budget:
+                    break  # wait for the consumer to release a slot first
                 slot = [threading.Event(), None, None]
+                sizes[next_to_start] = size
+                held_bytes += size
                 work.put((selected[next_to_start][0], slot))
                 slots.append(slot)
                 next_to_start += 1
             slot = slots.popleft()
             slot[0].wait()
             yield slot
+            held_bytes -= sizes.pop(next_to_yield)
             next_to_yield += 1
     finally:
         for _ in threads:
@@ -137,9 +166,10 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
     """predict(image, concepts) -> detections. Returns the report.
 
     Frames are decoded and prepared on worker threads while the previous frame runs
-    through `predict`, so video extraction, JPEG decoding, resizing and inference
-    overlap instead of taking turns. Outputs are identical to annotating one frame at
-    a time: same frames, same pixels to the model, same order, same error reporting.
+    through `predict`, so video extraction and JPEG decoding overlap inference instead
+    of taking turns. Outputs are identical to annotating one frame at a time: same
+    frames, same decoded pixels, same order, same error reporting. The model's own
+    resize stays on the model's device (see ModelInput).
     Predictors that declare `prepared_input = True` receive a `ModelInput`.
     """
     from . import export  # lazy: export needs cv2/pycocotools, discovery does not

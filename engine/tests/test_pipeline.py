@@ -103,13 +103,95 @@ def test_a_predictor_can_receive_the_model_input_ready(images, tmp_path):
     seen = []
 
     def prepared(image, concepts):
-        seen.append((type(image).__name__, image.pixels.shape, (image.width, image.height)))
+        # Decoded at original size, NOT resized: the resize is the predictor's,
+        # on its device, because CPU and CUDA uint8 resize round differently.
+        seen.append((type(image).__name__, image.image.size, (image.width, image.height)))
         return []
 
     prepared.prepared_input = True
     report = annotate([images], ["hand"], tmp_path / "out", prepared, prefetch=4)
     assert report["images"] == 2 and report["objects"] == 0
-    assert seen == [("ModelInput", (1008, 1008, 3), (100, 80))] * 2
+    assert seen == [("ModelInput", (100, 80), (100, 80))] * 2
+
+
+def test_prefetch_is_bounded_by_bytes_not_just_frame_count(tmp_path, monkeypatch):
+    """32 high-resolution originals must not pin gigabytes ahead of slow inference."""
+    import threading
+    import time
+
+    from spyglass_engine import pipeline
+
+    folder = tmp_path / "in"
+    folder.mkdir()
+    paths = []
+    for i in range(10):
+        path = folder / f"{i}.png"
+        Image.new("RGB", (1000, 1000), "white").save(path)  # 4 MB decoded estimate each
+        paths.append((path, path.name, i, None))
+
+    started, lock = [], threading.Lock()
+    real_prepared = pipeline._prepared
+
+    def counting_prepared(path, with_model_input):
+        with lock:
+            started.append(path)
+        return real_prepared(path, with_model_input)
+
+    monkeypatch.setattr(pipeline, "_prepared", counting_prepared)
+    budget = 9 * 1024 * 1024  # room for two frames, not ten
+    slots = pipeline._prefetch(paths, depth=32, with_model_input=True, byte_budget=budget)
+    first = next(slots)
+    first[0].wait()
+    time.sleep(0.3)  # producers had every chance to run ahead
+    with lock:
+        assert len(started) <= 2, f"byte budget ignored: {len(started)} frames decoded ahead"
+    assert first[2] is None
+    rest = list(slots)  # draining still yields every frame, in order, no deadlock
+    assert len(rest) == 9 and all(slot[2] is None for slot in rest)
+
+
+def test_a_frame_larger_than_the_byte_budget_still_goes_through(tmp_path):
+    from spyglass_engine import pipeline
+
+    path = tmp_path / "big.png"
+    Image.new("RGB", (2000, 2000), "white").save(path)
+    selected = [(path, "big.png", 0, None)] * 3
+    slots = list(pipeline._prefetch(selected, depth=32, with_model_input=False, byte_budget=1024))
+    assert len(slots) == 3 and all(slot[2] is None for slot in slots)
+
+
+def test_concept_text_cache_is_bounded_across_jobs():
+    """The persistent runner reuses one Sam3; retained concepts must stabilize."""
+    import contextlib
+    from collections import OrderedDict
+    from types import SimpleNamespace
+
+    from spyglass_engine.model import MAX_CACHED_CONCEPTS, Sam3
+
+    class FakeTensor:
+        def detach(self):
+            return self
+
+    encoded = []
+    model = object.__new__(Sam3)
+    model.device = "cuda"  # placement is a no-op off CPU; no torch needed with the stub below
+    model.torch = SimpleNamespace(autocast=lambda *a, **k: contextlib.nullcontext(),
+                                  inference_mode=contextlib.nullcontext, bfloat16=object())
+    model._language = OrderedDict()
+    model.processor = SimpleNamespace(model=SimpleNamespace(backbone=SimpleNamespace(
+        forward_text=lambda concepts, device: encoded.append(concepts[0]) or {"f": FakeTensor()})))
+
+    for job in range(20):  # twenty jobs, ten fresh concepts each, one instance
+        for i in range(10):
+            model._language_outputs(f"job{job}-concept{i}")
+        assert len(model._language) <= MAX_CACHED_CONCEPTS
+    assert len(model._language) == MAX_CACHED_CONCEPTS
+    # LRU: a recent concept is served from cache, an evicted one is re-encoded.
+    before = len(encoded)
+    model._language_outputs("job19-concept9")
+    assert len(encoded) == before
+    model._language_outputs("job0-concept0")
+    assert len(encoded) == before + 1
 
 
 def test_a_broken_frame_is_reported_where_it_would_have_been_read(images, tmp_path):
