@@ -44,7 +44,7 @@ const PROCESSING_LIMIT = 75 * 60; // runner timeout is 60 minutes; allow result 
 const QUEUE_LIMIT = 4 * 3600; // jobs run one at a time, so waiting can be long
 
 type FileSpec = { name: string; size: number };
-type Config = { kind: "annotate" | "discover"; objects: string[]; format: string; frames: number; dedup: number | null; interval: number | null; included?: boolean; images?: number };
+type Config = { kind: "annotate" | "discover"; objects: string[]; format: string; frames: number; dedup: number | null; interval: number | null; included?: boolean; images?: number; included_discovery_job?: string };
 type Job = { id: string; user_id: string; state: string; config: string; files: string; reserved: number; used: number | null; unit: string; error: string | null; report: string | null; callback_hash: string | null; created_at: number; updated_at: number; purged_at: number | null };
 
 class Fail extends Error {
@@ -97,7 +97,7 @@ const balance = async (env: Env, userId: string) =>
  * read; `costMicro` is the money. Charging is per produced frame/image
  * (see pricing.ts), displayed to customers as US$0.10/min at 1 FPS.
  */
-function plan(input: { kind?: string; files?: FileSpec[]; objects?: string[]; format?: string; frames?: number; dedup?: number | null; interval?: number | null; included?: boolean }) {
+function plan(input: { kind?: string; files?: FileSpec[]; objects?: string[]; format?: string; frames?: number; dedup?: number | null; interval?: number | null; included?: boolean; included_discovery_job?: string }) {
   const files = input.files ?? [];
   if (!Array.isArray(files) || !files.length || files.length > LIMITS.files) throw new Fail(400, "bad_files", `Send 1 to ${LIMITS.files} files.`);
   for (const f of files) {
@@ -117,9 +117,13 @@ function plan(input: { kind?: string; files?: FileSpec[]; objects?: string[]; fo
     const frames = files.some((f) => VIDEO.test(f.name)) ? requested : Math.min(requested, files.length);
     const included = input.included === true;
     const config: Config = { kind, objects: [], format: "coco", frames, dedup: null, interval: null, included };
-    // Included with an annotate run: free, bounded by the per-account daily
-    // cap at reservation time. Standalone: flat fee, settled only on success.
-    const costMicro = included ? 0 : PRICING.discover_standalone_micro;
+    // The flat fee is always reserved and settled. When the discovery is
+    // included with an annotate run, the fee is refunded once the linked
+    // annotate job completes (see finish): the client declaring "included"
+    // is not proof an annotation exists, so free discovery is earned by a
+    // completed annotation, never granted on declaration. Included runs are
+    // also bounded by the per-account daily cap at reservation time.
+    const costMicro = PRICING.discover_standalone_micro;
     return { files, config, units: frames, costMicro,
       breakdown: { video_frames: 0, images: 0, sampled_frames: frames, discovery_micro: costMicro } };
   }
@@ -137,7 +141,9 @@ function plan(input: { kind?: string; files?: FileSpec[]; objects?: string[]; fo
   if (images > frames && videos) throw new Fail(400, "bad_frames", "frames is smaller than the number of images.");
   if (units > LIMITS.frames) throw new Fail(400, "bad_frames", `At most ${LIMITS.frames} images per job.`);
   const videoFrames = units - images;
-  const config: Config = { kind, objects, format, frames: units, dedup: positive(input.dedup), interval: positive(input.interval), images };
+  const config: Config = { kind, objects, format, frames: units, dedup: positive(input.dedup), interval: positive(input.interval), images,
+    ...(typeof input.included_discovery_job === "string" && /^job_\w+$/.test(input.included_discovery_job)
+      ? { included_discovery_job: input.included_discovery_job } : {}) };
   const costMicro = videoFramesMicro(videoFrames) + imagesMicro(images);
   return { files, config, units, costMicro,
     breakdown: { video_frames: videoFrames, images, sampled_frames: 0, discovery_micro: 0 } };
@@ -170,14 +176,29 @@ async function finish(env: Env, job: Job, state: "completed" | "failed" | "cance
     // never mix in a balance.
     env.DB.prepare("INSERT OR IGNORE INTO ledger (user_id, kind, amount, units, ref, at, unit) SELECT user_id, 'release', reserved - used, 0, id, ?, unit FROM jobs WHERE id = ? AND state IN ('completed','failed','cancelled')").bind(at, job.id),
     env.DB.prepare("INSERT OR IGNORE INTO ledger (user_id, kind, amount, units, ref, at, unit) SELECT user_id, 'capture', 0, ?, id, ?, unit FROM jobs WHERE id = ? AND state IN ('completed','failed','cancelled')").bind(extra.units ?? 0, at, job.id),
+    // Included discovery earns its refund only here: a completed annotate
+    // job linked to a completed included discovery of the same account.
+    // UNIQUE(ref, kind) makes the refund exactly-once even under retries.
+    ...(state === "completed" && job.unit === "micro_usd" && (JSON.parse(job.config) as Config).included_discovery_job
+      ? [env.DB.prepare(`INSERT OR IGNORE INTO ledger (user_id, kind, amount, units, ref, at, unit)
+          SELECT j.user_id, 'adjustment', ?, 0, 'discovery-refund:' || d.id, ?, 'micro_usd'
+          FROM jobs j JOIN jobs d ON d.id = json_extract(j.config, '$.included_discovery_job')
+          WHERE j.id = ? AND j.state = 'completed' AND d.user_id = j.user_id AND d.state = 'completed'
+            AND d.unit = 'micro_usd' AND json_extract(d.config, '$.kind') = 'discover'
+            AND json_extract(d.config, '$.included') = 1 AND d.created_at > ? - 86400`)
+          .bind(PRICING.discover_standalone_micro, at, job.id, at)]
+      : []),
   ]);
   return changed.meta.changes > 0;
 }
 
 const view = (job: Job) => ({
   id: job.id, state: job.state, unit: job.unit,
-  reserved_micro: job.reserved, used_micro: job.used,
-  reserved_usd: usd(job.reserved), used_usd: job.used === null ? null : usd(job.used),
+  // Historical credit amounts are never dressed up as dollars.
+  ...(job.unit === "micro_usd"
+    ? { reserved_micro: job.reserved, used_micro: job.used,
+        reserved_usd: usd(job.reserved), used_usd: job.used === null ? null : usd(job.used) }
+    : { reserved: job.reserved, used: job.used }),
   error: job.error,
   config: JSON.parse(job.config), report: job.report ? JSON.parse(job.report) : null,
   created_at: job.created_at, updated_at: job.updated_at,
@@ -492,7 +513,9 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
   // Beta administration: create users and grant free balance. There is no payment yet.
   if (path.startsWith("/v1/admin/") && method === "POST") {
     if (!env.ADMIN_SECRET || bearer(request) !== env.ADMIN_SECRET) throw new Fail(401, "not_authenticated", "Admin only.");
-    const input = await body<{ email: string; balance_usd?: number; ref: string }>(request);
+    const input = await body<{ email: string; balance_usd?: number; credits?: number; ref: string }>(request);
+    if (input.credits !== undefined)
+      throw new Fail(410, "upgrade_required", "Credits are gone. Send balance_usd in dollars (0 for a link without a grant).");
     if (path === "/v1/admin/invites") return Response.json(await createInvite(env, url.origin, input));
     throw new Fail(404, "not_found", "Unknown endpoint.");
   }
@@ -531,12 +554,19 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
           await env.FILES.put(`${jobId}/out/concepts.json`,
             JSON.stringify({ concepts: result.report.concepts ?? [] })).catch(() => {});
         }
-        // Settlement: standalone discovery is the flat fee, included
-        // discovery is free, annotate pays for produced frames/images only.
+        // Settlement: discovery settles the flat fee (refunded by finish
+        // when a linked annotate job completes), annotate pays for produced
+        // frames/images only.
         // A job reserved in historical credits settles in credits as before.
         const config2 = config;
-        const spent = job.unit !== "micro_usd" ? result.report.images
-          : config2.kind === "discover" ? (config2.included ? 0 : PRICING.discover_standalone_micro)
+        const spent = job.unit !== "micro_usd"
+          ? (config2.kind === "discover"
+              // Historical tariff: 10 credits per sampled frame. New reports
+              // carry sampled_frames; pre-migration reports already folded
+              // the x10 into images.
+              ? (result.report.sampled_frames !== undefined ? result.report.sampled_frames * 10 : result.report.images)
+              : result.report.images)
+          : config2.kind === "discover" ? PRICING.discover_standalone_micro
           : producedMicro(config2, result.report, job.reserved);
         const producedUnits = config2.kind === "discover" ? (result.report.sampled_frames ?? config2.frames) : result.report.images;
         await finish(env, job, "completed", spent, { report: JSON.stringify(result.report), units: producedUnits });
@@ -577,6 +607,21 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     const existing = await attemptJob(env, me.id, key, resumeSequence);
     if (existing) return Response.json(view(await reconcile(env, existing)));
     const { files, config, units, costMicro } = plan(input);
+    if (config.included_discovery_job) {
+      const linked = await env.DB.prepare("SELECT * FROM jobs WHERE id = ? AND user_id = ?")
+        .bind(config.included_discovery_job, me.id).first<Job>();
+      const linkedConfig = linked ? JSON.parse(linked.config) as Config : null;
+      if (!linked || linked.state !== "completed" || linked.unit !== "micro_usd" ||
+          linkedConfig?.kind !== "discover" || !linkedConfig.included || linked.created_at <= now() - 86400)
+        throw new Fail(400, "bad_discovery_link", "included_discovery_job must be your completed included discovery from the last 24 hours.");
+      const refunded = await env.DB.prepare("SELECT 1 AS x FROM ledger WHERE ref = ? AND kind = 'adjustment'")
+        .bind(`discovery-refund:${linked.id}`).first();
+      const claimed = await env.DB.prepare(
+        "SELECT 1 AS x FROM jobs WHERE user_id = ? AND json_extract(config, '$.included_discovery_job') = ? AND state IN ('uploading','queued','processing','completed')")
+        .bind(me.id, linked.id).first();
+      if (refunded || claimed)
+        throw new Fail(409, "discovery_link_used", "That discovery already earned its included refund.");
+    }
     if (!Number.isInteger(input.max_cost_micro) || costMicro > input.max_cost_micro!)
       throw new Fail(402, "over_max_cost", `This job can cost ${dollars(costMicro)}, above the authorized maximum.`);
     const jobId = id("job");

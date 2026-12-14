@@ -404,10 +404,11 @@ test("discover standalone is a flat US$0.25, settled once on success", async () 
     json: { kind: "discover", files: [{ name: "v.mp4", size: 3 }], frames: 21 } });
   assert.equal(tooMany.status, 400);
 
-  // Included with annotate: free, and the estimate says so.
+  // Included with annotate still holds the flat fee; the refund is earned
+  // by the linked annotate job completing, not by declaring "included".
   const included = await call("/v1/estimates", { method: "POST", token,
     json: { kind: "discover", included: true, files: [{ name: "v.mp4", size: 3 }] } });
-  assert.equal(included.data.max_cost_micro, 0);
+  assert.equal(included.data.max_cost_micro, 250_000);
 
   // Photo-only input samples at most one frame per photo.
   const photoEstimate = await call("/v1/estimates", { method: "POST", token,
@@ -463,21 +464,21 @@ test("pricing: video frames at US$6/hour exact, images US$2/1000, mixed sums", a
   assert.equal((await call("/v1/credits", { token })).status, 410);
 });
 
-test("included discovery is free but capped per account per day", async () => {
-  const { token } = await account("included-cap", 100);
+test("included discovery holds the fee and is capped per account per day", async () => {
+  const { token } = await account("included-cap", 10_000);
   for (let i = 0; i < 10; i++) {
     const { data: job, status } = await call("/v1/jobs", { method: "POST", token,
-      json: { kind: "discover", included: true, files: [{ name: "v.mp4", size: 3 }], max_cost_micro: 0 },
+      json: { kind: "discover", included: true, files: [{ name: "v.mp4", size: 3 }], max_cost_micro: 250_000 },
       headers: { "idempotency-key": `inc-${i}` } });
     assert.equal(status, 201, JSON.stringify(job));
-    assert.equal(job.reserved_micro, 0);
+    assert.equal(job.reserved_micro, 250_000, "declaring included does not make discovery free");
     await cancel(token, job.id);
   }
   const eleventh = await call("/v1/jobs", { method: "POST", token,
-    json: { kind: "discover", included: true, files: [{ name: "v.mp4", size: 3 }], max_cost_micro: 0 },
+    json: { kind: "discover", included: true, files: [{ name: "v.mp4", size: 3 }], max_cost_micro: 250_000 },
     headers: { "idempotency-key": "inc-11" } });
   assert.equal(eleventh.status, 429, "included discovery cannot be farmed");
-  assert.equal(await balance(token), 100, "included discovery never touched the balance");
+  assert.equal(await balance(token), 10_000, "cancelled holds are released in full");
 });
 
 test("historical credit rows never enter a dollar balance", async () => {
@@ -626,4 +627,65 @@ test("monthly cap counts purged jobs through the ledger", async () => {
   } finally {
     sql(`UPDATE ledger SET units = CASE kind WHEN 'reservation' THEN 1 ELSE 0 END WHERE ref IN ('${jobs[0]}', '${jobs[1]}') AND kind IN ('reservation', 'capture')`);
   }
+});
+
+test("included discovery is refunded only by a completed linked annotate", async () => {
+  const { token } = await account("included-refund", 10_000);
+  const before = await balanceMicro(token);
+  const { data: discover } = await call("/v1/jobs", { method: "POST", token,
+    json: { kind: "discover", included: true, files: [{ name: "a.jpg", size: 3 }], max_cost_micro: 250_000 },
+    headers: { "idempotency-key": "refund-disc" } });
+  await upload(token, discover.id);
+  await start(token, discover.id);
+  const discoverSecret = lastJob.secret;
+  await call(`/internal/jobs/${discover.id}/done`, { method: "POST", token: discoverSecret,
+    json: { report: { kind: "discover", sampled_frames: 1, images: 1, concepts: [], failures: [] } } });
+  assert.equal(await balanceMicro(token), before - 250_000, "no annotation yet: the fee stands");
+
+  const { data: annotate } = await create(token, "refund-ann", { included_discovery_job: discover.id });
+  await upload(token, annotate.id);
+  await start(token, annotate.id);
+  const annotateSecret = lastJob.secret;
+  await call(`/internal/jobs/${annotate.id}/outputs/images%2F000000.jpg`, { method: "PUT", token: annotateSecret, body: "img" });
+  await call(`/internal/jobs/${annotate.id}/done`, { method: "POST", token: annotateSecret, json: { report: { images: 1 } } });
+  assert.equal(await balanceMicro(token), before - 2_000, "only the annotated image was paid for");
+
+  const again = await create(token, "refund-ann-2", { included_discovery_job: discover.id });
+  assert.equal(again.status, 409, "one discovery earns one refund");
+});
+
+test("invite in the old credits format is refused, explicit zero grants nothing", async () => {
+  const email = `old-format-${run}@example.com`;
+  const old = await call("/v1/admin/invites", { method: "POST", token: vars.ADMIN_SECRET,
+    json: { email, credits: 0, ref: `old-format-${run}` } });
+  assert.equal(old.status, 410);
+  const zero = await issue(email, `zero-grant-${run}`, 0);
+  assert.equal(zero.status, 200);
+  assert.equal(zero.data.balance_micro, 0, "balance_usd 0 grants nothing");
+  const absent = await call("/v1/admin/invites", { method: "POST", token: vars.ADMIN_SECRET,
+    json: { email: `absent-${run}@example.com`, ref: `absent-${run}` } });
+  assert.equal(absent.data.balance_micro, 20_000_000, "absent balance_usd is the US$20 beta grant");
+});
+
+test("credit-era discover settles at 10 credits per frame and never reads as dollars", async () => {
+  const { token, email } = await account("credit-discover", 10);
+  const { data: job } = await call("/v1/jobs", { method: "POST", token,
+    json: { kind: "discover", files: [{ name: "a.jpg", size: 3 }], frames: 5, max_cost_micro: 250_000 },
+    headers: { "idempotency-key": "credit-disc" } });
+  // Rewind the job into the credit era, as a reservation made before activation.
+  sql(`UPDATE jobs SET unit = 'credit', reserved = 50 WHERE id = '${job.id}'`);
+  sql(`UPDATE ledger SET unit = 'credit', amount = -50 WHERE ref = '${job.id}' AND kind = 'reservation'`);
+  const active = (await call(`/v1/jobs/${job.id}`, { token })).data;
+  assert.equal(active.unit, "credit");
+  assert.equal(active.reserved, 50);
+  assert.equal(active.reserved_micro, undefined, "credit amounts are not published as microdollars");
+  await upload(token, job.id);
+  await start(token, job.id);
+  const secret = lastJob.secret;
+  await call(`/internal/jobs/${job.id}/done`, { method: "POST", token: secret,
+    json: { report: { kind: "discover", sampled_frames: 3, images: 3, concepts: [], failures: [] } } });
+  const done = (await call(`/v1/jobs/${job.id}`, { token })).data;
+  assert.equal(done.used, 30, "3 sampled frames at the historical 10 credits each");
+  assert.equal(done.used_micro, undefined);
+  assert.equal(done.used_usd, undefined);
 });
