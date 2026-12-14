@@ -8,7 +8,7 @@ A coding agent can run spyglass for you. It reads the agent skill, checks the ac
 Read https://spyglass-roan.vercel.app/skill.md and help me label my footage with spyglass. Ask me before you upload or spend.
 ```
 
-The skill file tells the agent how to use the CLI. Use the same steps when you run the CLI yourself.
+The skill file tells the agent how to use the CLI. Want to see exactly what your agent reads? View the raw [/skill.md](https://spyglass-roan.vercel.app/skill.md). Use the same steps when you run the CLI yourself.
 
 ## The steps an agent follows
 

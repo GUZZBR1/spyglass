@@ -99,8 +99,8 @@ export default function Home() {
     --frames 200 --format yolo-seg --max-credits 400`}</code>
           </pre>
           <p>
-            <Link href="/docs/cli-reference">Commands</Link> · <a href="/skill.md">Agent skill</a> ·{" "}
-            <a href="/llms.txt">llms.txt</a>
+            <Link href="/docs/cli-reference">CLI reference</Link> ·{" "}
+            <Link href="/docs/use-cases/ai-agents">Using your agent</Link>
           </p>
         </section>
 
