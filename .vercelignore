@@ -2,3 +2,4 @@ engine
 api
 cli
 .env*
+!.env.example
