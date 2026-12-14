@@ -1,16 +1,11 @@
 name: Deploy
 on:
+  # Every push to main, no paths filter: the changes job decides per
+  # service. A docs-only push must still schedule a triage, because it can
+  # invalidate a running deploy's target SHA (stale-target guard) without
+  # otherwise replacing it — and triage alone publishes nothing.
   push:
     branches: [main]
-    paths:
-      - "api/**"
-      - "engine/**"
-      # The Worker bundles these from the site (see api/src/index.ts and api/scripts/scene-entry.ts).
-      - "src/components/**"
-      - "src/app/tokens.css"
-      - "src/app/icon.svg"
-      - "src/app/favicon.ico"
-      - ".github/workflows/deploy.yml"
   workflow_dispatch:
 permissions:
   contents: read
