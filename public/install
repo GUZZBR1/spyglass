@@ -24,7 +24,26 @@ fi
 echo "Installing @spyglass-ai/cli..."
 npm install -g @spyglass-ai/cli
 
+# npm's global bin folder is not always on PATH (custom prefix, nvm/mise
+# shims, non-login shells): the install succeeds and `spyglass` is still
+# "command not found". Name the real path instead of masking that.
+command_name="spyglass"
+if ! command -v spyglass >/dev/null 2>&1; then
+  prefix=$(npm prefix -g 2>/dev/null || true)
+  if [ -n "$prefix" ] && [ -x "$prefix/bin/spyglass" ]; then
+    echo
+    echo "Installed to $prefix/bin/spyglass, but that folder is not on your PATH."
+    echo "Add it: export PATH=\"$prefix/bin:\$PATH\""
+    echo "Until then, run it by full path or as: npx @spyglass-ai/cli"
+    command_name="$prefix/bin/spyglass"
+  else
+    echo "npm installed @spyglass-ai/cli, but the spyglass command was not found." >&2
+    echo "Add the bin folder under 'npm prefix -g' to your PATH, then run this again." >&2
+    exit 1
+  fi
+fi
+
 echo
-echo "Installed: $(spyglass --version 2>/dev/null || echo spyglass)"
-echo "Next: spyglass join \"<your invite link>\""
+echo "Installed: $("$command_name" --version)"
+echo "Next: $command_name join \"<your invite link>\""
 echo "Or paste your invite link to your coding agent and ask it to set Spyglass up."

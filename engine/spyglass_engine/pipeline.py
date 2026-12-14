@@ -241,11 +241,18 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
         (output / "data.yaml").write_text(f"train: images\nval: images\nnames:\n{names}")
 
     info = getattr(predict, "info", {})
+    # Additive observability: which grounding path this job actually took
+    # (serial vs batched, chunk layout), as resolved by the predictor.
+    # Absent for predictors that do not declare it; consumers must treat
+    # the field as optional.
+    strategy = getattr(predict, "last_concept_strategy", None)
+    strategy_field = {"concept_batching": strategy} if strategy else {}
     export.write_json(output / "manifest.json", {
-        "classes": concepts, "format": fmt, "model": info,
+        "classes": concepts, "format": fmt, "model": info, **strategy_field,
         "settings": {"max_frames": max_frames, "interval": interval, "dedup_threshold": dedup},
         "annotation_origin": "model, not human reviewed", "images": entries})
     report = {
+        **strategy_field,
         "images": len(records), "objects": sum(counts.values()), "objects_per_class": counts,
         "images_without_detections": empty, "failures": failures, "near_duplicates_removed": duplicates,
         "seconds_total": round(time.monotonic() - started, 2), "seconds_inference": round(inference_seconds, 2),

@@ -38,6 +38,22 @@ spyglass --version
 0.2.x
 ```
 
+### `spyglass: command not found` after installing
+
+npm's global bin folder is not always on `PATH` (custom prefix, version-manager
+shims, non-login shells), so the install can succeed while the command stays
+unreachable. Either add the folder to `PATH`:
+
+```bash
+export PATH="$(npm prefix -g)/bin:$PATH"
+```
+
+or run the CLI through npx, which reads the same saved sign in:
+
+```bash
+npx @spyglass-ai/cli --version
+```
+
 ## Update
 
 Run the same install command again. It is safe to re-run; npm replaces the installed version.

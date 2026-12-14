@@ -358,7 +358,7 @@ h1{margin:0 0 24px;line-height:0}
 </div></main>
 <canvas id="scene" aria-hidden="true"></canvas>
 <script>const code=location.hash.slice(1),ok=/^inv_[a-f0-9]{32}$/.test(code);
-const prompt='Install the Spyglass CLI (npm install -g ${PACKAGE}), join with my invite: spyglass join "'+location.href+'" — then ask me what dataset I want and build it with spyglass annotate --objects auto --discover-frames 5 --frames 50 --max-credits 100. Docs: https://spyglass-roan.vercel.app/docs.md';
+const prompt='Install the Spyglass CLI (npm install -g ${PACKAGE}) and verify with spyglass --version; if the command is not found, the npm global bin folder is not on PATH — use npx ${PACKAGE} in place of spyglass below. Join with my invite: spyglass join "'+location.href+'" — then ask me what dataset I want and build it with spyglass annotate --objects auto --discover-frames 5 --frames 50 --max-credits 100. Docs: https://spyglass-roan.vercel.app/docs.md';
 const label=document.getElementById("onboard-label");
 document.getElementById("onboard").onclick=async()=>{try{if(!navigator.clipboard)throw new Error("no clipboard");await navigator.clipboard.writeText(prompt);label.textContent="Copied — paste it to your agent";setTimeout(()=>label.textContent="Onboard your agent",3000)}catch{const f=document.getElementById("fallback"),t=document.getElementById("fallback-text");t.value=prompt;f.hidden=false;t.focus();t.select()}};
 if(!ok){document.getElementById("onboard-wrap").hidden=true;document.getElementById("bad").hidden=false}</script>

@@ -251,6 +251,8 @@ test("the join page is one onboard-your-agent pill that copies the prompt", asyn
   const elements = run({ clipboard: { writeText: async (text) => { copied = text; } } });
   await elements.onboard.onclick();
   assert.match(copied, /npm install -g @spyglass-ai\/cli/);
+  assert.match(copied, /spyglass --version/);
+  assert.match(copied, /npx @spyglass-ai\/cli/, "prompt covers npm global bin missing from PATH");
   assert.match(copied, /spyglass join "/);
   assert.match(copied, /--objects auto --discover-frames 5 --frames 50 --max-credits 100/);
   assert.match(elements["onboard-label"].textContent, /Copied/);

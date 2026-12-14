@@ -644,3 +644,26 @@ def test_a_discarded_last_packet_counts_only_if_it_decodes(monkeypatch, tmp_path
 
     monkeypatch.setattr(frames.subprocess, "run", run)
     assert len(frames.frame_times(tmp_path / "v.mp4", 10.0)[0]) == expected
+
+
+def test_concept_batching_strategy_is_stamped_in_report_and_manifest(images, tmp_path):
+    strategy = {"mode": "batched", "setting": "adaptive", "concepts": 2,
+                "chunk_size": 2, "passes_per_frame": 1}
+
+    def predict(image, concepts):
+        predict.last_concept_strategy = strategy
+        return fake(image, concepts)
+
+    report = annotate([images], ["hand", "screwdriver"], tmp_path / "out", predict, "coco")
+    assert report["concept_batching"] == strategy
+    manifest = json.loads((tmp_path / "out" / "manifest.json").read_text())
+    assert manifest["concept_batching"] == strategy
+    on_disk = json.loads((tmp_path / "out" / "report.json").read_text())
+    assert on_disk["concept_batching"] == strategy
+
+
+def test_strategy_field_absent_for_predictors_that_do_not_declare_it(images, tmp_path):
+    report = annotate([images], ["hand"], tmp_path / "out", fake, "coco")
+    assert "concept_batching" not in report
+    manifest = json.loads((tmp_path / "out" / "manifest.json").read_text())
+    assert "concept_batching" not in manifest
