@@ -1,7 +1,11 @@
 # Concept batching — ground-truth quality gate (design, not yet run)
 
-Status: **designed 2026-12-14, awaiting Lucas's approval to run.**
-Nothing here has been measured. The round-2 equivalence gate
+Status: **approved by Lucas 2026-12-14, rigid cap US$ 0.04, preliminary
+gate only** (50 images cannot prove non-inferiority at these margins;
+a pass means validate on a larger independent sample before enabling
+by default). Bench: `engine/bench_concept_batch_gt_modal.py`,
+workload: `benchmarks/concept-batch-gt-workload.json`, scoring local:
+`engine/bench_concept_batch_gt_score.py`. The round-2 equivalence gate
 (`gate2`: matched min mask IoU ≥ 0.99, matched max score diff ≤ 0.01,
 unmatched ≤ 0.5%, flips ≤ 5/10k) **failed and stays recorded as
 failed** — this second gate does not replace or relax it. It answers
@@ -13,17 +17,20 @@ may help, some may hurt; only ground truth says.
 
 Paired comparison, same images, same prompts, same container:
 
-- **Arms**: serial bf16 (production today) vs batched bf16; add
-  batched selective-fp32 scoring as a third arm only if round 3
-  reads "resolves" or "partial" (otherwise it is not a candidate).
+- **Arms**: serial bf16 (production today) vs adaptive batched bf16
+  (serial below 3 concepts — batching loses at 2, round 1 — one
+  batched pass at 3+). Round 3 read "no", so no selective-fp32 arm.
 - **Workload**: the quality benchmark's 50 COCO val2017 images
   (seed 42, 342 GT instances, GT category prompts per image — see
   `benchmarks/results/2026-12-13-quality.json`) plus the 6 densest
   val2017 images reported as a separate dense subset. Prompt count
-  per image varies with GT categories present; record the
-  distribution, because batching gain and divergence both grow with
-  concept count. Images with < 3 prompts exercise the serial side of
-  the adaptive strategy and should show no divergence by construction.
+  per image varies with GT categories present (distribution recorded
+  in the result), because batching gain and divergence both grow with
+  concept count. Dense images present up to 13 categories; prompts
+  cap at 10 (the API regime under test), chosen by GT instance count,
+  and only GT instances of prompted categories are scored (320 of 324
+  dense instances). Images with < 3 prompts exercise the serial side
+  of the adaptive strategy and show no divergence by construction.
 - **Matching**: greedy IoU ≥ 0.5 against GT, as the quality benchmark
   already does (`benchmarks/quality.py` methodology), per arm.
 - **Metrics per arm**: precision, recall (IoU ≥ 0.5), mean IoU of

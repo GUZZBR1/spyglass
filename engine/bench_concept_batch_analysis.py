@@ -263,3 +263,232 @@ def gate2_passed(matched, band):
             and flips_per_10k is not None
             and flips_per_10k <= GATE2["max_flips_per_10k_queries"]),
     }
+
+# Ground-truth quality gate, declared before running (design in
+# benchmarks/concept-batch-gt-gate.md; Lucas approved US$ 0.04 rigid cap
+# 2026-12-14). Paired serial bf16 vs batched bf16 on the quality
+# benchmark's 50 COCO val2017 images (seed 42, 342 GT instances) plus
+# the 6 densest images reported separately. Margins are bounds on the
+# paired difference (batched - serial). The round-2 equivalence gate
+# failed and stays recorded as failed; this gate judges product
+# quality against GT, it does not relax equivalence. 50 images is a
+# preliminary filter, not proof of non-inferiority: 0.5 pp of recall
+# is ~1.7 instances at this sample size.
+GATE_GT = {"max_precision_drop_pp": 0.5, "max_recall_drop_pp": 0.5,
+           "max_mean_iou_drop": 0.002, "max_review_minutes_increase_pct": 1.0,
+           "max_dense_precision_drop_pp": 1.0,
+           "max_dense_recall_drop_pp": 1.0, "rigid_cap_usd": 0.04,
+           "match_iou_floor": 0.5}
+# Review model recorded in the quality study: deleting a false positive
+# ~5 s, adding a missed instance ~30 s. Same model both arms.
+REVIEW_FP_SECONDS = 5.0
+REVIEW_FN_SECONDS = 30.0
+
+
+def score_image(gt, preds, iou_floor=None):
+    """Greedy IoU>=floor matching of predictions against GT, one image.
+
+    gt: [(category, bool mask)]; preds: [(category, bool mask, score)].
+    Same methodology as benchmarks/quality.py: greedy by mask IoU within
+    the same category. Returns sufficient statistics plus the match
+    detail divergence examples are built from.
+    """
+    floor = GATE_GT["match_iou_floor"] if iou_floor is None else iou_floor
+    candidates = []
+    for gi, (gcat, gmask) in enumerate(gt):
+        for pi, (pcat, pmask, _score) in enumerate(preds):
+            if gcat != pcat:
+                continue
+            iou = _mask_iou(gmask, pmask)
+            if iou >= floor:
+                candidates.append((iou, gi, pi))
+    used_g, used_p, matches = set(), set(), []
+    for iou, gi, pi in sorted(candidates, reverse=True):
+        if gi in used_g or pi in used_p:
+            continue
+        used_g.add(gi)
+        used_p.add(pi)
+        matches.append({"gt_index": gi, "pred_index": pi,
+                        "category": gt[gi][0], "iou": round(iou, 4),
+                        "score": preds[pi][2]})
+    return {
+        "gt": len(gt), "pred": len(preds), "tp": len(matches),
+        "fp": len(preds) - len(used_p), "fn": len(gt) - len(used_g),
+        "iou_sum": round(sum(m["iou"] for m in matches), 4),
+        "matches": matches,
+        "unmatched_gt": [gi for gi in range(len(gt)) if gi not in used_g],
+        "unmatched_pred": [pi for pi in range(len(preds))
+                           if pi not in used_p],
+    }
+
+
+def _arm_metrics(per_image):
+    images = len(per_image)
+    tp = sum(s["tp"] for s in per_image)
+    fp = sum(s["fp"] for s in per_image)
+    fn = sum(s["fn"] for s in per_image)
+    gt = sum(s["gt"] for s in per_image)
+    pred = sum(s["pred"] for s in per_image)
+    iou_sum = sum(s["iou_sum"] for s in per_image)
+    review_seconds = fp * REVIEW_FP_SECONDS + fn * REVIEW_FN_SECONDS
+    return {
+        "images": images, "gt_instances": gt, "predictions": pred,
+        "tp": tp, "fp": fp, "fn": fn,
+        "precision": round(tp / pred, 4) if pred else None,
+        "recall": round(tp / gt, 4) if gt else None,
+        "mean_iou_matched": round(iou_sum / tp, 4) if tp else None,
+        "review_minutes_per_1000_images": round(
+            review_seconds / images * 1000 / 60, 2) if images else None,
+    }
+
+
+def _diff_metrics(serial, batched):
+    def pp(a, b):
+        return round((b - a) * 100, 3) if a is not None and b is not None else None
+    review_delta_pct = 0.0 if not serial["review_minutes_per_1000_images"] \
+        and not batched["review_minutes_per_1000_images"] else None
+    if serial["review_minutes_per_1000_images"]:
+        review_delta_pct = round(
+            (batched["review_minutes_per_1000_images"]
+             / serial["review_minutes_per_1000_images"] - 1) * 100, 3)
+    return {
+        "precision_delta_pp": pp(serial["precision"], batched["precision"]),
+        "recall_delta_pp": pp(serial["recall"], batched["recall"]),
+        "mean_iou_delta": round(
+            batched["mean_iou_matched"] - serial["mean_iou_matched"], 4)
+        if serial["mean_iou_matched"] is not None
+        and batched["mean_iou_matched"] is not None else None,
+        "review_minutes_delta_pct": review_delta_pct,
+        "tp_delta": batched["tp"] - serial["tp"],
+        "fp_delta": batched["fp"] - serial["fp"],
+        "fn_delta": batched["fn"] - serial["fn"],
+    }
+
+
+def paired_bootstrap(serial_per_image, batched_per_image, rounds=10000,
+                     seed=42):
+    """Paired per-image bootstrap CI for the quality differences.
+
+    Resamples images with replacement (same resample both arms, seed
+    fixed) and recomputes precision/recall/IoU/review differences from
+    per-image sufficient statistics. At 50 images the interval is the
+    honest statement of resolution; the point diff alone overclaims.
+    """
+    import random
+
+    rng = random.Random(seed)
+    n = len(serial_per_image)
+    samples = {"precision_delta_pp": [], "recall_delta_pp": [],
+               "mean_iou_delta": [], "review_minutes_delta_pct": []}
+    for _ in range(rounds):
+        idx = [rng.randrange(n) for _ in range(n)]
+        diff = _diff_metrics(
+            _arm_metrics([serial_per_image[i] for i in idx]),
+            _arm_metrics([batched_per_image[i] for i in idx]))
+        for key in samples:
+            if diff[key] is not None:
+                samples[key].append(diff[key])
+    return {key: {"ci95_low": round(percentile(values, 2.5), 3)
+                  if values else None,
+                  "ci95_high": round(percentile(values, 97.5), 3)
+                  if values else None,
+                  "bootstrap_rounds": len(values)}
+            for key, values in samples.items()}
+
+
+def divergence_examples(items, serial_per_image, batched_per_image,
+                        gt_categories, pred_categories, cap=20):
+    """Where the arms actually differ against GT, worst first.
+
+    items: workload items (id, subset, concepts); gt_categories[i] is
+    the category list aligned with score_image's gt order for image i;
+    pred_categories[arm][i] likewise for predictions. Categories:
+    recall lost/gained (GT matched by one arm only), FP added/removed,
+    and matched-IoU shifts > 0.05 on the same GT instance.
+    """
+    examples = []
+    for i, item in enumerate(items):
+        serial, batched = serial_per_image[i], batched_per_image[i]
+        s_matched = {m["gt_index"]: m for m in serial["matches"]}
+        b_matched = {m["gt_index"]: m for m in batched["matches"]}
+        for gi in sorted(set(s_matched) | set(b_matched)):
+            base = {"image_id": item["id"], "subset": item["subset"],
+                    "category": gt_categories[i][gi]}
+            if gi in s_matched and gi not in b_matched:
+                examples.append({**base, "kind": "recall_lost_by_batched",
+                                 "serial_iou": s_matched[gi]["iou"],
+                                 "serial_score": s_matched[gi]["score"]})
+            elif gi in b_matched and gi not in s_matched:
+                examples.append({**base, "kind": "recall_gained_by_batched",
+                                 "batched_iou": b_matched[gi]["iou"],
+                                 "batched_score": b_matched[gi]["score"]})
+            elif abs(s_matched[gi]["iou"] - b_matched[gi]["iou"]) > 0.05:
+                examples.append({**base, "kind": "matched_iou_shift",
+                                 "serial_iou": s_matched[gi]["iou"],
+                                 "batched_iou": b_matched[gi]["iou"]})
+        # FP identity across arms is by category+IoU pairing of the
+        # unmatched predictions; unpaired ones are the divergences.
+        s_fp = [pi for pi in serial["unmatched_pred"]]
+        b_fp = [pi for pi in batched["unmatched_pred"]]
+        paired_b = set()
+        for pi in s_fp:
+            match = None
+            for pj in b_fp:
+                if pj in paired_b:
+                    continue
+                if pred_categories["serial"][i][pi][0] == \
+                        pred_categories["batched"][i][pj][0] and \
+                        _mask_iou(pred_categories["serial"][i][pi][1],
+                                  pred_categories["batched"][i][pj][1]) >= 0.5:
+                    match = pj
+                    break
+            if match is None:
+                examples.append({
+                    "image_id": item["id"], "subset": item["subset"],
+                    "category": pred_categories["serial"][i][pi][0],
+                    "kind": "fp_removed_by_batched",
+                    "serial_score": pred_categories["serial"][i][pi][2]})
+            else:
+                paired_b.add(match)
+        for pj in b_fp:
+            if pj not in paired_b:
+                examples.append({
+                    "image_id": item["id"], "subset": item["subset"],
+                    "category": pred_categories["batched"][i][pj][0],
+                    "kind": "fp_added_by_batched",
+                    "batched_score": pred_categories["batched"][i][pj][2]})
+    order = {"recall_lost_by_batched": 0, "fp_added_by_batched": 1,
+             "matched_iou_shift": 2, "recall_gained_by_batched": 3,
+             "fp_removed_by_batched": 4}
+    examples.sort(key=lambda e: (order[e["kind"]], e["image_id"]))
+    return {"total_divergences": len(examples),
+            "by_kind": {kind: sum(1 for e in examples if e["kind"] == kind)
+                        for kind in order},
+            "examples": examples[:cap]}
+
+
+def gt_gate_verdict(serial, batched, dense_serial, dense_batched):
+    """Verdict against the pre-declared GATE_GT margins, per margin."""
+    diff = _diff_metrics(serial, batched)
+    dense_diff = _diff_metrics(dense_serial, dense_batched)
+    checks = {
+        "precision": diff["precision_delta_pp"] is not None and
+            diff["precision_delta_pp"] >= -GATE_GT["max_precision_drop_pp"],
+        "recall": diff["recall_delta_pp"] is not None and
+            diff["recall_delta_pp"] >= -GATE_GT["max_recall_drop_pp"],
+        "mean_iou": diff["mean_iou_delta"] is not None and
+            diff["mean_iou_delta"] >= -GATE_GT["max_mean_iou_drop"],
+        "review_minutes": diff["review_minutes_delta_pct"] is not None and
+            diff["review_minutes_delta_pct"]
+            <= GATE_GT["max_review_minutes_increase_pct"],
+        "dense_precision": dense_diff["precision_delta_pp"] is not None and
+            dense_diff["precision_delta_pp"]
+            >= -GATE_GT["max_dense_precision_drop_pp"],
+        "dense_recall": dense_diff["recall_delta_pp"] is not None and
+            dense_diff["recall_delta_pp"]
+            >= -GATE_GT["max_dense_recall_drop_pp"],
+    }
+    return {"passed": all(checks.values()), "checks": checks,
+            "diff_batched_minus_serial": diff,
+            "dense_diff_batched_minus_serial": dense_diff,
+            "margins_declared_before_running": GATE_GT}

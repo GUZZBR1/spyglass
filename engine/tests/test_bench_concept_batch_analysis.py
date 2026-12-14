@@ -106,3 +106,71 @@ def test_selective_verdict_criterion_declared():
     no = selective_verdict(
         batched, {"score_diff_max": 0.30, "threshold_flips": 4})
     assert no["verdict"] == "no"
+
+
+from bench_concept_batch_analysis import (  # noqa: E402
+    _arm_metrics, divergence_examples, gt_gate_verdict, paired_bootstrap,
+    score_image)
+
+
+def _mask(x0, x1):
+    mask = np.zeros((4, 8), dtype=bool)
+    mask[:, x0:x1] = True
+    return mask
+
+
+def test_score_image_counts_and_review_model():
+    gt = [("cat", _mask(0, 4)), ("dog", _mask(4, 8))]
+    preds = [("cat", _mask(0, 4), 0.9), ("dog", _mask(0, 2), 0.8),
+             ("cat", _mask(6, 8), 0.7)]
+    scored = score_image(gt, preds)
+    assert (scored["tp"], scored["fp"], scored["fn"]) == (1, 2, 1)
+    metrics = _arm_metrics([scored])
+    assert metrics["precision"] == round(1 / 3, 4)
+    assert metrics["recall"] == 0.5
+    # 2 FP x 5 s + 1 FN x 30 s = 40 s/image -> 666.67 min per 1000.
+    assert metrics["review_minutes_per_1000_images"] == 666.67
+
+
+def test_gt_gate_verdict_margins():
+    def arm(tp, fp, fn, iou):
+        return {"images": 50, "gt_instances": tp + fn,
+                "predictions": tp + fp, "tp": tp, "fp": fp, "fn": fn,
+                "precision": tp / (tp + fp), "recall": tp / (tp + fn),
+                "mean_iou_matched": iou,
+                "review_minutes_per_1000_images":
+                    (fp * 5 + fn * 30) / 50 * 1000 / 60}
+    serial = arm(264, 132, 78, 0.8224)
+    same = arm(264, 132, 78, 0.8224)
+    verdict = gt_gate_verdict(serial, same, serial, same)
+    assert verdict["passed"] is True
+    worse = arm(260, 140, 82, 0.815)
+    verdict = gt_gate_verdict(serial, worse, serial, same)
+    assert verdict["passed"] is False
+    assert verdict["checks"]["recall"] is False
+    assert verdict["diff_batched_minus_serial"]["tp_delta"] == -4
+
+
+def test_paired_bootstrap_identical_arms_zero_diff():
+    per_image = [score_image([("cat", _mask(0, 4))],
+                             [("cat", _mask(0, 4), 0.9)])
+                 for _ in range(10)]
+    boot = paired_bootstrap(per_image, per_image, rounds=200)
+    assert boot["recall_delta_pp"]["ci95_low"] == 0.0
+    assert boot["recall_delta_pp"]["ci95_high"] == 0.0
+
+
+def test_divergence_examples_kinds():
+    gt = [("cat", _mask(0, 4)), ("dog", _mask(4, 8))]
+    serial = [score_image(gt, [("cat", _mask(0, 4), 0.9)])]
+    batched = [score_image(gt, [("dog", _mask(4, 8), 0.8),
+                                ("cat", _mask(6, 8), 0.7)])]
+    items = [{"id": 1, "subset": "sample50", "concepts": ["cat", "dog"]}]
+    result = divergence_examples(
+        items, serial, batched, [["cat", "dog"]],
+        {"serial": [[("cat", _mask(0, 4), 0.9)]],
+         "batched": [[("dog", _mask(4, 8), 0.8),
+                      ("cat", _mask(6, 8), 0.7)]]})
+    assert result["by_kind"]["recall_lost_by_batched"] == 1
+    assert result["by_kind"]["recall_gained_by_batched"] == 1
+    assert result["by_kind"]["fp_added_by_batched"] == 1
