@@ -139,9 +139,9 @@ def clef_credentials():
     return token, account
 
 
-def crop_jpeg(image, box):
-    """Predicted box + 25% margin, at least 96 px per side, as JPEG bytes."""
-    w, h = image.size
+def crop_box(image_size, box):
+    """Predicted box + 25% margin, at least 96 px per side, clamped."""
+    w, h = image_size
     x0, y0, x1, y1 = box
     mx, my = 0.25 * (x1 - x0), 0.25 * (y1 - y0)
     x0, y0, x1, y1 = x0 - mx, y0 - my, x1 + mx, y1 + my
@@ -151,13 +151,29 @@ def crop_jpeg(image, box):
     if y1 - y0 < 96:
         c = (y0 + y1) / 2
         y0, y1 = c - 48, c + 48
-    box_px = (max(0, int(x0)), max(0, int(y0)), min(w, int(x1)), min(h, int(y1)))
+    return (max(0, int(x0)), max(0, int(y0)), min(w, int(x1)), min(h, int(y1)))
+
+
+def crop_jpeg(image, box):
     buf = io.BytesIO()
-    image.crop(box_px).save(buf, "JPEG", quality=90)
+    image.crop(crop_box(image.size, box)).save(buf, "JPEG", quality=90)
     return buf.getvalue()
 
 
-def clef(sample_path, pred_path, out_path):
+def mask_crop_jpeg(image, box, mask):
+    """Crop with the predicted mask highlighted in translucent red."""
+    from PIL import Image
+
+    box_px = crop_box(image.size, box)
+    crop = np.asarray(image.crop(box_px)).astype(np.float32)
+    region = mask[box_px[1]:box_px[3], box_px[0]:box_px[2]]
+    crop[region] = 0.45 * crop[region] + 0.55 * np.array([255, 0, 0], np.float32)
+    buf = io.BytesIO()
+    Image.fromarray(crop.astype(np.uint8)).save(buf, "JPEG", quality=90)
+    return buf.getvalue()
+
+
+def clef(sample_path, pred_path, out_path, mode="presence"):
     from PIL import Image
 
     items, pred = load_sample(sample_path, pred_path)
@@ -168,7 +184,8 @@ def clef(sample_path, pred_path, out_path):
             if d["score"] < WEAK_BELOW:
                 candidates.append({"key": f"{item['id']}:{idx}", "image_id": item["id"],
                                    "concept": concepts[d["class_id"]],
-                                   "score": d["score"], "box": d["box"]})
+                                   "score": d["score"], "box": d["box"],
+                                   "mask_rle": d["mask"] if mode == "mask" else None})
     print(f"{len(candidates)} weak candidates (score < {WEAK_BELOW})")
     images = {}
     for image_id in {c["image_id"] for c in candidates}:
@@ -179,12 +196,21 @@ def clef(sample_path, pred_path, out_path):
     url = f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/@cf/cloudflare/clef-2"
 
     def ask(candidate):
-        jpeg = crop_jpeg(images[candidate["image_id"]], candidate["box"])
-        body = {"model": "clef-2",
-                "state": "Verify whether the named object is visible in the attached image crop.",
+        image = images[candidate["image_id"]]
+        if mode == "mask":
+            jpeg = mask_crop_jpeg(image, candidate["box"],
+                                  decode_rle(candidate["mask_rle"]))
+            state = ("The red highlighted region is a proposed segmentation mask. "
+                     "Judge whether it tightly covers exactly one whole object.")
+            question = (f"Does the red highlighted region tightly cover exactly one "
+                        f"whole {candidate['concept']}, and nothing else?")
+        else:
+            jpeg = crop_jpeg(image, candidate["box"])
+            state = "Verify whether the named object is visible in the attached image crop."
+            question = f"Is there a {candidate['concept']} visible in this image crop?"
+        body = {"model": "clef-2", "state": state,
                 "images": ["data:image/jpeg;base64," + base64.b64encode(jpeg).decode()],
-                "questions": {"present": {"type": "noul",
-                                          "instructions": f"Is there a {candidate['concept']} visible in this image crop?"}}}
+                "questions": {"present": {"type": "noul", "instructions": question}}}
         req = urllib.request.Request(url, data=json.dumps(body).encode(),
                                      headers={"Authorization": f"Bearer {token}",
                                               "Content-Type": "application/json"})
@@ -195,18 +221,20 @@ def clef(sample_path, pred_path, out_path):
                 break
             except Exception as error:  # retry transient API failures
                 if attempt == 2:
-                    return {**candidate, "error": str(error)[:200]}
+                    return {**{k: v for k, v in candidate.items() if k != "mask_rle"}, "error": str(error)[:200]}
                 time.sleep(2 * (attempt + 1))
         result = resp.get("result") or resp
         answer = (result.get("answers") or {}).get("present")
-        return {**candidate, "clef": answer, "usage": result.get("usage"),
+        if isinstance(answer, dict):  # {"type": "noul", "noul": 0.965}
+            answer = answer.get("noul")
+        return {**{k: v for k, v in candidate.items() if k != "mask_rle"}, "clef": answer, "usage": result.get("usage"),
                 "seconds": round(time.monotonic() - started, 2)}
 
     started = time.monotonic()
     with ThreadPoolExecutor(max_workers=8) as pool:
         verdicts = list(pool.map(ask, candidates))
     errors = [v for v in verdicts if "error" in v or v.get("clef") is None]
-    json.dump({"weak_below": WEAK_BELOW, "candidates": len(candidates),
+    json.dump({"mode": mode, "weak_below": WEAK_BELOW, "candidates": len(candidates),
                "errors": len(errors), "wall_seconds": round(time.monotonic() - started, 1),
                "verdicts": verdicts}, open(out_path, "w"), indent=1)
     print(f"{len(verdicts)} verdicts, {len(errors)} errors, "
@@ -215,7 +243,11 @@ def clef(sample_path, pred_path, out_path):
 
 def evaluate_all(gt_path, sample_path, pred_path, verdicts_path):
     prepared = prepare(gt_path, sample_path, pred_path)
-    verdicts = {v["key"]: v.get("clef") for v in json.load(open(verdicts_path))["verdicts"]}
+    def probability(value):
+        return value.get("noul") if isinstance(value, dict) else value
+
+    verdicts = {v["key"]: probability(v.get("clef"))
+                for v in json.load(open(verdicts_path))["verdicts"]}
 
     # Label weak candidates TP/FP at the full collected set for the
     # rejection/retention rates (matching with everything present).
@@ -279,6 +311,7 @@ if __name__ == "__main__":
         prepared = prepare(sys.argv[2], sys.argv[3], sys.argv[4])
         print(json.dumps(sweep(prepared), indent=1))
     elif command == "clef":
-        clef(sys.argv[2], sys.argv[3], sys.argv[4])
+        clef(sys.argv[2], sys.argv[3], sys.argv[4],
+             mode=sys.argv[5] if len(sys.argv) > 5 else "presence")
     elif command == "evaluate":
         evaluate_all(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5])
