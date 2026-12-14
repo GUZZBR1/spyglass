@@ -15,6 +15,7 @@ on:
 permissions:
   contents: read
   actions: read
+  deployments: write
 concurrency:
   group: deploy
   cancel-in-progress: false
@@ -25,6 +26,7 @@ jobs:
     outputs:
       api: ${{ steps.diff.outputs.api }}
       engine: ${{ steps.diff.outputs.engine }}
+      target: ${{ steps.target.outputs.sha }}
     steps:
       # Deploy the current main tip, not the event commit: re-running an
       # old push must never restore its tree over newer production.
@@ -32,6 +34,11 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
+      # Resolve the target once: both deploy jobs publish this exact SHA,
+      # and record it, so history never infers it from the event commit.
+      - name: Resolve target SHA
+        id: target
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Diff against the last successful deployment of each service
         id: diff
         env:
@@ -41,7 +48,7 @@ jobs:
           # References are per-service last-deployed SHAs, not event.before:
           # the concurrency queue can replace a pending engine deploy with an
           # API-only push, and that push alone must not strand the engine.
-          set -- $(python3 scripts/deploy-prev.py "Deploy API to Cloudflare" "Deploy engine to Modal")
+          set -- $(python3 scripts/deploy-prev.py cloudflare-api modal-engine)
           echo "Previous deployments: api=$1 engine=$2"
           sh scripts/deploy-changes.sh "$1" "$2"
   api:
@@ -55,7 +62,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ needs.changes.outputs.target }}
+      - name: Record deployment attempt
+        id: record
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "id=$(python3 ../scripts/deploy-record.py create cloudflare-api ${{ needs.changes.outputs.target }})" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -84,6 +96,11 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - name: Record deployment result
+        if: always() && steps.record.outputs.id
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 ../scripts/deploy-record.py status ${{ steps.record.outputs.id }} ${{ job.status == 'success' && 'success' || 'failure' }}
   engine:
     needs: changes
     if: github.ref == 'refs/heads/main' && needs.changes.outputs.engine == 'true'
@@ -95,7 +112,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ needs.changes.outputs.target }}
+      - name: Record deployment attempt
+        id: record
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "id=$(python3 ../scripts/deploy-record.py create modal-engine ${{ needs.changes.outputs.target }})" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -108,3 +130,8 @@ jobs:
         env:
           MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
           MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+      - name: Record deployment result
+        if: always() && steps.record.outputs.id
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 ../scripts/deploy-record.py status ${{ steps.record.outputs.id }} ${{ job.status == 'success' && 'success' || 'failure' }}

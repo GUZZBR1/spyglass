@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Print the last successfully deployed SHA per service, or 'unknown'.
 
-Usage: deploy-prev.py <api-job-name> <engine-job-name>
-Env: GH_TOKEN, GITHUB_REPOSITORY, GITHUB_RUN_ID (excluded).
-A run whose deploy job was skipped still concludes success, so the job
-conclusion is the reference, not the run conclusion. A failed or cancelled
-deploy job newer than the last success makes the state unknown: the engine
-publishes two Modal apps in separate steps, so a failure after the first
-step leaves production partially updated, and diffing a later revert
-against the last success would skip restoring it.
+Usage: deploy-prev.py <api-environment> <engine-environment>
+Env: GH_TOKEN, GITHUB_REPOSITORY.
+References come from GitHub Deployment records each deploy job writes with
+the exact target SHA it published — never the workflow event SHA, which
+differs from the published tree whenever main moved before checkout or an
+old run is re-run. A deployment whose latest status is failure, error or
+in_progress newer than the last success makes the state unknown: the
+engine publishes two Modal apps in separate steps, so a partial publish
+must not be diffed away by a later revert.
 """
 import json, os, sys, urllib.request
 
@@ -20,38 +21,29 @@ def get(path):
     with urllib.request.urlopen(req, timeout=30) as res:
         return json.load(res)
 
-def decide(names, runs):
-    """runs: newest first, each {head_sha, jobs: {name: conclusion}}."""
-    wanted = {name: "unknown" for name in names}
-    settled = set()
-    for run in runs:
-        for name in names:
-            if name in settled:
-                continue
-            conclusion = run["jobs"].get(name)
-            if conclusion == "success":
-                wanted[name] = run["head_sha"]
-                settled.add(name)
-            elif conclusion in ("failure", "cancelled", "timed_out"):
-                # Attempted after the last success: production may be
-                # partially updated, so the reference is unknown.
-                settled.add(name)
-    return [wanted[name] for name in names]
+def decide(deployments):
+    """deployments: newest first, each {sha, state} (latest status)."""
+    for deployment in deployments:
+        if deployment["state"] == "success":
+            return deployment["sha"]
+        if deployment["state"] in ("failure", "error", "in_progress", "queued", "pending"):
+            return "unknown"
+    return "unknown"
 
 def main():
-    names = sys.argv[1:]
-    try:
-        runs = []
-        for run in get("/actions/workflows/deploy.yml/runs?branch=main&status=completed&per_page=30")["workflow_runs"]:
-            if str(run["id"]) == os.environ.get("GITHUB_RUN_ID"):
-                continue
-            jobs = {job["name"]: job["conclusion"]
-                    for job in get(f"/actions/runs/{run['id']}/jobs?per_page=100")["jobs"]}
-            runs.append({"head_sha": run["head_sha"], "jobs": jobs})
-        print(" ".join(decide(names, runs)))
-    except Exception as error:  # unknown deploys, never guesses
-        print(f"reference lookup failed: {error}", file=sys.stderr)
-        print(" ".join("unknown" for _ in names))
+    out = []
+    for environment in sys.argv[1:]:
+        try:
+            deployments = []
+            for dep in get(f"/deployments?environment={environment}&per_page=30"):
+                statuses = get(f"/deployments/{dep['id']}/statuses?per_page=1")
+                deployments.append({"sha": dep["sha"],
+                                    "state": statuses[0]["state"] if statuses else "pending"})
+            out.append(decide(deployments))
+        except Exception as error:  # unknown deploys, never guesses
+            print(f"reference lookup failed for {environment}: {error}", file=sys.stderr)
+            out.append("unknown")
+    print(" ".join(out))
 
 if __name__ == "__main__":
     main()
