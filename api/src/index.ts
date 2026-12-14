@@ -26,10 +26,16 @@ export interface Env {
   MAIL_FROM?: string; // needs a domain verified in Resend
   RESULT_FILE_RATE_LIMIT?: string;
   DEVICE_POLL_RATE_LIMIT?: string;
+  INCLUDED_DISCOVER_PER_DAY?: string; // anti-abuse cap, default LIMITS.includedDiscoverPerDay
 }
 
 const LIMITS = { files: 200, fileBytes: 2 * 1024 ** 3, jobBytes: 2 * 1024 ** 3, partBytes: 50 * 1024 ** 2, frames: 2000, concepts: 10, activeJobs: 4, perMinute: 600, resultFilesPerMinute: 5000, discoverFrames: 20, includedDiscoverPerDay: 10 };
 const FORMATS = ["coco", "yolo", "yolo-seg"];
+/** Included-discovery executions per account per day; server-configurable. */
+const includedDiscoverPerDay = (env: Env) => {
+  const configured = Number(env.INCLUDED_DISCOVER_PER_DAY);
+  return Number.isSafeInteger(configured) && configured >= 0 ? configured : LIMITS.includedDiscoverPerDay;
+};
 const VIDEO = /\.(mp4|mov|mkv|webm|avi)$/i;
 const MEDIA = /\.(jpe?g|png|webp|bmp|mp4|mov|mkv|webm|avi)$/i;
 const RETENTION = 24 * 3600;
@@ -595,7 +601,7 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
        AND ${spentSince.replace("?", "?5")} + ?14 <= ?6 AND ${spentSince.replace("?", "?7")} + ?14 <= ?8
        AND (SELECT COUNT(*) FROM ledger r WHERE r.user_id = ?1 AND r.kind = 'reservation' AND NOT EXISTS (SELECT 1 FROM ledger c WHERE c.ref = r.ref AND c.kind = 'capture')) < ?9
        AND NOT ${laterAttempt("?1", "?10", "?11")} ${includedToday}`)
-      .bind(me.id, costMicro, jobId, at, at - 86400, Number(env.DAILY_UNIT_CAP), at - 30 * 86400, Number(env.MONTHLY_UNIT_CAP), LIMITS.activeJobs, seq.base, seq.attempt, at - 86400, LIMITS.includedDiscoverPerDay, units);
+      .bind(me.id, costMicro, jobId, at, at - 86400, Number(env.DAILY_UNIT_CAP), at - 30 * 86400, Number(env.MONTHLY_UNIT_CAP), LIMITS.activeJobs, seq.base, seq.attempt, at - 86400, includedDiscoverPerDay(env), units);
     // Both or neither: a batch is one transaction. A repeated key fails the insert and rolls the reservation back.
     const insert = env.DB.prepare(
       `INSERT INTO jobs (id, user_id, request_key, state, config, files, reserved, created_at, updated_at, unit) SELECT ?1, ?2, ?3, 'uploading', ?4, ?5, ?6, ?7, ?7, 'micro_usd' WHERE EXISTS (SELECT 1 FROM ledger WHERE ref = ?1 AND kind = 'reservation') AND NOT ${laterAttempt("?2", "?8", "?9")}`)
