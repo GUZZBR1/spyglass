@@ -156,6 +156,85 @@
    "source": "results/2026-12-14-annotate-e2e-prefetch-ab.json",
    "workload": "500 frames sampled from synthetic 60 s 720p30 testsrc2 video, 2 concepts (hand, screwdriver), arms SPYGLASS_PREFETCH=0/default/0 on same selected frames, one container",
    "caveats": "Synthetic video with zero detections: arms comparable to each other, totals NOT comparable to the 178 s job (600 s video), and annotation equality is trivial at 0 objects. Prefetch saving is small here because selection already extracted the frames; outside-inference time is what prefetch overlaps."
+  },
+  "concept_batch_ab": {
+   "code": "PR #38 perf/concept-batch (227738a), stacked on PR #36; SPYGLASS_CONCEPT_BATCH default off",
+   "environment": {
+    "provider": "modal",
+    "gpu": "NVIDIA L4",
+    "cpu": 8,
+    "model": "SAM 3 (official, bf16)"
+   },
+   "measured": "2026-12-14",
+   "metrics": {
+    "load_seconds": 21.06,
+    "mean_ms_per_frame": {
+     "2_concepts": {
+      "serial": 281.8,
+      "batched": 289.6,
+      "speedup": 0.973
+     },
+     "5_concepts": {
+      "serial": 471.4,
+      "batched": 376.1,
+      "speedup": 1.253
+     },
+     "10_concepts": {
+      "serial": 780.5,
+      "batched": 540.2,
+      "batched_chunk5": 588.6,
+      "speedup": 1.445,
+      "speedup_chunk5": 1.326
+     }
+    },
+    "peak_vram_gb": {
+     "serial": 4.77,
+     "batched_2": 5.04,
+     "batched_5": 5.99,
+     "batched_10": 7.56,
+     "batched_chunk5_at_10": 5.99
+    },
+    "mask_postprocess_ms_per_frame_at_10": {
+     "serial": 9.8,
+     "batched": 9.5,
+     "batched_chunk5": 9.7
+    },
+    "cost_usd_per_1000_frames_estimate": {
+     "10_concepts_serial": 0.2426,
+     "10_concepts_batched": 0.1679,
+     "5_concepts_serial": 0.1465,
+     "5_concepts_batched": 0.1169,
+     "2_concepts_serial": 0.0876,
+     "2_concepts_batched": 0.09
+    },
+    "gate_declared_before_running": {
+     "counts_equal": true,
+     "max_score_diff": 0.01,
+     "min_mask_iou": 0.99
+    },
+    "gate_passed": {
+     "2_concepts": true,
+     "5_concepts": false,
+     "10_concepts": false,
+     "10_concepts_chunk5": false
+    },
+    "threshold_flips": {
+     "2_concepts": "0/4800 queries",
+     "5_concepts": "3/12000",
+     "10_concepts": "4/24000",
+     "10_concepts_chunk5": "6/24000"
+    },
+    "score_diff_p95": {
+     "2_concepts": 0.000916,
+     "5_concepts": 0.001587,
+     "10_concepts": 0.00293
+    },
+    "cost_usd_estimate": 0.095,
+    "cost_basis": "Modal list prices Dec 2026: L4 USD 0.000206/s plus 8 CPU cores at USD 0.0000131/core/s over 305.5 billed seconds (load+fetch+timed rounds+score capture+30 s scaledown, warmup excluded); memory not included; estimate, not an invoice"
+   },
+   "source": "results/2026-12-14-concept-batch-ab.json",
+   "workload": "24 variants of COCO val2017 000000039769 plus 6 densest val2017 images, 2/5/10 concepts, serial vs one grounding pass (chunk=5 arm at 10), two rounds, 60 frames/arm, one container",
+   "caveats": "Gate FAILED at 5 and 10 concepts as declared: detection counts differ by 1-2 and max score diff reaches 0.35-0.43 in detection-order pairing (one threshold flip shifts subsequent pairings, so min mask IoU 0.0 and box diff are pairing artifacts); per-query exact pairing shows score diff p95 <=0.0029 with 3-6 threshold flips per 12k-24k queries and rare per-query outliers up to 0.67. Batched is slower at 2 concepts (0.97x), 1.25x at 5, 1.44x at 10. Default stays off pending an equivalence harness that matches detections by class/IoU instead of output order."
   }
  },
  "updated": "2026-12-14"
