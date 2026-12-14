@@ -463,10 +463,11 @@ annotation(program.command("annotate"))
           `Annotation can cost ${dollars(annotateEst.max_cost_micro)} but only ${dollars(budget)} remains of --max-cost ${dollars(o.maxCost!)}. Stopping before annotation.`,
           4, "over_max_cost", done.id);
     }
-    const config = { ...settings(files, { ...o, objects }),
-      ...(discoveryJobId ? { included_discovery_job: discoveryJobId } : {}) };
+    const annotate = settings(files, { ...o, objects });
+    const config = { ...annotate, ...(discoveryJobId ? { included_discovery_job: discoveryJobId } : {}) };
     // The same command on the same files resumes the same job; it is never billed twice. --output marks a new run.
-    const key = jobKey([config, files.map((f) => [f.source, f.mtime]), resolve(o.output), o.maxCost]);
+    // The discovery link stays out of the key: an expired discovery is redone under a new id.
+    const key = jobKey([annotate, files.map((f) => [f.source, f.mtime]), resolve(o.output), o.maxCost]);
     const job = await submit(config, files, key, budget);
     if (!o.wait) return print(discovered ? { ...job, discovered_objects: discovered.map((c) => c.name) } : job, job.id);
     const done = await follow(job.id);

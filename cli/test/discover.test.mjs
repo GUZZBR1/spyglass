@@ -8,7 +8,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-let server, api, input, jobs, keys, balance, resumeHeaders;
+let server, api, input, jobs, keys, balance, resumeHeaders, expired;
 
 const concepts = [
   { name: "cat", categories: { animal: 2 }, frames_seen: 2, example_phrases: ["two cats"], verified: null },
@@ -17,7 +17,7 @@ const concepts = [
 ];
 
 before(async () => {
-  jobs = new Map(); keys = new Map(); balance = 20_000_000; resumeHeaders = [];
+  jobs = new Map(); keys = new Map(); balance = 20_000_000; resumeHeaders = []; expired = new Set();
   server = createServer((req, res) => {
     const json = (body, status = 200) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
     let data = "";
@@ -62,6 +62,7 @@ before(async () => {
           }
           return json(job);
         }
+        if (match[2] === "/result" && expired.has(job.id)) return json({ error: { code: "expired", message: "expired" } }, 410);
         if (match[2] === "/result") return json({ files: ["report.json"] });
         if (match[2]?.startsWith("/result/")) return res.writeHead(200).end("{}");
         return json(job);
@@ -125,6 +126,22 @@ test("annotate --objects auto discovers, skips verified-absent, annotates within
   const annotateJob = [...jobs.values()].find((j) => j.config.objects?.includes("cat"));
   assert.deepEqual(annotateJob.config.objects, ["cat", "couch"]);
   assert.ok(annotateJob.config.included_discovery_job, "annotate links the discovery for its refund");
+});
+
+test("annotate --objects auto keeps the paid annotation when only the discovery expired", async () => {
+  const output = join(await mkdtemp(join(tmpdir(), "spyglass-cli-out-")), "dataset");
+  const args = ["annotate", input, "--objects", "auto", "--frames", "31",
+    "--discover-frames", "3", "--max-cost", "0.312", "--output", output, "--no-wait"];
+  const first = await run(args);
+  assert.equal(first.code, 0, first.stdout + first.stderr);
+  const annotation = JSON.parse(first.stdout);
+  const discovery = annotation.config.included_discovery_job;
+  expired.add(discovery);
+  const before = jobs.size;
+  const again = await run(args);
+  assert.equal(again.code, 0, again.stdout + again.stderr);
+  assert.equal(JSON.parse(again.stdout).id, annotation.id);
+  assert.equal(jobs.size, before + 1, "only the discovery is redone");
 });
 
 test("annotate --objects auto refuses when the total exceeds --max-cost", async () => {
