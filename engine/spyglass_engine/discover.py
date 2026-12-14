@@ -148,6 +148,7 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES):
     per_frame_spans = []
     frame_names = []
     sampled = 0
+    caption_failed = 0
     with workdir:
         if not selected:
             raise frames.InputError(f"no usable input: {failures}")
@@ -171,6 +172,7 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES):
                 per_frame_spans.append(extract(phrases))
                 frame_names.append(name)
             except Exception as error:  # reached captioning: counted, recorded
+                caption_failed += 1
                 failures.append({"source": source, "timestamp": timestamp,
                                  "frame": index,
                                  "error": f"{type(error).__name__}: {error}"})
@@ -178,7 +180,7 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES):
                 frame_names.append(name if (output / name).exists() else None)
     if not sampled:
         raise frames.InputError(f"no frame could be decoded: {failures}")
-    if len(failures) >= sampled and not any(per_frame_spans):
+    if caption_failed >= sampled:
         # Every frame that reached captioning failed there (e.g. GPU OOM):
         # that is our failure, not an empty scene. Fail the job so it
         # settles at $0 instead of keeping the discovery fee.

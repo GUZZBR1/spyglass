@@ -163,3 +163,23 @@ def test_discover_all_caption_failures_fail_the_job_uncharged(tmp_path):
     with pytest.raises(frames.InputError, match="captioning failed on every frame"):
         discover(inputs, tmp_path / "out", caption=caption,
                  extract=lambda phrases: [], max_frames=20)
+
+
+def test_discover_skipped_files_do_not_fail_empty_discovery(tmp_path):
+    from PIL import Image
+
+    from spyglass_engine.discover import discover
+
+    inputs = tmp_path / "in"
+    inputs.mkdir()
+    Image.new("RGB", (32, 32), "blue").save(inputs / "a.jpg")
+    Image.new("RGB", (32, 32), "green").save(inputs / "b.jpg")
+
+    # One frame captioned fine with zero concepts; the second file is
+    # skipped by the frame cap and recorded in failures by selection.
+    # That is an empty discovery, not a captioning failure.
+    report = discover(inputs, tmp_path / "out",
+                      caption=lambda image: ["nothing here"],
+                      extract=lambda phrases: [], max_frames=1)
+    assert report["sampled_frames"] == 1
+    assert report["concepts"] == []
