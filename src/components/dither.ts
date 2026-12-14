@@ -124,3 +124,48 @@ export function ditherField(kind: "sky" | "sea") {
     ctx.imageSmoothingEnabled = smoothing;
   };
 }
+
+// Ordered thresholds, so a change of colour breaks into a fixed pattern of pixels.
+const ORDER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => (v + 0.5) / 16);
+/** Slow enough to read as water breathing, not as noise. */
+const BAND_STEP_MS = 250;
+
+/** The crisp surface: flat bands of the gradient's own colours, dithered where one meets the next. No blending. */
+export function bandedField() {
+  const buffer = document.createElement("canvas");
+  const paint = buffer.getContext("2d")!;
+  let image: ImageData | undefined;
+  let step = -1;
+
+  return (ctx: CanvasRenderingContext2D, { w, top, bottom, at, colors, ms }: Area) => {
+    const height = Math.max(1, Math.round(bottom - top));
+    const cols = Math.ceil(w / CELL);
+    const rows = Math.ceil(height / CELL);
+    if (!image || buffer.width !== cols || buffer.height !== rows) {
+      buffer.width = cols;
+      buffer.height = rows;
+      image = paint.createImageData(cols, rows);
+      step = -1;
+    }
+    const now = Math.floor(ms / BAND_STEP_MS);
+    if (now !== step) {
+      step = now;
+      const s = (now * BAND_STEP_MS) / 1000;
+      const stops = colors.map(rgb);
+      for (let y = 0; y < rows; y++) {
+        const depth = (y * CELL) / height;
+        const next = Math.max(1, at.findIndex((position) => position >= depth));
+        // Each band holds its colour and only dithers in the middle half of the way to the next.
+        const mix = clamp(((depth - at[next - 1]) / (at[next] - at[next - 1]) - 0.25) * 2);
+        for (let x = 0; x < cols; x++) {
+          const sway = Math.sin(s * 0.8 + x * 0.05 + y * 0.9) * 0.08;
+          const [r, g, b] = stops[mix + sway > ORDER[(y % 4) * 4 + (x % 4)] ? next : next - 1];
+          image.data.set([r, g, b, 255], (y * cols + x) * 4);
+        }
+      }
+      paint.putImageData(image, 0, 0);
+    }
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(buffer, 0, Math.round(top), cols * CELL, rows * CELL);
+  };
+}

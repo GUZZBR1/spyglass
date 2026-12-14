@@ -62,10 +62,11 @@ export function tower(ctx: CanvasRenderingContext2D, x: number, base: number, u:
 }
 
 /** A square halo around the lamp, brightest when it faces the viewer. */
-export function flare(ctx: CanvasRenderingContext2D, x: number, y: number, u: number, lamp: Lamp) {
+export function flare(ctx: CanvasRenderingContext2D, x: number, y: number, u: number, lamp: Lamp, crisp = false) {
   const facing = clamp(lamp.toward) * lamp.power;
   ctx.fillStyle = LIGHT;
-  for (const [r, alpha] of [[9, 0.05], [6, 0.08], [4, 0.14]]) {
+  // Crisp: one tight halo in place of three spreading ones.
+  for (const [r, alpha] of crisp ? [[4, 0.14]] : [[9, 0.05], [6, 0.08], [4, 0.14]]) {
     ctx.globalAlpha = alpha * (0.4 * lamp.power + facing);
     ctx.fillRect(x - r * u, y - (r - 2) * u, r * 2 * u, (r - 2) * 2 * u);
     ctx.fillRect(x - (r - 2) * u, y - r * u, (r - 2) * 2 * u, r * 2 * u);
@@ -78,7 +79,7 @@ const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => 
 const LEVELS = 14;
 
 /** The beam in the air and the glitter it raises on the water, on the scene's pixel grid. */
-export function beamLayer() {
+export function beamLayer(crisp = false) {
   const buffer = document.createElement("canvas");
   const paint = buffer.getContext("2d")!;
   let image: ImageData | undefined;
@@ -100,7 +101,8 @@ export function beamLayer() {
     const side = lamp.across >= 0 ? 1 : -1;
     const length = reach * Math.abs(lamp.across);
     // Seen side on the beam is long and narrow; turned towards the viewer it is short and wide.
-    const spread = 0.1 + 0.09 * clamp(lamp.toward);
+    // Crisp beams are narrower, so they stay a cone instead of hitting the ceiling as a slab.
+    const spread = crisp ? 0.05 + 0.03 * clamp(lamp.toward) : 0.1 + 0.09 * clamp(lamp.toward);
     const slope = -0.05 + 0.1 * lamp.toward;
     const spotX = x + lamp.across * reach * 0.55;
     const spotY = horizon + (h - horizon) * (0.18 + 0.5 * clamp(lamp.toward));
@@ -115,16 +117,24 @@ export function beamLayer() {
           // The upper edge never climbs into the text.
           const edge = 1 - Math.abs(py - (y + slope * d)) / half;
           const ceiling = clamp((py - (y - climb)) / (8 * u));
-          if (edge > 0) alpha = 0.7 * Math.pow(1 - d / length, 0.7) * smooth(clamp(edge * 2.2)) * ceiling;
+          if (crisp) {
+            // A bright core and a dim rim with hard edges. The strength falls in steps of a tenth, and the
+            // ordered pattern mixes one step into the next, so the end thins out into pixels.
+            const strength = (edge > 0.45 ? 0.5 : 0.25) * Math.min(1, (1 - d / length) * 1.6);
+            if (edge > 0 && py > y - climb) alpha = Math.floor(strength * 10 + BAYER[(row % 4) * 4 + (col % 4)]) / 10;
+          } else if (edge > 0) alpha = 0.7 * Math.pow(1 - d / length, 0.7) * smooth(clamp(edge * 2.2)) * ceiling;
         }
         // Short dashes on every other row of water under the beam.
         if (py > horizon && row % 2 === 0) {
           const near = 1 - ((px - spotX) / (w * 0.15)) ** 2 - ((py - spotY) / ((h - horizon) * 0.45)) ** 2;
           if (near > 0 && noise(Math.floor((col + row * 3) / 4) + row * 31) > 0.45)
-            alpha = Math.max(alpha, near * 0.55 * (0.6 + 0.4 * Math.sin(seconds * 1.6 + col * 0.35 + row)));
+            alpha = Math.max(alpha, crisp
+              ? (Math.sin(seconds * 1.6 + col * 0.35 + row) > 0 ? 0.35 : 0.2)
+              : near * 0.55 * (0.6 + 0.4 * Math.sin(seconds * 1.6 + col * 0.35 + row)));
         }
         if (alpha <= 0) continue;
-        const stepped = Math.floor(alpha * lamp.power * LEVELS + BAYER[(row % 4) * 4 + (col % 4)]) / LEVELS;
+        // Crisp: the lamp dims in flat steps, with no per-pixel grain.
+        const stepped = crisp ? Math.round(alpha * lamp.power * 10) / 10 : Math.floor(alpha * lamp.power * LEVELS + BAYER[(row % 4) * 4 + (col % 4)]) / LEVELS;
         if (stepped <= 0) continue;
         data.set([229, 223, 255, stepped * 255], (row * cols + col) * 4);
       }

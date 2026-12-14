@@ -1,5 +1,5 @@
 // The closing scene as plain drawing code, so the landing page and the invite page draw the same shore.
-import { ditherField } from "./dither";
+import { bandedField, ditherField } from "./dither";
 import { beamLayer, flare, lampAt, REST_ANGLE, tower, TURN_MS } from "./lighthouse";
 import { noise, reducedMotion, runScene } from "./pixels";
 import { glints } from "./water";
@@ -17,6 +17,8 @@ export type ShoreTheme = {
   /** Colour of the cargo blocks on the boats. */
   piece: string;
   clouds: boolean;
+  /** Flat dithered bands, hard-edged light and tight halos instead of soft gradients. */
+  crisp?: boolean;
 };
 
 /** The landing page's closing section. */
@@ -43,7 +45,27 @@ export const NIGHT: ShoreTheme = {
   moon: "#F5F4FF",
   piece: "#B8B4EA",
   clouds: false,
+  crisp: true,
 };
+
+/** What an overlay needs to know about one frame: the sizes, and where each boat's cargo grid is right now. */
+export type ShoreFrame = {
+  w: number;
+  h: number;
+  u: number;
+  seconds: number;
+  boats: {
+    center: number;
+    deck: number;
+    hull: number;
+    /** Left edge of cargo column 0, and the size of one block. */
+    origin: number;
+    block: number;
+    cargo: (readonly [number, number])[];
+  }[];
+};
+/** Draws on top of the boats and behind the lighthouse. */
+export type ShoreOverlay = (ctx: CanvasRenderingContext2D, frame: ShoreFrame) => void;
 
 // Positions and sizes below are measured on a 2172 x 724 drawing.
 type Profile = readonly (readonly [number, number])[];
@@ -85,11 +107,11 @@ function heightAt(profile: Profile, x: number) {
 }
 
 /** Draws the shore into `canvas` with `theme` and keeps it alive. Returns the function that stops it. */
-export function drawShore(canvas: HTMLCanvasElement, theme: ShoreTheme) {
+export function drawShore(canvas: HTMLCanvasElement, theme: ShoreTheme, overlay?: ShoreOverlay) {
   const still = reducedMotion();
-  const sky = ditherField("sky");
-  const sea = ditherField("sea");
-  const beam = beamLayer();
+  const sky = theme.crisp ? bandedField() : ditherField("sky");
+  const sea = theme.crisp ? bandedField() : ditherField("sea");
+  const beam = beamLayer(theme.crisp);
   const { light, silhouette, moon, piece } = theme;
 
   return runScene(canvas, (ctx, w, h, ms) => {
@@ -127,7 +149,7 @@ export function drawShore(canvas: HTMLCanvasElement, theme: ShoreTheme) {
     // The moon: a square with a stepped halo that breathes.
     const moonY = snap(horizon - 96 * k);
     const breathe = 1 + 0.08 * Math.sin(seconds * 0.7);
-    for (const [r, alpha] of [[11, 0.05], [8, 0.09], [5, 0.18]]) {
+    for (const [r, alpha] of theme.crisp ? [[4, 0.16]] : [[11, 0.05], [8, 0.09], [5, 0.18]]) {
       ctx.globalAlpha = alpha * breathe;
       rect(moon, moonX - r * u, moonY - (r - 2) * u, r * 2 * u, (r - 2) * 2 * u);
       rect(moon, moonX - (r - 2) * u, moonY - r * u, (r - 2) * 2 * u, r * 2 * u);
@@ -172,6 +194,7 @@ export function drawShore(canvas: HTMLCanvasElement, theme: ShoreTheme) {
     beam(ctx, { w, h, u, x: house, y: lampY, horizon, reach: w * 0.62, climb: 135 * k, lamp, seconds });
 
     const spot = house + lamp.across * w * 0.62 * 0.55;
+    const afloat: ShoreFrame["boats"] = [];
     (w < 700 ? NARROW : BOATS).forEach((boat, i) => {
       const lit = lamp.power * Math.max(0, 1 - Math.abs(boat.x * across - spot) / (w * 0.18));
       const x = snap(boat.x * across);
@@ -180,6 +203,7 @@ export function drawShore(canvas: HTMLCanvasElement, theme: ShoreTheme) {
       const hull = snap(boat.hull * k);
       const block = Math.max(u * 2, snap(boat.block * k));
       const cargo = (dx: number) => x - block + dx * block;
+      afloat.push({ center: x, deck, hull, origin: x - block, block, cargo: boat.cargo });
       rect(silhouette, x - hull / 2, deck, hull, u);
       rect(silhouette, x - hull / 2 + u, deck + u, hull - u * 2, u);
       for (const [cx, cy] of boat.cargo) {
@@ -201,6 +225,8 @@ export function drawShore(canvas: HTMLCanvasElement, theme: ShoreTheme) {
       ctx.globalAlpha = 1;
     });
 
+    overlay?.(ctx, { w, h, u, seconds, boats: afloat });
+
     // The rock, its grass and the tower.
     for (let x = 0; x < 625 * land; x += u) {
       const height = snap(heightAt(ROCK, (x + u / 2) / land) * k);
@@ -209,7 +235,7 @@ export function drawShore(canvas: HTMLCanvasElement, theme: ShoreTheme) {
       if (tuft > 0.62) rect(silhouette, x, h - height - snap(tuft * 3 * u), u / 2, snap(tuft * 3 * u));
     }
     // Behind the tower, so the halo does not wash out its outline.
-    flare(ctx, house, lampY, u, lamp);
+    flare(ctx, house, lampY, u, lamp, theme.crisp);
     tower(ctx, house, ground, u, lamp);
   });
 }
