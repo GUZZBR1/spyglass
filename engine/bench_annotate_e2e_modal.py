@@ -56,7 +56,7 @@ class Bench:
             record = result_record(
                 ab,
                 date=date.today().isoformat(),
-                code="PR #32 branch arena/8f674697-spyglass (b11fa07) + bench/annotate-e2e-profile",
+                code="PR #32 branch arena/8f674697-spyglass (7da65ee) + bench/annotate-e2e-profile",
                 environment={"provider": "modal", "gpu": torch.cuda.get_device_name(), "cpu": 8,
                              "model": "SAM 3 (official, bf16)",
                              "peak_vram_bytes": torch.cuda.max_memory_allocated()},
