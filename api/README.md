@@ -26,13 +26,17 @@ secrets in a private temporary env file with low result-download/device-poll rat
 copies concurrently. Ports 8787 and 8788 must be free. Tests use the local D1/R2 emulator and never call the
 deployed API or GPU service. `npm run typecheck` checks the Worker types.
 
-Beta accounts: `POST /v1/admin/invites {email, credits, ref}` returns an invite link; it needs
-`Authorization: Bearer $ADMIN_SECRET`. Retrying the same active `ref`, email and credit amount returns the same invite link and does not grant credits
+Beta accounts: `POST /v1/admin/invites {email, balance_usd, ref}` returns an invite link (balance_usd defaults to the US$20 beta grant); it needs
+`Authorization: Bearer $ADMIN_SECRET`. Retrying the same active `ref`, email and amount returns the same invite link and does not grant balance
 twice. Once a newer invite replaces it, retrying the old `ref` returns `409` and never revives the revoked link;
 reusing a `ref` with different details also returns `409`. Links are signed with `INVITE_SECRET`, or with
 `ADMIN_SECRET` when it is not set. If the key changed, or the ref is from before links were reproducible, a retry
-returns `409`; use a new ref with 0 credits to send a new link. 1 credit =
-1 image. Device-code polling is limited to 60 requests per client IP per minute by default (configurable with
+returns `409`; use a new ref with balance_usd 0 to send a new link. Money is
+integer microdollars in the ledger (`src/pricing.ts` is the single source of
+truth: video US$6/hour at 1 FPS charged per produced frame, images US$2/1,000,
+discovery included with annotate up to 20 sampled frames and US$0.25 standalone,
+failed jobs free). Historical ledger rows carry unit='credit' and never enter
+a dollar balance (migration 0005). Device-code polling is limited to 60 requests per client IP per minute by default (configurable with
 `DEVICE_POLL_RATE_LIMIT`). Result-file downloads have a separate 5,000-request per-user/minute limit
 (configurable with `RESULT_FILE_RATE_LIMIT`) so large datasets
 remain fetchable without leaving the endpoint unlimited.
@@ -56,7 +60,7 @@ to their next key instead of re-creating paid work. Never-used keys create norma
 | `AI` | binding | no | Workers AI (`[ai]` in `wrangler.toml`); Clef-2 verifies ambiguous discovered concepts. Without it, concepts return unverified |
 | `INVITE_SECRET` | secret | no | Signs invite links. Without it, `ADMIN_SECRET` is used and changing the password breaks retries |
 | `RESEND_API_KEY`, `MAIL_FROM` | secret | no | Both set: invites are emailed. Otherwise the admin copies the link. `MAIL_FROM` needs a domain verified in Resend |
-| `DAILY_UNIT_CAP`, `MONTHLY_UNIT_CAP` | var | yes | Most images per account per day and per 30 days (`wrangler.toml`) |
+| `DAILY_UNIT_CAP`, `MONTHLY_UNIT_CAP` | var | yes | Most produced frames/images per account per day and per 30 days (`wrangler.toml`) |
 | `RESULT_FILE_RATE_LIMIT` | var | no | Result-file requests per user per minute, default 5000 |
 | `DEVICE_POLL_RATE_LIMIT` | var | no | Device-login polls per IP per minute, default 60 |
 
@@ -66,7 +70,7 @@ Locally, secrets go in `.dev.vars`; in production, `wrangler secret put <name>`.
 
 1. `wrangler d1 create spyglass`, put the id in `wrangler.toml`, then apply `schema.sql` with `--remote`.
    The deploy workflow applies pending migrations to the remote D1 database before publishing
-   the Worker (0002 is idempotent; 0003/0004 run only when `users.invite_ref`/`jobs.purged_at` are missing).
+   the Worker (0002 is idempotent; 0003/0004/0005 run only when `users.invite_ref`/`jobs.purged_at`/`ledger.unit` are missing).
 2. `wrangler r2 bucket create spyglass-files`. Configure an object-expiration lifecycle rule (two days is the
    backstop for finished job files) and separately verify that abandoned/incomplete multipart uploads are
    cleaned up by the bucket's lifecycle policy. Object expiration does not necessarily abort incomplete
@@ -79,11 +83,11 @@ Locally, secrets go in `.dev.vars`; in production, `wrangler secret put <name>`.
 
 ## Not done yet
 
-- Payments (Stripe): credits are only granted by the admin.
+- Payments (Stripe): free balance is only granted by the admin.
 - Accounts are invite-link based; there is no self sign-up or email verification. A link stays valid until a new one is made.
 - A job that fails is free for the user, although the GPU may already have run.
 - Finished job metadata and result files are purged after about 24 hours; a minimal idempotency
   tombstone (key + terminal state) can outlive that while a later retry attempt remains, and the
-  append-only credit ledger remains for billing history.
+  append-only ledger remains for billing history.
 - Uploads and results pass through the Worker (50 MB parts, 2 GB per job). Presigned R2 URLs would take the load off the Worker.
 - Rate limiting is a D1 counter; add Cloudflare's rate limiting rules before opening it up.

@@ -1,6 +1,7 @@
-/** Spyglass API v1: auth, credits, jobs, temporary files. The GPU is only reached from here. */
+/** Spyglass API v1: auth, balance, jobs, temporary files. The GPU is only reached from here. */
 
 import { verifyConcepts } from "./verify.js";
+import { PRICING, dollars, imagesMicro, usd, videoFramesMicro } from "./pricing.js";
 import favicon from "../../src/app/favicon.ico";
 import iconSvg from "../../src/app/icon.svg";
 import radii from "../../src/app/tokens.css";
@@ -27,7 +28,7 @@ export interface Env {
   DEVICE_POLL_RATE_LIMIT?: string;
 }
 
-const LIMITS = { files: 200, fileBytes: 2 * 1024 ** 3, jobBytes: 2 * 1024 ** 3, partBytes: 50 * 1024 ** 2, frames: 2000, concepts: 10, activeJobs: 4, perMinute: 600, resultFilesPerMinute: 5000, discoverFrames: 20, discoverCreditsPerFrame: 10 };
+const LIMITS = { files: 200, fileBytes: 2 * 1024 ** 3, jobBytes: 2 * 1024 ** 3, partBytes: 50 * 1024 ** 2, frames: 2000, concepts: 10, activeJobs: 4, perMinute: 600, resultFilesPerMinute: 5000, discoverFrames: 20, includedDiscoverPerDay: 10 };
 const FORMATS = ["coco", "yolo", "yolo-seg"];
 const VIDEO = /\.(mp4|mov|mkv|webm|avi)$/i;
 const MEDIA = /\.(jpe?g|png|webp|bmp|mp4|mov|mkv|webm|avi)$/i;
@@ -37,8 +38,8 @@ const PROCESSING_LIMIT = 75 * 60; // runner timeout is 60 minutes; allow result 
 const QUEUE_LIMIT = 4 * 3600; // jobs run one at a time, so waiting can be long
 
 type FileSpec = { name: string; size: number };
-type Config = { kind: "annotate" | "discover"; objects: string[]; format: string; frames: number; dedup: number | null; interval: number | null };
-type Job = { id: string; user_id: string; state: string; config: string; files: string; reserved: number; used: number | null; error: string | null; report: string | null; callback_hash: string | null; created_at: number; updated_at: number; purged_at: number | null };
+type Config = { kind: "annotate" | "discover"; objects: string[]; format: string; frames: number; dedup: number | null; interval: number | null; included?: boolean; images?: number };
+type Job = { id: string; user_id: string; state: string; config: string; files: string; reserved: number; used: number | null; unit: string; error: string | null; report: string | null; callback_hash: string | null; created_at: number; updated_at: number; purged_at: number | null };
 
 class Fail extends Error {
   constructor(public status: number, public code: string, message: string) { super(message); }
@@ -79,11 +80,18 @@ async function user(request: Request, env: Env) {
   return row;
 }
 
+// Balance is microdollars only. Historical 'credit' rows stay in the ledger
+// for audit and are never reinterpreted in the new unit (migration 0005).
 const balance = async (env: Env, userId: string) =>
-  (await env.DB.prepare("SELECT COALESCE(SUM(amount), 0) AS b FROM ledger WHERE user_id = ?").bind(userId).first<{ b: number }>())!.b;
+  (await env.DB.prepare("SELECT COALESCE(SUM(amount), 0) AS b FROM ledger WHERE user_id = ? AND unit = 'micro_usd'").bind(userId).first<{ b: number }>())!.b;
 
-/** Checks the request and returns the most images it can produce, which is what gets reserved. */
-function plan(input: { kind?: string; files?: FileSpec[]; objects?: string[]; format?: string; frames?: number; dedup?: number | null; interval?: number | null }) {
+/**
+ * Checks the request and prices the most it can produce, which is what gets
+ * reserved. `units` stays the produced-frame/image count the throughput caps
+ * read; `costMicro` is the money. Charging is per produced frame/image
+ * (see pricing.ts), displayed to customers as US$0.10/min at 1 FPS.
+ */
+function plan(input: { kind?: string; files?: FileSpec[]; objects?: string[]; format?: string; frames?: number; dedup?: number | null; interval?: number | null; included?: boolean }) {
   const files = input.files ?? [];
   if (!Array.isArray(files) || !files.length || files.length > LIMITS.files) throw new Fail(400, "bad_files", `Send 1 to ${LIMITS.files} files.`);
   for (const f of files) {
@@ -95,16 +103,19 @@ function plan(input: { kind?: string; files?: FileSpec[]; objects?: string[]; fo
   const kind = input.kind ?? "annotate";
   if (kind !== "annotate" && kind !== "discover") throw new Fail(400, "bad_kind", "kind must be annotate or discover.");
   if (kind === "discover") {
-    // Discovery names the objects itself; sampled frames are the unit of work,
-    // priced per frame because a caption costs far more than a labeling pass.
     const requested = input.frames ?? LIMITS.discoverFrames;
     if (!Number.isInteger(requested) || requested < 1 || requested > LIMITS.discoverFrames)
       throw new Fail(400, "bad_frames", `frames must be 1 to ${LIMITS.discoverFrames} for discover.`);
-    // Images yield at most one sampled frame each, so reserving the full cap
-    // for a photo-only job would over-reserve (and refuse affordable jobs).
+    // Images yield at most one sampled frame each, so the sampled count is
+    // capped by the photo count for a photo-only job.
     const frames = files.some((f) => VIDEO.test(f.name)) ? requested : Math.min(requested, files.length);
-    const config: Config = { kind, objects: [], format: "coco", frames, dedup: null, interval: null };
-    return { files, config, units: frames * LIMITS.discoverCreditsPerFrame };
+    const included = input.included === true;
+    const config: Config = { kind, objects: [], format: "coco", frames, dedup: null, interval: null, included };
+    // Included with an annotate run: free, bounded by the per-account daily
+    // cap at reservation time. Standalone: flat fee, settled only on success.
+    const costMicro = included ? 0 : PRICING.discover_standalone_micro;
+    return { files, config, units: frames, costMicro,
+      breakdown: { video_frames: 0, images: 0, sampled_frames: frames, discovery_micro: costMicro } };
   }
   const objects = (Array.isArray(input.objects) ? input.objects : []).map((o) => String(o).trim()).filter(Boolean);
   if (!objects.length || objects.length > LIMITS.concepts || new Set(objects).size !== objects.length || objects.some((o) => o.length > 100 || /[\x00-\x1f]/.test(o)))
@@ -119,26 +130,49 @@ function plan(input: { kind?: string; files?: FileSpec[]; objects?: string[]; fo
   const units = videos ? Math.max(frames, images) : images;
   if (images > frames && videos) throw new Fail(400, "bad_frames", "frames is smaller than the number of images.");
   if (units > LIMITS.frames) throw new Fail(400, "bad_frames", `At most ${LIMITS.frames} images per job.`);
-  const config: Config = { kind, objects, format, frames: units, dedup: positive(input.dedup), interval: positive(input.interval) };
-  return { files, config, units };
+  const videoFrames = units - images;
+  const config: Config = { kind, objects, format, frames: units, dedup: positive(input.dedup), interval: positive(input.interval), images };
+  const costMicro = videoFramesMicro(videoFrames) + imagesMicro(images);
+  return { files, config, units, costMicro,
+    breakdown: { video_frames: videoFrames, images, sampled_frames: 0, discovery_micro: 0 } };
+}
+
+/**
+ * What a completed annotate job actually produced costs, in microdollars.
+ * The engine reports the video/image split; older reports fall back to the
+ * planned split capped at the reservation, so settlement can never exceed
+ * the authorized ceiling.
+ */
+function producedMicro(config: Config, report: { images: number; produced?: { video_frames?: number; images?: number } }, reserved: number) {
+  const video = report.produced?.video_frames, images = report.produced?.images;
+  if (Number.isInteger(video) && Number.isInteger(images) && video! >= 0 && images! >= 0)
+    return Math.min(reserved, videoFramesMicro(video!) + imagesMicro(images!));
+  const plannedImages = Math.min(config.images ?? 0, report.images);
+  return Math.min(reserved, videoFramesMicro(Math.max(0, report.images - plannedImages)) + imagesMicro(plannedImages));
 }
 
 /** Terminal transition. Only the first caller wins, and it settles the reservation exactly once. */
-async function finish(env: Env, job: Job, state: "completed" | "failed" | "cancelled", used: number, extra: { error?: string; report?: string } = {}) {
+async function finish(env: Env, job: Job, state: "completed" | "failed" | "cancelled", used: number, extra: { error?: string; report?: string; units?: number } = {}) {
   const spent = Math.min(job.reserved, Math.max(0, used));
   const at = now();
   const [changed] = await env.DB.batch([
     env.DB.prepare("UPDATE jobs SET state = ?, used = ?, error = ?, report = ?, updated_at = ? WHERE id = ? AND state IN ('uploading','queued','processing')")
       .bind(state, spent, extra.error ?? null, extra.report ?? null, at, job.id),
     // Guarded by the row above: these only apply to the state and amount that were actually stored.
-    env.DB.prepare("INSERT OR IGNORE INTO ledger (user_id, kind, amount, units, ref, at) SELECT user_id, 'release', reserved - used, reserved - used, id, ? FROM jobs WHERE id = ? AND state IN ('completed','failed','cancelled')").bind(at, job.id),
-    env.DB.prepare("INSERT OR IGNORE INTO ledger (user_id, kind, amount, units, ref, at) SELECT user_id, 'capture', 0, used, id, ? FROM jobs WHERE id = ? AND state IN ('completed','failed','cancelled')").bind(at, job.id),
+    // Settlement rows carry the job's own unit: a job reserved in historical
+    // credits settles in credits, a micro_usd job in microdollars. The two
+    // never mix in a balance.
+    env.DB.prepare("INSERT OR IGNORE INTO ledger (user_id, kind, amount, units, ref, at, unit) SELECT user_id, 'release', reserved - used, 0, id, ?, unit FROM jobs WHERE id = ? AND state IN ('completed','failed','cancelled')").bind(at, job.id),
+    env.DB.prepare("INSERT OR IGNORE INTO ledger (user_id, kind, amount, units, ref, at, unit) SELECT user_id, 'capture', 0, ?, id, ?, unit FROM jobs WHERE id = ? AND state IN ('completed','failed','cancelled')").bind(extra.units ?? 0, at, job.id),
   ]);
   return changed.meta.changes > 0;
 }
 
 const view = (job: Job) => ({
-  id: job.id, state: job.state, reserved: job.reserved, used: job.used, error: job.error,
+  id: job.id, state: job.state, unit: job.unit,
+  reserved_micro: job.reserved, used_micro: job.used,
+  reserved_usd: usd(job.reserved), used_usd: job.used === null ? null : usd(job.used),
+  error: job.error,
   config: JSON.parse(job.config), report: job.report ? JSON.parse(job.report) : null,
   created_at: job.created_at, updated_at: job.updated_at,
 });
@@ -230,11 +264,12 @@ async function purge(env: Env, prefix: string) {
 const safePath = (path: string) => /^[\w.\- ]+(\/[\w.\- ]+)?$/.test(path) && !path.split("/").some((p) => p.startsWith("."));
 
 /** Approve a beta request. The same ref deterministically returns the same private link and grant. */
-async function createInvite(env: Env, origin: string, input: { email: string; credits: number; ref: string }) {
+async function createInvite(env: Env, origin: string, input: { email: string; balance_usd?: number; ref: string }) {
+  const grantMicro = Math.round((input.balance_usd ?? usd(PRICING.beta_grant_micro)) * 1_000_000);
   const email = String(input.email ?? "").trim().toLowerCase();
-  if (!/^[^\s@<>"']+@[^\s@<>"']+\.[^\s@<>"']+$/.test(email) || !Number.isInteger(input.credits) || input.credits < 0 || input.credits > 100000 ||
+  if (!/^[^\s@<>"']+@[^\s@<>"']+\.[^\s@<>"']+$/.test(email) || !Number.isInteger(grantMicro) || grantMicro < 0 || grantMicro > 1_000_000_000 ||
       typeof input.ref !== "string" || !input.ref.trim() || input.ref.length > 200 || /[\x00-\x1f\x7f]/.test(input.ref))
-    throw new Fail(400, "bad_invite", "Need a valid email, integer credits and a 1-200 character unique ref.");
+    throw new Fail(400, "bad_invite", "Need a valid email, a balance_usd amount and a 1-200 character unique ref.");
 
   // A keyed derivation lets retries reproduce the original private link without storing its bearer secret.
   // INVITE_SECRET keeps links reproducible when the admin password changes; without it, the password is the key.
@@ -243,13 +278,13 @@ async function createInvite(env: Env, origin: string, input: { email: string; cr
   const invite = `inv_${[...new Uint8Array(await crypto.subtle.sign("HMAC", key, material))].map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 32)}`;
   const inviteHash = await sha(invite);
 
-  const prior = await env.DB.prepare("SELECT u.id, u.email, u.invite_hash, u.invite_ref, l.amount FROM ledger l JOIN users u ON u.id = l.user_id WHERE l.ref = ? AND l.kind = 'adjustment'")
-    .bind(input.ref).first<{ id: string; email: string; invite_hash: string | null; invite_ref: string | null; amount: number }>();
-  if (prior && (prior.email !== email || prior.amount !== input.credits))
-    throw new Fail(409, "invite_ref_conflict", "This ref was already used for a different email or credit amount.");
+  const prior = await env.DB.prepare("SELECT u.id, u.email, u.invite_hash, u.invite_ref, l.amount, l.unit FROM ledger l JOIN users u ON u.id = l.user_id WHERE l.ref = ? AND l.kind = 'adjustment'")
+    .bind(input.ref).first<{ id: string; email: string; invite_hash: string | null; invite_ref: string | null; amount: number; unit: string }>();
+  if (prior && (prior.email !== email || prior.unit !== "micro_usd" || prior.amount !== grantMicro))
+    throw new Fail(409, "invite_ref_conflict", "This ref was already used for a different email or amount.");
   // A retry succeeds only if the code it rebuilds is the one that still works. It never turns an old link back on.
   if (prior && prior.invite_hash !== inviteHash) {
-    const replace = "To send a new link without granting again, use a new ref with 0 credits.";
+    const replace = "To send a new link without granting again, use a new ref with balance_usd 0.";
     if (prior.invite_ref === input.ref)
       throw new Fail(409, "invite_unreproducible", `This link cannot be rebuilt because the signing secret changed. The link already sent still works. ${replace}`);
     if (prior.invite_ref === null)
@@ -264,17 +299,17 @@ async function createInvite(env: Env, origin: string, input: { email: string; cr
   await env.DB.batch([
     env.DB.prepare("UPDATE users SET invite_hash = ?, invite_ref = ? WHERE id = ? AND NOT EXISTS (SELECT 1 FROM ledger WHERE ref = ? AND kind = 'adjustment')")
       .bind(inviteHash, input.ref, owner.id, input.ref),
-    env.DB.prepare("INSERT OR IGNORE INTO ledger (user_id, kind, amount, ref, at) VALUES (?, 'adjustment', ?, ?, ?)").bind(owner.id, input.credits, input.ref, now()),
+    env.DB.prepare("INSERT OR IGNORE INTO ledger (user_id, kind, amount, ref, at, unit) VALUES (?, 'adjustment', ?, ?, ?, 'micro_usd')").bind(owner.id, grantMicro, input.ref, now()),
   ]);
   // Check again after INSERT OR IGNORE to catch concurrent calls that raced with different payloads.
-  const granted = await env.DB.prepare("SELECT user_id, amount FROM ledger WHERE ref = ? AND kind = 'adjustment'")
-    .bind(input.ref).first<{ user_id: string; amount: number }>();
-  if (!granted || granted.user_id !== owner.id || granted.amount !== input.credits)
-    throw new Fail(409, "invite_ref_conflict", "This ref was already used for a different email or credit amount.");
-  const credits = await balance(env, owner.id);
+  const granted = await env.DB.prepare("SELECT user_id, amount, unit FROM ledger WHERE ref = ? AND kind = 'adjustment'")
+    .bind(input.ref).first<{ user_id: string; amount: number; unit: string }>();
+  if (!granted || granted.user_id !== owner.id || granted.unit !== "micro_usd" || granted.amount !== grantMicro)
+    throw new Fail(409, "invite_ref_conflict", "This ref was already used for a different email or amount.");
+  const balanceMicro = await balance(env, owner.id);
   // The code sits after "#", so it is never sent to the server or written to its logs.
   const link = `${origin}/join#${invite}`;
-  const message = `You are in the Spyglass private beta with ${credits} credits (1 credit = 1 image).\n\nOpen your private link to get started:\n${link}`;
+  const message = `You are in the Spyglass private beta with ${dollars(balanceMicro)} of free processing balance. Video is $0.10 per minute at 1 frame per second, images are $2 per 1,000, and object discovery is included with annotation.\n\nOpen your private link to get started:\n${link}`;
   let emailed = false;
   if (env.RESEND_API_KEY && env.MAIL_FROM) {
     const sent = await fetch("https://api.resend.com/emails", {
@@ -284,17 +319,17 @@ async function createInvite(env: Env, origin: string, input: { email: string; cr
     }).catch(() => null);
     emailed = Boolean(sent?.ok);
   }
-  return { email, balance: credits, link, emailed, ...(emailed ? {} : { message }) };
+  return { email, balance_micro: balanceMicro, balance_usd: usd(balanceMicro), link, emailed, ...(emailed ? {} : { message }) };
 }
 
 const escape = (value: string) => value.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 async function adminPage(env: Env, notice = "") {
-  const people = await env.DB.prepare("SELECT u.email, COALESCE(SUM(l.amount), 0) AS credits FROM users u LEFT JOIN ledger l ON l.user_id = u.id GROUP BY u.id ORDER BY u.created_at DESC LIMIT 100").all<{ email: string; credits: number }>();
+  const people = await env.DB.prepare("SELECT u.email, COALESCE(SUM(CASE WHEN l.unit = 'micro_usd' THEN l.amount ELSE 0 END), 0) AS balance_micro FROM users u LEFT JOIN ledger l ON l.user_id = u.id GROUP BY u.id ORDER BY u.created_at DESC LIMIT 100").all<{ email: string; balance_micro: number }>();
   const form = (who: string, label: string) => `<form method="post" action="/admin/approve">${who}
-<input name="credits" type="number" min="0" max="100000" value="100" aria-label="Credits" required><button>${label}</button></form>`;
+<input name="balance_usd" type="number" min="0" max="1000" step="0.01" value="20" aria-label="Free balance in US dollars" required><button>${label}</button></form>`;
   return html(`${notice}<h2>Invite someone</h2>${form('<input type="email" name="email" placeholder="Their email" required>', "Create link")}<h2>People with access</h2>` +
-    people.results.map((u) => `<article><p>${escape(u.email)}: <b>${u.credits}</b> credits</p>${form(`<input type="hidden" name="email" value="${escape(u.email)}">`, "Add credits and new link")}</article>`).join(""));
+    people.results.map((u) => `<article><p>${escape(u.email)}: <b>${dollars(u.balance_micro)}</b> balance</p>${form(`<input type="hidden" name="email" value="${escape(u.email)}">`, "Add balance and new link")}</article>`).join(""));
 }
 
 const PACKAGE = "@spyglass-ai/cli";
@@ -358,7 +393,7 @@ h1{margin:0 0 24px;line-height:0}
 </div></main>
 <canvas id="scene" aria-hidden="true"></canvas>
 <script>const code=location.hash.slice(1),ok=/^inv_[a-f0-9]{32}$/.test(code);
-const prompt='Install the Spyglass CLI (npm install -g ${PACKAGE}) and verify with spyglass --version; if the command is not found, the npm global bin folder is not on PATH — use npx ${PACKAGE} in place of spyglass below. Join with my invite: spyglass join "'+location.href+'" — then ask me what dataset I want and build it with spyglass annotate --objects auto --discover-frames 5 --frames 50 --max-credits 100. Docs: https://spyglass-roan.vercel.app/docs.md';
+const prompt='Install the Spyglass CLI (npm install -g ${PACKAGE}) and verify with spyglass --version; if the command is not found, the npm global bin folder is not on PATH — use npx ${PACKAGE} in place of spyglass below. Join with my invite: spyglass join "'+location.href+'" — then ask me what dataset I want and build it with spyglass annotate --objects auto --discover-frames 5 --frames 50 --max-cost 1.00. Docs: https://spyglass-roan.vercel.app/docs.md';
 const label=document.getElementById("onboard-label");
 document.getElementById("onboard").onclick=async()=>{try{if(!navigator.clipboard)throw new Error("no clipboard");await navigator.clipboard.writeText(prompt);label.textContent="Copied — paste it to your agent";setTimeout(()=>label.textContent="Onboard your agent",3000)}catch{const f=document.getElementById("fallback"),t=document.getElementById("fallback-text");t.value=prompt;f.hidden=false;t.focus();t.select()}};
 if(!ok){document.getElementById("onboard-wrap").hidden=true;document.getElementById("bad").hidden=false}</script>
@@ -427,9 +462,9 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     if (path === "/admin/approve") {
       const email = String(form.get("email")).trim().toLowerCase();
       // The minute is part of the ledger ref, so a double click cannot grant twice.
-      const made = await createInvite(env, url.origin, { email, credits: Number(form.get("credits")), ref: `beta-${email}-${Math.floor(now() / 60)}` });
+      const made = await createInvite(env, url.origin, { email, balance_usd: Number(form.get("balance_usd")), ref: `beta-${email}-${Math.floor(now() / 60)}` });
       const mail = `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent("Your Spyglass beta access")}&body=${encodeURIComponent(`You are in. Open your private link:\n${made.link}`)}`;
-      return adminPage(env, `<p>Ready: <b>${escape(email)}</b>: ${made.balance} credits. ${made.emailed ? "The link was emailed." : `Send them this link (<a href="${escape(mail)}">open in your email app</a>):`}</p><pre>${escape(made.link)}</pre>`);
+      return adminPage(env, `<p>Ready: <b>${escape(email)}</b>: ${dollars(made.balance_micro)} balance. ${made.emailed ? "The link was emailed." : `Send them this link (<a href="${escape(mail)}">open in your email app</a>):`}</p><pre>${escape(made.link)}</pre>`);
     }
     throw new Fail(404, "not_found", "Unknown page.");
   }
@@ -448,10 +483,10 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     return done.meta.changes ? page("<p>Device authorized. Return to your terminal.</p>") : page("<p>This login expired. Run <code>spyglass login</code> again.</p>", 400);
   }
 
-  // Beta administration: create users and grant credits. There is no payment yet.
+  // Beta administration: create users and grant free balance. There is no payment yet.
   if (path.startsWith("/v1/admin/") && method === "POST") {
     if (!env.ADMIN_SECRET || bearer(request) !== env.ADMIN_SECRET) throw new Fail(401, "not_authenticated", "Admin only.");
-    const input = await body<{ email: string; credits: number; ref: string }>(request);
+    const input = await body<{ email: string; balance_usd?: number; ref: string }>(request);
     if (path === "/v1/admin/invites") return Response.json(await createInvite(env, url.origin, input));
     throw new Fail(404, "not_found", "Unknown endpoint.");
   }
@@ -477,7 +512,7 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
       return Response.json({ ok: true });
     }
     if (kind === "done" && method === "POST") {
-      const result = await body<{ report?: { images: number; credits?: number; kind?: string; concepts?: Array<Record<string, unknown>> }; error?: string }>(request);
+      const result = await body<{ report?: { images: number; sampled_frames?: number; produced?: { video_frames?: number; images?: number }; kind?: string; concepts?: Array<Record<string, unknown>> }; error?: string }>(request);
       if (result.report) {
         const config = JSON.parse(job.config) as Config;
         if ((result.report.kind ?? config.kind) === "discover") {
@@ -490,7 +525,15 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
           await env.FILES.put(`${jobId}/out/concepts.json`,
             JSON.stringify({ concepts: result.report.concepts ?? [] })).catch(() => {});
         }
-        await finish(env, job, "completed", result.report.credits ?? result.report.images, { report: JSON.stringify(result.report) });
+        // Settlement: standalone discovery is the flat fee, included
+        // discovery is free, annotate pays for produced frames/images only.
+        // A job reserved in historical credits settles in credits as before.
+        const config2 = config;
+        const spent = job.unit !== "micro_usd" ? result.report.images
+          : config2.kind === "discover" ? (config2.included ? 0 : PRICING.discover_standalone_micro)
+          : producedMicro(config2, result.report, job.reserved);
+        const producedUnits = config2.kind === "discover" ? (result.report.sampled_frames ?? config2.frames) : result.report.images;
+        await finish(env, job, "completed", spent, { report: JSON.stringify(result.report), units: producedUnits });
       }
       else await finish(env, job, "failed", 0, { error: String(result.error ?? "Processing failed.").slice(0, 500) });
       ctx.waitUntil(purge(env, `${jobId}/in/`));
@@ -504,45 +547,59 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     await env.DB.prepare("DELETE FROM tokens WHERE hash = ?").bind(await sha(bearer(request))).run();
     return Response.json({ ok: true });
   }
-  if (path === "/v1/credits" && method === "GET") {
-    const history = await env.DB.prepare("SELECT kind, amount, units, ref, at FROM ledger WHERE user_id = ? ORDER BY id DESC LIMIT 20").bind(me.id).all();
-    return Response.json({ balance: await balance(env, me.id), unit: "image", history: history.results });
+  if (path === "/v1/credits") throw new Fail(410, "upgrade_required", "Credits are gone. Upgrade the CLI: spyglass balance shows your dollar balance.");
+  if (path === "/v1/balance" && method === "GET") {
+    const history = await env.DB.prepare("SELECT kind, amount, units, ref, at, unit FROM ledger WHERE user_id = ? AND unit = 'micro_usd' ORDER BY id DESC LIMIT 20").bind(me.id).all();
+    const balanceMicro = await balance(env, me.id);
+    return Response.json({ balance_micro: balanceMicro, balance_usd: usd(balanceMicro), unit: "micro_usd", pricing: PRICING, history: history.results });
   }
   if (path === "/v1/estimates" && method === "POST") {
-    const { units, config } = plan(await body(request));
+    const { config, costMicro, breakdown } = plan(await body(request));
     const available = await balance(env, me.id);
-    return Response.json({ max_credits: units, balance: available, affordable: available >= units, config });
+    return Response.json({ max_cost_micro: costMicro, max_cost_usd: usd(costMicro),
+      balance_micro: available, balance_usd: usd(available), affordable: available >= costMicro,
+      pricing: PRICING, breakdown, config });
   }
 
   if (path === "/v1/jobs" && method === "POST") {
-    const input = await body<Parameters<typeof plan>[0] & { max_credits?: number }>(request);
+    const input = await body<Parameters<typeof plan>[0] & { max_cost_micro?: number; max_credits?: number }>(request);
+    if (input.max_credits !== undefined)
+      throw new Fail(410, "upgrade_required", "Credits are gone. Upgrade the CLI and authorize with --max-cost in dollars.");
     const key = request.headers.get("idempotency-key");
     if (!key || key.length > 100) throw new Fail(400, "missing_key", "Send an Idempotency-Key header.");
     const resumeSequence = request.headers.get("x-spyglass-resume-sequence") === "1";
     const existing = await attemptJob(env, me.id, key, resumeSequence);
     if (existing) return Response.json(view(await reconcile(env, existing)));
-    const { files, config, units } = plan(input);
-    if (!Number.isInteger(input.max_credits) || units > input.max_credits!) throw new Fail(402, "over_max_cost", `This job can use ${units} credits, above the authorized maximum.`);
+    const { files, config, units, costMicro } = plan(input);
+    if (!Number.isInteger(input.max_cost_micro) || costMicro > input.max_cost_micro!)
+      throw new Fail(402, "over_max_cost", `This job can cost ${dollars(costMicro)}, above the authorized maximum.`);
     const jobId = id("job");
     const at = now();
     const seq = (resumeSequence ? sequence(key) : null) ?? { base: "", attempt: 999 };
     // Caps read the durable ledger, not jobs: retention purges terminal job
     // rows after ~24h, long before the 30-day window closes. A reservation
     // counts its captured units once settled, its reserved units until then.
-    const spentSince = "(SELECT COALESCE(SUM(COALESCE((SELECT c.units FROM ledger c WHERE c.ref = r.ref AND c.kind = 'capture'), r.units)), 0) FROM ledger r WHERE r.kind = 'reservation' AND r.at > ?)";
+    const spentSince = "(SELECT COALESCE(SUM(COALESCE((SELECT c.units FROM ledger c WHERE c.ref = r.ref AND c.kind = 'capture'), r.units)), 0) FROM ledger r WHERE r.kind = 'reservation' AND r.unit = 'micro_usd' AND r.at > ?)";
     // One statement decides: balance, global caps, concurrency and the
     // attempt sequence cannot be raced past.
+    // Included discovery is free, so its abuse bound is a count, not money:
+    // at most LIMITS.includedDiscoverPerDay included executions per account
+    // per day, checked inside the same atomic reservation statement.
+    const includedToday = config.kind === "discover" && config.included
+      ? `AND (SELECT COUNT(*) FROM jobs j WHERE j.user_id = ?1 AND j.created_at > ?12
+           AND json_extract(j.config, '$.kind') = 'discover' AND json_extract(j.config, '$.included') = 1) < ?13`
+      : "";
     const reserve = env.DB.prepare(
-      `INSERT INTO ledger (user_id, kind, amount, units, ref, at) SELECT ?1, 'reservation', -?2, ?2, ?3, ?4
-       WHERE (SELECT COALESCE(SUM(amount), 0) FROM ledger WHERE user_id = ?1) >= ?2
-       AND ${spentSince.replace("?", "?5")} + ?2 <= ?6 AND ${spentSince.replace("?", "?7")} + ?2 <= ?8
+      `INSERT INTO ledger (user_id, kind, amount, units, ref, at, unit) SELECT ?1, 'reservation', -?2, ?14, ?3, ?4, 'micro_usd'
+       WHERE (SELECT COALESCE(SUM(amount), 0) FROM ledger WHERE user_id = ?1 AND unit = 'micro_usd') >= ?2
+       AND ${spentSince.replace("?", "?5")} + ?14 <= ?6 AND ${spentSince.replace("?", "?7")} + ?14 <= ?8
        AND (SELECT COUNT(*) FROM ledger r WHERE r.user_id = ?1 AND r.kind = 'reservation' AND NOT EXISTS (SELECT 1 FROM ledger c WHERE c.ref = r.ref AND c.kind = 'capture')) < ?9
-       AND NOT ${laterAttempt("?1", "?10", "?11")}`)
-      .bind(me.id, units, jobId, at, at - 86400, Number(env.DAILY_UNIT_CAP), at - 30 * 86400, Number(env.MONTHLY_UNIT_CAP), LIMITS.activeJobs, seq.base, seq.attempt);
+       AND NOT ${laterAttempt("?1", "?10", "?11")} ${includedToday}`)
+      .bind(me.id, costMicro, jobId, at, at - 86400, Number(env.DAILY_UNIT_CAP), at - 30 * 86400, Number(env.MONTHLY_UNIT_CAP), LIMITS.activeJobs, seq.base, seq.attempt, at - 86400, LIMITS.includedDiscoverPerDay, units);
     // Both or neither: a batch is one transaction. A repeated key fails the insert and rolls the reservation back.
     const insert = env.DB.prepare(
-      `INSERT INTO jobs (id, user_id, request_key, state, config, files, reserved, created_at, updated_at) SELECT ?1, ?2, ?3, 'uploading', ?4, ?5, ?6, ?7, ?7 WHERE EXISTS (SELECT 1 FROM ledger WHERE ref = ?1 AND kind = 'reservation') AND NOT ${laterAttempt("?2", "?8", "?9")}`)
-      .bind(jobId, me.id, key, JSON.stringify(config), JSON.stringify(files), units, at, seq.base, seq.attempt);
+      `INSERT INTO jobs (id, user_id, request_key, state, config, files, reserved, created_at, updated_at, unit) SELECT ?1, ?2, ?3, 'uploading', ?4, ?5, ?6, ?7, ?7, 'micro_usd' WHERE EXISTS (SELECT 1 FROM ledger WHERE ref = ?1 AND kind = 'reservation') AND NOT ${laterAttempt("?2", "?8", "?9")}`)
+      .bind(jobId, me.id, key, JSON.stringify(config), JSON.stringify(files), costMicro, at, seq.base, seq.attempt);
     let reserved: D1Result;
     try {
       [reserved] = await env.DB.batch([reserve, insert]);
@@ -556,7 +613,7 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
       // resume it instead of charging again.
       const later = await attemptJob(env, me.id, key, resumeSequence);
       if (later) return Response.json(view(await reconcile(env, later)));
-      if ((await balance(env, me.id)) < units) throw new Fail(402, "insufficient_credits", `Needs ${units} credits.`);
+      if ((await balance(env, me.id)) < costMicro) throw new Fail(402, "insufficient_balance", `Needs ${dollars(costMicro)}; balance is ${dollars(await balance(env, me.id))}.`);
       throw new Fail(429, "limit_reached", "Too many active jobs, or the service budget is used up for now.");
     }
     return Response.json(view((await ownJob(env, me.id, jobId))), { status: 201 });
@@ -665,7 +722,8 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     if (action === "cancel" && method === "POST") {
       // Free while uploading. Once queued the GPU has been called, so the reservation is charged.
       const charged = job.state === "uploading" ? 0 : job.reserved;
-      if (!(await finish(env, job, "cancelled", charged))) throw new Fail(409, "not_cancellable", `Job is ${job.state}.`);
+      const cancelUnits = job.state === "uploading" ? 0 : (JSON.parse(job.config) as Config).frames;
+      if (!(await finish(env, job, "cancelled", charged, { units: cancelUnits }))) throw new Fail(409, "not_cancellable", `Job is ${job.state}.`);
       ctx.waitUntil(purge(env, `${jobId}/`));
       return Response.json(view(await ownJob(env, me.id, jobId)));
     }

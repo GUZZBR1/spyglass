@@ -107,7 +107,6 @@ class SpanExtractor:
         return found
 
 
-CREDITS_PER_FRAME = 10
 MAX_SAMPLED_FRAMES = 20
 
 
@@ -148,7 +147,7 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES):
                 with Image.open(path) as opened:
                     image = ImageOps.exif_transpose(opened).convert("RGB")
                     image.load()  # decode fully: verify() alone passes truncated files
-            except Exception as error:  # never reached captioning: not charged
+            except Exception as error:  # never reached captioning: not counted
                 failures.append({"source": source, "timestamp": timestamp,
                                  "frame": index,
                                  "error": f"{type(error).__name__}: {error}"})
@@ -161,7 +160,7 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES):
                 phrases = caption(image)
                 per_frame_spans.append(extract(phrases))
                 frame_names.append(name)
-            except Exception as error:  # reached captioning: charged, recorded
+            except Exception as error:  # reached captioning: counted, recorded
                 failures.append({"source": source, "timestamp": timestamp,
                                  "frame": index,
                                  "error": f"{type(error).__name__}: {error}"})
@@ -186,8 +185,7 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES):
     return {
         "kind": "discover",
         "sampled_frames": sampled,
-        "credits": sampled * CREDITS_PER_FRAME,
-        "images": sampled * CREDITS_PER_FRAME,  # billing compat with annotate
+        "images": sampled,
         "concepts": concepts,
         "frames": frame_names,
         "failures": failures,

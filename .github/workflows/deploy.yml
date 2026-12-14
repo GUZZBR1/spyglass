@@ -47,6 +47,10 @@ jobs:
           if ! echo "$columns" | grep -q purged_at; then
             npx wrangler d1 execute spyglass --remote --command="$(cat migrations/0004_idempotency_tombstone.sql)"
           fi
+          columns=$(npx wrangler d1 execute spyglass --remote --json --command "SELECT name FROM pragma_table_info('ledger')")
+          if ! echo "$columns" | grep -q '"unit"'; then
+            npx wrangler d1 execute spyglass --remote --command="$(cat migrations/0005_ledger_unit.sql)"
+          fi
       - run: npx wrangler deploy
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

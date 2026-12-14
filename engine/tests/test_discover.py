@@ -43,7 +43,7 @@ def test_discover_job_samples_captions_and_aggregates(tmp_path):
                       max_frames=20)
     assert report["kind"] == "discover"
     assert report["sampled_frames"] == 2
-    assert report["credits"] == report["images"] == 20
+    assert report["images"] == report["sampled_frames"] == 20
     by_name = {c["name"]: c for c in report["concepts"]}
     assert by_name["cat"]["frames_seen"] == 2
     assert by_name["cat"]["categories"] == {"animal": 2}
@@ -97,7 +97,7 @@ def _truncated_jpeg(path):
     path.write_bytes(data[: len(data) // 2])
 
 
-def test_discover_truncated_image_is_not_charged(tmp_path):
+def test_discover_truncated_image_is_not_counted(tmp_path):
     from PIL import Image
 
     from spyglass_engine.concepts import Span
@@ -117,7 +117,7 @@ def test_discover_truncated_image_is_not_charged(tmp_path):
                       extract=lambda phrases: [Span("a cat", "animal")],
                       max_frames=20)
     assert report["sampled_frames"] == 1, "only the decoded frame is sampled/charged"
-    assert report["credits"] == report["images"] == 10
+    assert report["images"] == report["sampled_frames"] == 10
     assert len(captioned) == 1
     assert [c["name"] for c in report["concepts"]] == ["cat"]
     assert len(report["failures"]) == 1
@@ -141,7 +141,7 @@ def test_discover_no_decodable_frame_fails_without_charge(tmp_path):
     assert captioned == [], "captioning never ran, so the job fails uncharged"
 
 
-def test_discover_caption_failure_is_still_charged(tmp_path):
+def test_discover_caption_failure_is_still_counted(tmp_path):
     from PIL import Image
 
     from spyglass_engine.discover import discover
@@ -157,5 +157,5 @@ def test_discover_caption_failure_is_still_charged(tmp_path):
     report = discover(inputs, tmp_path / "out", caption=caption,
                       extract=lambda phrases: [], max_frames=20)
     assert report["sampled_frames"] == 2, "decoded frames reached captioning"
-    assert report["credits"] == 20, "captioning was attempted, so it is charged"
+    assert report["sampled_frames"] == 20, "captioning was attempted, so it counts"
     assert len(report["failures"]) == 2
