@@ -26,8 +26,8 @@ const TEXT: Record<string, { summary: string; description?: string; after?: stri
     ]),
   },
   estimate: {
-    summary: "see what a job will cost",
-    description: "See what a job will cost, before spending anything. Nothing is charged and nothing is uploaded.",
+    summary: "see the most a job could cost",
+    description: "See the most a job could cost, before spending anything. Nothing is charged and nothing is uploaded.",
     after: examples([
       "spyglass estimate ./video.mp4 --objects auto --frames 200",
       'spyglass estimate ./photos --objects "forklift,person" --format yolo',
