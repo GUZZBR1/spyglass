@@ -1,6 +1,7 @@
 """The model is faked here on purpose: these tests cover everything around it."""
 
 import json
+import re
 import shutil
 import subprocess
 
@@ -14,14 +15,31 @@ from spyglass_engine import frames
 from spyglass_engine.pipeline import annotate
 
 
+def _ffmpeg_major():
+    """Major version of the ffmpeg on PATH, or None when it cannot be told."""
+    try:
+        banner = subprocess.run(["ffmpeg", "-version"], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    match = re.search(r"ffmpeg version (?:n)?(\d+)\.", banner)
+    return int(match.group(1)) if match else None
+
+
+# The held-frame fixtures are built with the setts bitstream filter, which only
+# exists in ffmpeg 5+. On an older toolchain the fixture itself cannot be built,
+# so skip instead of failing: the failure would say nothing about the engine.
+needs_setts = pytest.mark.skipif(
+    (_ffmpeg_major() or 0) < 5, reason="fixture needs the setts bitstream filter (ffmpeg 5+)")
+
+
 def vfr():
     """The option pair that keeps every frame, spelled for the installed ffmpeg.
 
-    The tests build variable-frame-rate fixtures. ffmpeg 5+ calls the passthrough mode
+    The tests build variable-frame-rate fixtures. ffmpeg 5.1+ calls the passthrough mode
     -fps_mode and 9 removed -vsync (an unknown option fails the whole command), while
-    4.x only knows -vsync; the fixture is the same either way.
+    5.0 and older only know -vsync; the fixture is the same either way.
     """
-    return ["-fps_mode", "vfr"] if frames._ffmpeg_version() >= (5, 0) else ["-vsync", "vfr"]
+    return [frames.fps_mode_option()[0], "vfr"]
 
 
 def fake(image, concepts):
@@ -414,6 +432,7 @@ def test_every_frame_of_a_short_video_can_be_sampled(tmp_path):
         assert failures == [] and [number_of(path) for path, *_ in selected] == list(range(60))
 
 
+@needs_setts
 @pytest.mark.parametrize("name", ["held.mp4", "held.mkv", "held.webm"])
 def test_a_last_frame_held_on_screen_is_sampled(tmp_path, name):
     # Sixty frames in two seconds, then one that stays for a whole second.
@@ -427,6 +446,7 @@ def test_a_last_frame_held_on_screen_is_sampled(tmp_path, name):
         assert failures == [] and [number_of(path) for path, *_ in selected] == [15, 45, 60]
 
 
+@needs_setts
 @pytest.mark.parametrize("budget, interval", [(100, None), (50, None), (100, 0.05)])
 def test_a_held_frame_is_exported_once(tmp_path, budget, interval):
     # Sixty frames in two seconds, then one that stays for a whole second: many samples land on it.
@@ -582,3 +602,45 @@ def test_asking_for_more_samples_than_frames_does_not_crash(tmp_path):
     # Without spread the spare samples are dropped on purpose: only the frames actually
     # asked for come back, never a copy of one already taken (here every sample is early).
     assert frames.one_sample_per_frame(shown, times, spread=False) == [0.0]
+
+
+@pytest.mark.parametrize("listed, option", [("-vsync  set video sync", "-vsync"),
+                                            ("-vsync  deprecated, use -fps_mode\n-fps_mode  set", "-fps_mode")])
+def test_the_sync_option_is_the_one_the_binary_lists(monkeypatch, listed, option):
+    monkeypatch.setattr(frames.subprocess, "run", lambda *_, **__: subprocess.CompletedProcess([], 0, listed, ""))
+    frames.fps_mode_option.cache_clear()
+    try:
+        assert frames.fps_mode_option() == (option, "passthrough")
+    finally:
+        frames.fps_mode_option.cache_clear()
+
+
+def test_a_frame_trimmed_by_an_edit_list_is_not_sampled(tmp_path):
+    video = tmp_path / "trimmed.mp4"
+    numbered_video(video, 51, "25", "-bf", "0")
+    data = bytearray(video.read_bytes())
+    # elst: version/flags, entry count, then the first entry's duration, in milliseconds. Show 2 s of 2.04 s.
+    at = data.index(b"elst") + 12
+    assert int.from_bytes(data[at:at + 4], "big") == 2040
+    data[at:at + 4] = (2000).to_bytes(4, "big")
+    video.write_bytes(data)
+    assert len(frames.frame_times(video, 25.0)[0]) == 50
+    selected, failures, _, workdir = frames.select([video], 50)
+    with workdir:
+        assert failures == [] and [number_of(path) for path, *_ in selected] == list(range(50))
+
+
+@pytest.mark.parametrize("key", ["pts_time", "pkt_pts_time"])  # ffprobe 4.x uses the second
+@pytest.mark.parametrize("decoded, expected", [(["0.0", "0.1"], 2), (["0.0"], 1)])
+def test_a_discarded_last_packet_counts_only_if_it_decodes(monkeypatch, tmp_path, decoded, expected, key):
+    """Stands in for the muxers that flag a visible final frame, which current ffmpeg does not reproduce."""
+    packets = {"format": {"format_name": "mov,mp4", "start_time": "0"}, "streams": [{}],
+               "packets": [{"pts_time": "0.0", "flags": "K__"}, {"pts_time": "0.1", "flags": "_D_"}]}
+    frame_list = {"frames": [{key: t} for t in decoded]}
+
+    def run(command, **_):
+        out = frame_list if "-read_intervals" in command else packets
+        return subprocess.CompletedProcess(command, 0, json.dumps(out), "")
+
+    monkeypatch.setattr(frames.subprocess, "run", run)
+    assert len(frames.frame_times(tmp_path / "v.mp4", 10.0)[0]) == expected

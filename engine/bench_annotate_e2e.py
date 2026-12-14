@@ -55,36 +55,42 @@ class Profile:
     """Accumulated seconds in the image tower, grounding head, and text encode.
 
     Wraps the bound methods Sam3 already isolates (model.py binds
-    _encode_image/_forward_grounding once). On CUDA it records events and only
-    synchronises when read, so the wrapper does not serialise the pipeline it
-    is measuring. A predictor without those methods (the fake) profiles as
-    zeros with profiled=False.
+    _encode_image/_forward_grounding once). Text encode wraps the backbone's
+    forward_text, which Sam3 only calls on a cache miss — wrapping the cache
+    lookup itself would count every hit as an encode. On CUDA it records
+    events and only synchronises when read, so the wrapper does not
+    serialise the pipeline it is measuring. A predictor without those
+    methods (the fake) profiles as zeros with profiled=False.
     """
 
     def __init__(self, model):
         self.model = model
-        self.profiled = all(hasattr(model, name)
-                            for name in ("_encode_image", "_forward_grounding", "_language_outputs"))
+        backbone = getattr(getattr(getattr(model, "processor", None),
+                                   "model", None), "backbone", None)
+        self._targets = [(model, "_encode_image", "image_tower"),
+                         (model, "_forward_grounding", "grounding_head"),
+                         (backbone, "forward_text", "text_encode")]
+        self.profiled = all(obj is not None and hasattr(obj, attr)
+                            for obj, attr, _ in self._targets)
         self._events = {"image_tower": [], "grounding_head": [], "text_encode": []}
         self._wall = dict.fromkeys(self._events, 0.0)
-        self._originals = {}
+        self._calls = dict.fromkeys(self._events, 0)
+        self._originals = []
         self._torch = getattr(model, "torch", None)
         self._cuda = bool(self._torch is not None and self._torch.cuda.is_available())
 
     def __enter__(self):
         if not self.profiled:
             return self
-        for attr, key in (("_encode_image", "image_tower"),
-                          ("_forward_grounding", "grounding_head"),
-                          ("_language_outputs", "text_encode")):
-            original = getattr(self.model, attr)
-            self._originals[attr] = original
-            setattr(self.model, attr, self._wrap(original, key))
+        for obj, attr, key in self._targets:
+            original = getattr(obj, attr)
+            self._originals.append((obj, attr, original))
+            setattr(obj, attr, self._wrap(original, key))
         return self
 
     def __exit__(self, *exc):
-        for attr, original in self._originals.items():
-            setattr(self.model, attr, original)
+        for obj, attr, original in self._originals:
+            setattr(obj, attr, original)
         self._originals.clear()
         return False
 
@@ -104,6 +110,7 @@ class Profile:
                 return original(*args, **kwargs)
             finally:
                 self._wall[key] += time.perf_counter() - before
+                self._calls[key] += 1
         return timed
 
     def snapshot(self):
@@ -118,8 +125,9 @@ class Profile:
         else:
             for key, seconds in self._wall.items():
                 out[key] = round(seconds, 3)
-                out[key + "_calls"] = None
+                out[key + "_calls"] = self._calls[key]
                 self._wall[key] = 0.0
+                self._calls[key] = 0
         out["profiled"] = self.profiled
         return out
 
@@ -148,12 +156,15 @@ def run_ab(predict, video, concepts, frames=500, workdir=None, sequence=("0", "d
 
     runs = []
     annotations = []
+    warmup_seconds = 0.0
     with selection_workdir, Profile(predict) as profile:
         if warmup_frames:
+            warmup_started = time.monotonic()
             annotate([video], concepts, workdir / "warmup", predict, "coco",
                      max_frames=warmup_frames,
                      selection=_selection_tuple(selected[:warmup_frames], [], 0))
-            profile.snapshot()  # warmup time is not part of any arm
+            warmup_seconds = round(time.monotonic() - warmup_started, 2)
+            profile.snapshot()  # warmup is billed, but not part of any arm
         for index, setting in enumerate(sequence):
             if setting == "default":
                 os.environ.pop("SPYGLASS_PREFETCH", None)
@@ -185,6 +196,10 @@ def run_ab(predict, video, concepts, frames=500, workdir=None, sequence=("0", "d
     equal = all(other == annotations[0] for other in annotations[1:])
     return {
         "selection_seconds": selection_seconds,
+        "warmup_seconds": warmup_seconds,
+        # Whole in-container execution phase (selection + warmup + arms):
+        # what the cost estimate bills, unlike the per-arm times.
+        "execution_seconds": round(time.monotonic() - started, 2),
         "frames": len(selected),
         "concepts": concepts,
         "runs": runs,
@@ -204,9 +219,14 @@ def cost_estimate(billed_seconds):
     }
 
 
-def result_record(ab, *, date, code, environment, workload, load_seconds, generation_seconds):
-    billed = (load_seconds + generation_seconds + ab["selection_seconds"]
-              + sum(r["seconds_total"] for r in ab["runs"]) + SCALEDOWN_SECONDS)
+def result_record(ab, *, date, code, environment, workload, load_seconds,
+                  generation_seconds, execution_seconds=None):
+    # Bill the measured execution wall time (generation + selection +
+    # warmup + arms), not just the arms: warmup runs on the same billed
+    # container even though it is excluded from the A/B comparison.
+    if execution_seconds is None:
+        execution_seconds = (generation_seconds + ab.get("execution_seconds", 0))
+    billed = load_seconds + execution_seconds + SCALEDOWN_SECONDS
     return {
         "operation": "annotate_e2e_prefetch_ab_and_profile",
         "measured": date,
@@ -217,6 +237,8 @@ def result_record(ab, *, date, code, environment, workload, load_seconds, genera
             "load_seconds": load_seconds,
             "video_generation_seconds": generation_seconds,
             "selection_seconds": ab["selection_seconds"],
+            "warmup_seconds": ab.get("warmup_seconds"),
+            "execution_seconds": round(execution_seconds, 2),
             "runs": ab["runs"],
             "annotations_equal": ab["annotations_equal"],
             "annotations_per_run": ab["annotations_per_run"],
@@ -229,6 +251,18 @@ def result_record(ab, *, date, code, environment, workload, load_seconds, genera
                     "forward_image / forward_grounding / forward_text (cached); "
                     "other_inference is the remainder (transform, post-processing)."),
     }
+
+
+def write_record_exclusive(path, record):
+    """Write a result record, refusing to overwrite an existing file.
+
+    benchmarks/results/ is an immutable history, one file per session:
+    reusing a dated filename must fail loudly, not replace the previous
+    measurement. Returns the path written."""
+    path = Path(path)
+    with open(path, "x") as handle:
+        handle.write(json.dumps(record, indent=2) + "\n")
+    return path
 
 
 class FakePredictor:

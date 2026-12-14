@@ -3,7 +3,10 @@
 Run from engine/ on a machine with Modal auth:
 
     modal run bench_annotate_e2e_modal.py --frames 500 --concepts "hand,screwdriver" \
-        --out ../benchmarks/results/YYYY-MM-DD-annotate-e2e-prefetch-ab.json
+        --out ../benchmarks/results/YYYY-MM-DD-annotate-e2e-prefetch-ab-<session>.json
+
+Pick a unique <session> suffix per run: results are immutable history and
+an existing --out file is refused before any GPU time is spent.
 
 One container session: model load, synthetic video generation, one frame
 selection, then annotate arms SPYGLASS_PREFETCH=0 -> default -> 0 on the same
@@ -48,11 +51,13 @@ class Bench:
 
         from bench_annotate_e2e import make_synthetic_video, result_record, run_ab
 
+        execution_started = time.monotonic()
         with tempfile.TemporaryDirectory(prefix="spyglass-e2e-") as tmp:
             video = Path(tmp) / "synthetic.mp4"
             generation = make_synthetic_video(video)
             torch.cuda.reset_peak_memory_stats()
             ab = run_ab(self.model, video, concepts, frames=frames, workdir=Path(tmp) / "runs")
+            execution_seconds = time.monotonic() - execution_started
             record = result_record(
                 ab,
                 date=date.today().isoformat(),
@@ -64,7 +69,8 @@ class Bench:
                           f"{len(concepts)} concepts ({', '.join(concepts)}), "
                           "arms SPYGLASS_PREFETCH=0/default/0, same selected frames"),
                 load_seconds=self.load_seconds,
-                generation_seconds=generation)
+                generation_seconds=generation,
+                execution_seconds=execution_seconds)
         return record
 
 
@@ -72,6 +78,17 @@ class Bench:
 def main(frames: int = 500, concepts: str = "hand,screwdriver", out: str = ""):
     if not out:
         raise SystemExit("--out is required: results land in benchmarks/results/, never just stdout")
+    if Path(out).exists():
+        raise SystemExit(
+            f"{out} already exists: benchmark results are immutable history, "
+            "one file per session — pick a unique --out name before spending GPU time")
     record = Bench().run.remote(frames, [c.strip() for c in concepts.split(",") if c.strip()])
-    Path(out).write_text(json.dumps(record, indent=2) + "\n")
+    from bench_annotate_e2e import write_record_exclusive
+    try:
+        write_record_exclusive(out, record)
+    except FileExistsError:
+        print(json.dumps(record, indent=2), flush=True)
+        raise SystemExit(
+            f"{out} appeared during the run; refusing to overwrite it — "
+            "the record was printed to stdout, save it under a unique name")
     print(json.dumps(record, indent=2))
