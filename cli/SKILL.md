@@ -3,7 +3,7 @@ name: spyglass
 description: Turn images or videos into annotated computer vision datasets (boxes and masks). Use when the user wants to label, annotate or segment their own media, build or extend a training dataset, or turn video into training data. You already have the project context; decide the details yourself and ask the user only about budget.
 ---
 
-# Spyglass
+# spyglass
 
 Install (Node.js 20+): `npm install -g @spyglass-ai/cli`. Docs: https://spyglass-roan.vercel.app/docs.md
 
@@ -24,9 +24,9 @@ them, use them. If nothing in the project or conversation says what to label, do
 discovery names them. `spyglass discover <input> --max-credits <approved-max> --json` captions up
 to 20 sampled frames (10 credits each) and returns concepts with categories and frame counts;
 `spyglass annotate <input> --objects auto ...` runs discovery and then labels the top concepts
-within the same `--max-credits`. Pick from the discovered list yourself; never present a form.
+within the same `--max-credits`. Standalone `discover` is a paid job: run it only after budget approval. For a dataset, prefer `annotate --objects auto` with a single cap. Pick from the discovered list yourself; never present a form.
 
-Format: Spyglass exports only `coco`, `yolo` and `yolo-seg`. Within those, the project's
+Format: spyglass exports only `coco`, `yolo` and `yolo-seg`. Within those, the project's
 existing format wins over any default — `yolo-seg` if it trains YOLO segmentation, `yolo` for
 detection-only, `coco` for a COCO project or when nothing exists yet. If the project uses
 another format (Pascal VOC, for example), say so plainly and only present an annotate plan
@@ -45,7 +45,7 @@ labels to the project's IDs, then verify the IDs in the final dataset.
 ## 2. Check access, then estimate
 
 `spyglass whoami --json`. Exit 3 means not logged in: ask the user for their invite link and run
-`spyglass join "<link>"`. Without a link they cannot use Spyglass; do not invent one.
+`spyglass join "<link>"`. The invite link is a secret: do not repeat it in the conversation, do not save it in a project file, do not commit it. Without an invite, stop and point to the site's access request at https://spyglass-roan.vercel.app/. Do not invent one.
 
 `spyglass estimate <input> --objects "a,b" --format <project-format> --frames <frame-cap> --json` uploads nothing and
 returns the most credits the job can use. With `--objects auto` it returns the discovery maximum,
@@ -64,12 +64,17 @@ different or additional files, ask again, even when the budget was already appro
 
 ## 4. Annotate
 
+Before annotate, check that the output folder does not exist or is empty. If it is occupied, pick another one; never delete.
+
 `spyglass annotate <input> --objects "a,b" --format <project-format> --frames <frame-cap> --max-credits <approved-max> --output ./dataset --json`
 
 Exit codes: 0 done, 1 failed, 2 usage, 3 not logged in, 4 budget or credits, 5 still running.
-If it exits 5 or is interrupted, resume with `spyglass download <job> --output ./dataset`;
-never start a second job for the same work, it would spend credits twice. `spyglass status <job>
---json` and `spyglass jobs --json` inspect without spending.
+If it exits 5 (still running), resume with `spyglass download <job> --output ./dataset`.
+If it is interrupted before that, repeat the same annotate command: it resumes the same job,
+not charged twice, unless that job has already failed. If the job ID is lost, recover it with
+`spyglass jobs --json`; never start a second job for the same work.
+Results are kept 24 hours after the job ends, so download soon; after that, a repeat starts a
+new job that uses credits again. `spyglass status <job> --json` inspects without spending.
 
 ## 5. Report what was decided
 

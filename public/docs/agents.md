@@ -1,6 +1,6 @@
 # Documentation for AI agents
 
-Spyglass documentation is written so that a coding agent can read it without a browser. Every page is available as Markdown, and the full documentation is in one file.
+spyglass documentation is written so that a coding agent can read it without a browser. Every page is available as Markdown, and the full documentation is in one file.
 
 ## Files
 
@@ -8,6 +8,8 @@ Spyglass documentation is written so that a coding agent can read it without a b
 |---|---|
 | [/llms.txt](https://spyglass-roan.vercel.app/llms.txt) | An index of the documentation, with a link to each page as Markdown. |
 | [/llms-full.txt](https://spyglass-roan.vercel.app/llms-full.txt) | Every page, in one Markdown file. |
+| [/docs.md](https://spyglass-roan.vercel.app/docs.md) | Every docs page, in one Markdown file. |
+| [/index.md](https://spyglass-roan.vercel.app/index.md) | The landing page as Markdown: what spyglass is and how to get access. |
 | [/skill.md](https://spyglass-roan.vercel.app/skill.md) | The agent skill: how to set up the CLI and run a job safely. |
 | `/docs/<page>.md` | One page as Markdown. For example, `/docs/cli-reference.md`. |
 
@@ -19,18 +21,18 @@ curl -s -H "accept: text/markdown" https://spyglass-roan.vercel.app/docs/cli-ref
 
 ## Copy a page
 
-Every docs page has a **Copy page** button. It copies the whole page as Markdown, with the commands and the outputs as they are written.
+Every docs page has a **Copy for your agent** button. It copies the whole page as Markdown, with the commands and the outputs as they are written.
 
 ## Example prompts
 
 Use one of these in Claude Code, Codex or another agent:
 
 ```text
-Read https://spyglass-roan.vercel.app/llms.txt, then read the Quickstart and the CLI reference. Set up Spyglass on this machine. Ask me before you upload any file or spend credits.
+Read https://spyglass-roan.vercel.app/llms.txt, then read the Quickstart and the CLI reference. Set up spyglass on this machine. Ask me before you upload any file or spend credits.
 ```
 
 ```text
-Read https://spyglass-roan.vercel.app/llms-full.txt. Estimate the cost of labeling ./clips with the objects "person" and "bicycle". Do not run annotate.
+Read https://spyglass-roan.vercel.app/docs/cli-reference.md. Estimate the cost of labeling ./clips with the objects "person" and "bicycle". Do not run annotate.
 ```
 
 ## What the documentation promises to agents

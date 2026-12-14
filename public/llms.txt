@@ -1,9 +1,9 @@
-# Spyglass
+# spyglass
 
 > Computer vision for AI agents: turn images and videos into annotated datasets (boxes and masks) by naming
 > what to find. Private beta, by invitation, no payments. Model: SAM 3.
 
-Processing is done on Spyglass servers through the `spyglass` command line tool. Decide objects and format from the project context; ask the user only
+Processing is done on spyglass servers through the `spyglass` command line tool. Decide objects and format from the project context; ask the user only
 to approve the budget (and the first upload), with the estimate attached. When nothing names the objects,
 `spyglass discover` names them (10 credits per sampled frame) and `annotate --objects auto` discovers then labels. Annotations are model output and are not human reviewed.
 
@@ -22,6 +22,7 @@ Every page is also available as Markdown: add `.md` to its URL. All the docs in 
 - [Object extraction](https://spyglass-roan.vercel.app/docs/object-extraction.md): how object names are written and numbered
 - [Image segmentation](https://spyglass-roan.vercel.app/docs/image-segmentation.md): boxes and masks from SAM 3, score threshold and polygon limits
 - [Automatic labeling](https://spyglass-roan.vercel.app/docs/automatic-labeling.md): the labeling steps, frame selection and failed inputs
+- [Object discovery](https://spyglass-roan.vercel.app/docs/object-discovery.md): finding the objects for you, discover concepts and --objects auto
 - [Dataset generation](https://spyglass-roan.vercel.app/docs/dataset-generation.md): output folders, files and report fields
 - [Batch processing](https://spyglass-roan.vercel.app/docs/batch-processing.md): many inputs per job, jobs commands, result retention
 - [Export formats](https://spyglass-roan.vercel.app/docs/export-formats.md): COCO, YOLO and YOLO-seg
@@ -29,9 +30,9 @@ Every page is also available as Markdown: add `.md` to its URL. All the docs in 
 ## Use cases
 
 - [Computer vision datasets](https://spyglass-roan.vercel.app/docs/use-cases/computer-vision-datasets.md): a labeled dataset from footage, then training
-- [AI agents](https://spyglass-roan.vercel.app/docs/use-cases/ai-agents.md): how an agent sets up and runs Spyglass safely
+- [AI agents](https://spyglass-roan.vercel.app/docs/use-cases/ai-agents.md): how an agent sets up and runs spyglass safely
 - [Data annotation](https://spyglass-roan.vercel.app/docs/use-cases/data-annotation.md): reviewing labels before training
-- [ML pipelines](https://spyglass-roan.vercel.app/docs/use-cases/ml-pipelines.md): running Spyglass in scripts and CI
+- [ML pipelines](https://spyglass-roan.vercel.app/docs/use-cases/ml-pipelines.md): running spyglass in scripts and CI
 
 ## Developers
 
@@ -52,8 +53,8 @@ Every page is also available as Markdown: add `.md` to its URL. All the docs in 
 - [Documentation for AI agents](https://spyglass-roan.vercel.app/docs/agents.md): how agents read these docs
 - [FAQ](https://spyglass-roan.vercel.app/docs/faq.md): short answers to common questions
 - [Troubleshooting](https://spyglass-roan.vercel.app/docs/troubleshooting.md): messages, exit codes and fixes
-- [Agent skill](https://spyglass-roan.vercel.app/skill.md): how an agent should set up and use Spyglass
-- [Home page as markdown](https://spyglass-roan.vercel.app/index.md): what Spyglass is and how to get access
+- [Agent skill](https://spyglass-roan.vercel.app/skill.md): how an agent should set up and use spyglass
+- [Home page as markdown](https://spyglass-roan.vercel.app/index.md): what spyglass is and how to get access
 
 ## Code
 

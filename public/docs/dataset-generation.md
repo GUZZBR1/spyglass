@@ -63,6 +63,54 @@ device                      the hardware that ran SAM 3
 limitations                 what the run cannot tell you
 ```
 
+Example values for a YOLO job with `--objects "hand,screwdriver,glove"` on one video and one photo. The numbers are examples:
+
+```json
+{
+  "images": 3,
+  "objects": 7,
+  "objects_per_class": {
+    "hand": 5,
+    "screwdriver": 2,
+    "glove": 0
+  },
+  "images_without_detections": [
+    "images/000002.jpg"
+  ],
+  "failures": [
+    {
+      "source": "clip.mp4",
+      "timestamp": 14.2,
+      "error": "frame extraction failed"
+    },
+    {
+      "source": "extra.mp4",
+      "error": "skipped: max_frames reached"
+    }
+  ],
+  "near_duplicates_removed": 4,
+  "seconds_total": 96.41,
+  "seconds_inference": 58.07,
+  "device": "cuda",
+  "limitations": [
+    "Annotations come from a model and were not reviewed by a person.",
+    "No detection does not prove an object is absent.",
+    "Each frame is annotated on its own; objects are not tracked across frames.",
+    "data.yaml uses the same images for train and val; split by source before evaluating."
+  ]
+}
+```
+
+Field types:
+
+- `images`, `objects` and `near_duplicates_removed` are integers.
+- `objects_per_class` maps each class name to an integer. Every name in `--objects` is a key, so a class with no objects shows `0`.
+- `images_without_detections` is an array of paths relative to the dataset folder, such as `images/000002.jpg`. It is a list, not a count.
+- `failures` is an array of objects with `source` (the input file name) and `error` (a message). `timestamp` is on failures of a frame: seconds into a video, or `null` for a still image. An input that was skipped or could not be read has only `source` and `error`.
+- `seconds_total` and `seconds_inference` are numbers of seconds, rounded to 0.01.
+- `device` is a string such as `cuda` or `cpu`, or `null` when the model reports no device.
+- `limitations` is an array of strings. Every report has the four lines in the example. A fifth line, with the number of instances that lost parts in polygon export, appears only for `yolo-seg` jobs.
+
 Read `report.json` before you train. Check `failures` and `images_without_detections` first.
 
 ## Re-run a job
