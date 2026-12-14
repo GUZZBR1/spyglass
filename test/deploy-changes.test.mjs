@@ -32,3 +32,27 @@ test("an API push replacing a queued engine deploy still deploys the engine", ()
   assert.match(unknown, /^api=true/m);
   assert.match(unknown, /^engine=true/m);
 });
+
+test("a partial engine deploy after the last success makes the reference unknown", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const code = `
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("prev", "scripts/deploy-prev.py")
+prev = importlib.util.module_from_spec(spec); spec.loader.exec_module(prev)
+api, engine = "Deploy API to Cloudflare", "Deploy engine to Modal"
+# Newest first: revert run skipped engine, before it a partial failure
+# (runner published, discover failed), before that the last full success.
+runs = [
+  {"head_sha": "revert", "jobs": {api: "success", engine: "skipped"}},
+  {"head_sha": "partial", "jobs": {api: "skipped", engine: "failure"}},
+  {"head_sha": "good", "jobs": {api: "success", engine: "success"}},
+]
+result = prev.decide([api, engine], runs)
+assert result == ["revert", "unknown"], result
+# No failure since success: reference stands.
+runs[1]["jobs"][engine] = "skipped"
+assert prev.decide([api, engine], runs) == ["revert", "good"]
+print("ok")`;
+  const out = execFileSync("python3", ["-c", code], { encoding: "utf8" });
+  assert.match(out, /ok/);
+});

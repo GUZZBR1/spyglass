@@ -26,8 +26,11 @@ jobs:
       api: ${{ steps.diff.outputs.api }}
       engine: ${{ steps.diff.outputs.engine }}
     steps:
+      # Deploy the current main tip, not the event commit: re-running an
+      # old push must never restore its tree over newer production.
       - uses: actions/checkout@v4
         with:
+          ref: main
           fetch-depth: 0
       - name: Diff against the last successful deployment of each service
         id: diff
@@ -51,6 +54,8 @@ jobs:
         working-directory: api
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -89,6 +94,8 @@ jobs:
         working-directory: engine
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
