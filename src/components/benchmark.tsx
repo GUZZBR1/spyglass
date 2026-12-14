@@ -6,13 +6,13 @@ import { useEffect, useRef, useState } from "react";
 type Row = { model: string; score: number | null; shape: Cells };
 type Cells = readonly (readonly [number, number])[];
 
-const ROWS: Row[] = [
+export const ROWS: Row[] = [
   { model: "Human", score: 72.8, shape: [[0, 0], [1, 0], [0, 1], [1, 1]] },
   { model: "SAM 3", score: 54.1, shape: [[0, 0], [1, 0], [2, 0], [1, 1]] },
   { model: "OWLv2*", score: 24.6, shape: [[0, 0], [0, 1], [1, 1], [2, 1]] },
   { model: "DINO-X", score: 21.3, shape: [[0, 1], [1, 1], [1, 0], [2, 0]] },
   { model: "Gemini 2.5", score: 13.0, shape: [[0, 0], [1, 0], [2, 0], [3, 0]] },
-  { model: "Spyglass", score: null, shape: [[1, 0], [2, 0], [0, 1], [1, 1]] },
+  { model: "spyglass", score: null, shape: [[1, 0], [2, 0], [0, 1], [1, 1]] },
 ];
 
 const TOP = 72.8;
@@ -81,7 +81,7 @@ export function Benchmark() {
           <dl>
             <div><dt>Metric</dt><dd>mask cgF1</dd></div>
             <div><dt>Published by</dt><dd>Meta, authors of SAM 3</dd></div>
-            <div><dt>Spyglass</dt><dd>77.2% instance recall on a 50-image COCO val sample (IoU ≥ 0.5)</dd></div>
+            <div><dt>spyglass</dt><dd>77.2% instance recall on a 50-image COCO val sample (IoU ≥ 0.5)</dd></div>
           </dl>
           <a href="https://github.com/facebookresearch/sam3#sa-co-dataset">SAM 3 results →</a>
           <p className="kicker">Each piece stops at its published score.</p>

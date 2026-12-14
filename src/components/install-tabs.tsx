@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { CopyButton } from "@/components/copy-button";
+import { Typed } from "@/components/typed";
 
 const SITE = "https://spyglass-roan.vercel.app";
 
@@ -31,9 +32,24 @@ export function InstallTabs() {
 
   const tab = TABS.find((item) => item.id === active) ?? TABS[1];
 
+  // The selected tab's box, which slides between tabs. Until it is measured the tab draws itself.
+  const list = useRef<HTMLDivElement>(null);
+  const [slide, setSlide] = useState<{ left: number; width: number }>();
+  useEffect(() => {
+    const tabs = list.current;
+    if (!tabs || !("ResizeObserver" in window)) return;
+    const observer = new ResizeObserver(() => {
+      const selected = tabs.querySelector<HTMLElement>('[aria-selected="true"]');
+      if (selected) setSlide({ left: selected.offsetLeft, width: selected.offsetWidth });
+    });
+    observer.observe(tabs);
+    return () => observer.disconnect();
+  }, [tab.id]);
+
   return (
     <div className="install">
-      <div className="install-tabs" role="tablist" aria-label="Install command by operating system">
+      <div ref={list} className="install-tabs" role="tablist" aria-label="Install command by operating system" data-slide={slide ? "" : undefined}>
+        {slide && <span className="install-slide" aria-hidden="true" style={{ transform: `translateX(${slide.left}px)`, width: slide.width }} />}
         {TABS.map((item) => (
           <button
             key={item.id}
@@ -48,7 +64,15 @@ export function InstallTabs() {
       </div>
       <div className="command install-command">
         <code>
-          {tab.prompt} {tab.command}
+          {/* Every command holds the same cell, unseen, so the box does not resize between systems. */}
+          {TABS.map((item) => (
+            <span key={item.id} className="install-size" aria-hidden="true">
+              {item.prompt} {item.command}
+            </span>
+          ))}
+          <span>
+            {tab.prompt} <Typed text={tab.command} replayKey={tab.id} />
+          </span>
         </code>
         <CopyButton text={tab.command} label="Copy" />
       </div>
