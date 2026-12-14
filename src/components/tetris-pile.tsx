@@ -43,10 +43,11 @@ export function TetrisPile() {
       setState("waiting");
       // Waits for the floor itself to be on screen, so the fall is not spent unseen.
       observer = new IntersectionObserver(([entry]) => {
-        if (!entry.isIntersecting) return;
+        // isIntersecting is true from the first pixel; the ratio allows for fractional-pixel rounding.
+        if (entry.intersectionRatio < 0.99) return;
         setState("falling");
         observer!.disconnect();
-      }, { threshold: 1 });
+      }, { threshold: [0.99, 1] });
       observer.observe(pile.current!);
     });
     return () => {

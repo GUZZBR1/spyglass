@@ -336,6 +336,7 @@
 .tabs button[aria-pressed="true"] { color: #fff; }
 .tabs button:focus-visible { outline: 2px solid currentColor; outline-offset: -4px; }
 .output .terminal-command { display: inline-flex; align-items: center; gap: 8px; margin: 20px 24px; padding: 4px 4px 4px 14px; background: var(--box); border: 1px solid var(--edge); border-radius: var(--radius-code); box-shadow: 3px 3px 0 color-mix(in srgb, var(--shadow) 35%, transparent); color: #fff; font: 16px/28px var(--font-plex), monospace; }
+.output .terminal-command code { font: inherit; }
 .output-command { width: calc(17ch + 2px); } /* "--format yolo-seg" and the cursor */
 .output-copy { display: grid; place-items: center; width: 32px; height: 32px; border-radius: var(--radius-code); color: var(--pale); cursor: pointer; transition: background-color 0.2s; }
 .output-copy:hover { background: rgb(255 255 255 / 0.12); }

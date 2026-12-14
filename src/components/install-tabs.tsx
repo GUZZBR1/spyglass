@@ -43,6 +43,8 @@ export function InstallTabs() {
       if (selected) setSlide({ left: selected.offsetLeft, width: selected.offsetWidth });
     });
     observer.observe(tabs);
+    // The buttons too: a late font swap can resize them while the list keeps its width.
+    tabs.querySelectorAll("button").forEach((button) => observer.observe(button));
     return () => observer.disconnect();
   }, [tab.id]);
 
@@ -74,7 +76,7 @@ export function InstallTabs() {
             {tab.prompt} <Typed text={tab.command} replayKey={tab.id} />
           </span>
         </code>
-        <CopyButton text={tab.command} label="Copy" />
+        <CopyButton key={tab.id} text={tab.command} label="Copy" />
       </div>
     </div>
   );

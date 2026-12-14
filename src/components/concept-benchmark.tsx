@@ -80,8 +80,10 @@ export function ConceptBenchmark() {
   const section = useRef<HTMLElement>(null);
   const bars = useRef<HTMLDListElement>(null);
   const stopRace = useRef<() => void>(undefined);
+  const raced = useRef(false); // a replay counts: the automatic start must not restart it
 
   const startRace = useCallback((delay = 0) => {
+    raced.current = true;
     stopRace.current?.();
     // Side by side, the pieces come from the section above; stacked, only from just over the chart, not across the numbers.
     const list = bars.current;
@@ -99,8 +101,8 @@ export function ConceptBenchmark() {
     let stopCount: (() => void) | undefined;
     let sectionSeen = false;
     let barsSeen = false;
-    let started = false;
     let observer: IntersectionObserver | undefined;
+    raced.current = false;
 
     const arm = requestAnimationFrame(() => {
       setPhase("armed");
@@ -121,10 +123,9 @@ export function ConceptBenchmark() {
             } else barsSeen = true;
           }
           // The bars can still be below the fold when the section starts: the race waits for them.
-          if (sectionSeen && barsSeen && !started) {
-            started = true;
+          if (sectionSeen && barsSeen) {
             observer?.disconnect();
-            startRace(BARS_STEP * STEP_MS);
+            if (!raced.current) startRace(BARS_STEP * STEP_MS);
           }
         },
         { threshold: Array.from({ length: 21 }, (_, i) => i / 20) },
