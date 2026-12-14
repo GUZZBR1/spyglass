@@ -195,9 +195,32 @@ def test_gt_gate_boundary_precision_drop_not_rounded_into_margin():
 
 
 def test_https_url_upgrades_coco_http():
+    # images.cocodataset.org serves an invalid certificate; the same
+    # objects come from the S3 bucket path over verified TLS.
     assert https_url("http://images.cocodataset.org/val2017/x.jpg") == \
-        "https://images.cocodataset.org/val2017/x.jpg"
+        "https://s3.amazonaws.com/images.cocodataset.org/val2017/x.jpg"
+    assert https_url("https://images.cocodataset.org/annotations/a.zip") == \
+        "https://s3.amazonaws.com/images.cocodataset.org/annotations/a.zip"
     assert https_url("https://example.com/x.jpg") == "https://example.com/x.jpg"
+
+
+def test_bench_recording_wrappers_accept_score_digits():
+    # The model passes score_digits as a seventh positional argument on
+    # both serial and batched paths; every bench capture wrapper must
+    # accept and forward it or the first captured image crashes.
+    import ast
+    engine = Path(__file__).resolve().parent.parent
+    found = 0
+    for name in ("bench_concept_batch_modal.py",
+                 "bench_concept_batch_round2_modal.py",
+                 "bench_concept_batch_fp32_modal.py"):
+        tree = ast.parse((engine / name).read_text())
+        for node in ast.walk(tree):
+            if isinstance(node, ast.FunctionDef) and node.name == "recording":
+                found += 1
+                args = [a.arg for a in node.args.args]
+                assert args[-1] == "score_digits", (name, args)
+    assert found == 4
 
 
 def test_cap_deadline_bounds_worst_case_billing():

@@ -195,9 +195,10 @@ class Bench:
         captured = []
         original = self.model._detections
 
-        def recording(class_id, probs, boxes, masks, width, height):
+        def recording(class_id, probs, boxes, masks, width, height, score_digits=4):
             captured.append([round(float(p), 6) for p in probs.float().cpu()])
-            return original(class_id, probs, boxes, masks, width, height)
+            return original(class_id, probs, boxes, masks, width, height,
+                                score_digits)
 
         self.model._detections = recording
         try:
@@ -353,10 +354,11 @@ class Bench:
                 captured = []
                 original = self.model._detections
 
-                def recording(class_id, probs, boxes, masks, width, height):
+                def recording(class_id, probs, boxes, masks, width, height, score_digits=4):
                     captured.append([round(float(p), 6)
                                      for p in probs.float().cpu()])
-                    return original(class_id, probs, boxes, masks, width, height)
+                    return original(class_id, probs, boxes, masks, width, height,
+                                score_digits)
 
                 self.model._detections = recording
                 try:

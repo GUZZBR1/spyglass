@@ -64,7 +64,7 @@ image = _image.add_local_python_source(
 app = modal.App("spyglass-concept-batch-benchmark", image=image)
 
 IMAGE_URL = "https://s3.amazonaws.com/images.cocodataset.org/val2017/000000039769.jpg"
-ANNOTATIONS_URL = "https://images.cocodataset.org/annotations/annotations_trainval2017.zip"
+ANNOTATIONS_URL = "https://s3.amazonaws.com/images.cocodataset.org/annotations/annotations_trainval2017.zip"
 CONCEPTS = ["cat", "remote", "couch", "dog", "person",
             "chair", "table", "book", "bottle", "cup"]
 COUNTS = (2, 5, 10)
@@ -120,9 +120,10 @@ class Bench:
             captured = []
             original = self.model._detections
 
-            def recording(class_id, probs, boxes, masks, width, height):
+            def recording(class_id, probs, boxes, masks, width, height, score_digits=4):
                 captured.append([round(float(p), 6) for p in probs.float().cpu()])
-                return original(class_id, probs, boxes, masks, width, height)
+                return original(class_id, probs, boxes, masks, width, height,
+                                score_digits)
 
             self.model._detections = recording
             try:

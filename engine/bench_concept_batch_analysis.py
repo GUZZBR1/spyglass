@@ -24,7 +24,14 @@ WORST_RATE_USD_PER_SECOND = RATE_USD_PER_SECOND + \
 
 
 def https_url(url):
-    """COCO publishes http:// URLs; never fetch benchmark inputs in clear."""
+    """COCO publishes http:// URLs and its HTTPS certificate does not
+    match images.cocodataset.org; fetch the same objects from the S3
+    bucket path over verified TLS, never in clear."""
+    for prefix in ("http://images.cocodataset.org/",
+                   "https://images.cocodataset.org/"):
+        if url.startswith(prefix):
+            return "https://s3.amazonaws.com/images.cocodataset.org/" + \
+                url[len(prefix):]
     return "https://" + url[len("http://"):] if url.startswith("http://") else url
 
 
