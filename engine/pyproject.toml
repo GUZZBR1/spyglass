@@ -1,0 +1,19 @@
+# The engine is deployed to Modal from source, not published as a package.
+# This file exists so tooling has one declared home: the Python floor and
+# the lint rules CI enforces.
+[project]
+name = "spyglass-engine"
+version = "0.1.0"
+description = "Spyglass GPU engine: frame selection, SAM 3 inference, dataset export"
+requires-python = ">=3.12"
+
+[tool.ruff]
+target-version = "py312"
+
+[tool.ruff.lint]
+# Real errors only: syntax, undefined names, unused imports/variables, and
+# two bugbear checks that catch silent truncation (zip without strict) and
+# dead loop variables. Style rules are deliberately not enabled — the code
+# is written by agents and humans in a consistent-enough voice, and a style
+# baseline would generate churn without catching regressions.
+select = ["E9", "F", "B007", "B905"]

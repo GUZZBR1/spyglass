@@ -297,7 +297,7 @@ class Sam3:
                  if score_digits is not None else float(score.float()),
                  "box": [round(float(v), 2) for v in box.float()],
                  "mask": mask[0].cpu().numpy()}
-                for box, score, mask in zip(boxes, probs[keep], masks)]
+                for box, score, mask in zip(boxes, probs[keep], masks, strict=True)]
 
     def _ground(self, backbone_out, concepts, class_offset, width, height, score_digits=4):
         """One grounding pass for `concepts` (a chunk), detections in order."""

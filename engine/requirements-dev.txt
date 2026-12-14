@@ -3,3 +3,4 @@ modal==1.7.0
 pytest==9.2.0
 supervision==0.33.2
 static-ffmpeg==3.0
+ruff==0.17.7

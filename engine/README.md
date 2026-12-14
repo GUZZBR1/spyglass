@@ -44,3 +44,41 @@ before selling.
 - YOLO segmentation keeps the largest outline of each instance; holes and detached parts are lost (counted in report.json).
 - `--dedup` is a plain grey-level difference. It can drop a frame where only something small changed.
 - On CPU the official code's hard-coded CUDA placements are redirected (see `model.py`); use it for checks, not production.
+
+## Tuning (environment variables)
+
+All optional; every default is the measured production behavior, and invalid
+values fall back to the default instead of failing a job, except where noted.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `SPYGLASS_CONCEPT_BATCH` | unset = adaptive | Grounding-head batching: serial for 1–2 concepts, one batched pass at 3+. `0` forces serial (kill switch), `1` forces batched at any count. Any other value behaves as unset. |
+| `SPYGLASS_CONCEPT_BATCH_SIZE` | unset = one pass | Caps concepts per batched pass. A memory valve for very large counts; chunking measured slower at 10 concepts, so it is not the default path. Values ≤ 1 clamp to 1; unparsable values are ignored. |
+| `SPYGLASS_COMPILE` | off | `1`/`true`/`yes` opts into guarded `torch.compile` of the image tower. A lazy compile failure retries eagerly and stays eager for the process; a job never dies because an optimisation did. |
+| `SPYGLASS_PREFETCH` | `min(32, cpu_count)` | Frames decoded ahead of inference. `0` or `1` turns pipelining off. Unparsable values fall back to the default. |
+| `SPYGLASS_PREFETCH_BYTES` | 512 MiB | Byte budget for decoded frames held ahead of inference. A single frame larger than the budget is still admitted, alone. Unparsable values fall back to the default. |
+| `SPYGLASS_FFMPEG_THREADS` | CPU count | Threads per ffmpeg decode, so a host can hand CPU to something else. `0`, empty or non-numeric leaves the CPU-count default. |
+| `SPYGLASS_FFMPEG_HW` | software decoding | `auto`/`cuda`/`vaapi`/`qsv` (or `1`/`true`/`yes`/`on` for auto) opts into hardware decoding. `0`/`software`/`none`/`false`/`no` states the default. **No graceful fallback:** where device libraries are absent, hardware probing can abort the process — that is why it is opt-in, and unknown values are passed through to ffmpeg as-is. |
+
+## Benchmark scripts (`bench_*.py`)
+
+Measurement code lives flat next to the package on purpose: results in
+`../benchmarks/` cite these paths, so they are indexed here instead of moved.
+GPU scripts cost money; read `../benchmarks/README.md` before running any.
+
+Current:
+
+- `bench_annotate_e2e.py` + `bench_annotate_e2e_modal.py` — end-to-end annotate
+  A/B and tower/head profile (the e2e half is unit-tested with a fake model).
+- `bench_concept_batch_gt_modal.py` + `bench_concept_batch_gt_score.py` +
+  `bench_concept_batch_analysis.py` — concept-batching quality gate against
+  ground truth; the score/analysis halves are local, no GPU, unit-tested.
+- `bench_compile_modal.py` — guarded `torch.compile` A/B; the feature stays
+  experimental and default-off.
+
+Historical (results recorded in `../benchmarks/`, superseded; do not re-run
+to re-derive what is already measured):
+
+- `bench_concept_batch_modal.py` — round 1 latency/VRAM A/B.
+- `bench_concept_batch_round2_modal.py` — round 2 numeric-divergence study.
+- `bench_concept_batch_fp32_modal.py` — round 3 selective-fp32 scoring.

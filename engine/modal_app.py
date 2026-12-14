@@ -112,7 +112,7 @@ class Remote:
             print(json.dumps({"batch": start // BATCH, "images": len(batch), "gpu": reply["gpu"],
                               "load_seconds": reply["load_seconds"], "inference_seconds": round(reply["seconds"], 2),
                               "peak_vram_bytes": reply["peak_vram_bytes"]}))
-            for data, result in zip(batch, reply["results"]):
+            for data, result in zip(batch, reply["results"], strict=True):
                 self.results[_pixels(data)] = result
 
     def __call__(self, image, concepts):
