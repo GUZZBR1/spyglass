@@ -123,7 +123,7 @@ type Concept = { name: string; categories: Record<string, number>; frames_seen: 
 type Job = { id: string; state: string; reserved_micro: number; used_micro: number | null;
   reserved_usd: number; used_usd: number | null; error: string | null;
   config?: { objects?: string[] } & Record<string, unknown>;
-  report: { images: number; objects: number; failures: unknown[]; kind?: string; sampled_frames?: number; concepts?: Concept[] } | null };
+  report: { images: number; objects: number; failures: unknown[]; kind?: string; sampled_frames?: number; caption_failed?: number; concepts?: Concept[] } | null };
 
 const MAX_BYTES = 2 * 1024 ** 3;
 
@@ -327,11 +327,30 @@ const annotation = (command: Command) => command
 /** Create (or resume) a job, upload, start. The same key always resumes the same
  *  job, so re-running a command never bills twice; a failed attempt is numbered
  *  and the next run moves past it. */
+/** A completed discovery whose every sampled frame failed in captioning
+ *  (e.g. GPU OOM before the frame-size cap) is a dead attempt, not an
+ *  empty scene: resuming it would refuse forever with no_concepts and
+ *  never re-run. Caption failures carry a frame index; selection
+ *  warnings (skipped files) do not. */
+const deadDiscovery = (job: Job) => {
+  if (job.state !== "completed" || job.report?.kind !== "discover" || job.report.concepts?.length)
+    return false;
+  const sampled = job.report.sampled_frames ?? Infinity;
+  if (typeof job.report.caption_failed === "number")
+    return job.report.caption_failed >= sampled;
+  // Historical reports have no caption_failed count, and decode failures
+  // also carry a frame index. Only an unambiguous caption-stage signature
+  // (GPU OOM) marks a dead attempt; ambiguous paid results are preserved.
+  return job.report.failures.filter((f) => typeof f === "object" && f !== null
+    && "error" in f && /OutOfMemoryError|CUDA out of memory/.test(String((f as { error: unknown }).error))).length
+    >= sampled;
+};
+
 async function submit(config: object, files: Awaited<ReturnType<typeof collect>>, key: string, maxCostMicro: number) {
   let job!: Job;
   for (let attempt = 0; attempt < 50; attempt++) {
     job = await json<Job>("/v1/jobs", { ...config, max_cost_micro: maxCostMicro }, { "idempotency-key": attempt ? `${key}-${attempt}` : key, "x-spyglass-resume-sequence": "1" });
-    if (job.state === "failed" || job.state === "cancelled") continue;
+    if (job.state === "failed" || job.state === "cancelled" || deadDiscovery(job)) continue;
     if (job.state !== "completed") break;
     const gone = await request(`/v1/jobs/${job.id}/result`).then(() => false, (error) => { if (error.code === "expired") return true; throw error; });
     if (!gone) break;
@@ -363,7 +382,7 @@ async function resumableJob(key: string): Promise<Job | null> {
       `/v1/jobs?request_key=${encodeURIComponent(attempt ? `${key}-${attempt}` : key)}`, undefined,
       { "x-spyglass-resume-sequence": "1" });
     if (!job) return null;
-    if (job.state === "failed" || job.state === "cancelled") continue;
+    if (job.state === "failed" || job.state === "cancelled" || deadDiscovery(job)) continue;
     if (job.state === "completed") {
       const gone = await request(`/v1/jobs/${job.id}/result`)
         .then(() => false, (error) => { if (error.code === "expired") return true; throw error; });

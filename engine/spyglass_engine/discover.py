@@ -202,6 +202,7 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES):
     return {
         "kind": "discover",
         "sampled_frames": sampled,
+        "caption_failed": caption_failed,
         "images": sampled,
         "concepts": concepts,
         "frames": frame_names,

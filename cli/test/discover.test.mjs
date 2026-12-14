@@ -238,3 +238,23 @@ test("auto key distinguishes replaced media at the same source", async () => {
   assert.equal(swapped.code, 0, swapped.stdout + swapped.stderr);
   assert.notEqual(JSON.parse(swapped.stdout).id, firstData.id, "replaced media creates a new annotation");
 });
+
+test("historical all-OOM discovery is retried, paid empty discovery is resumed", async () => {
+  const first = await run(["discover", input, "--frames", "7", "--max-cost", "0.25"]);
+  const firstId = JSON.parse(first.stdout).id;
+  // Historical report: no caption_failed, every sampled frame OOMed.
+  jobs.get(firstId).report = { kind: "discover", sampled_frames: 2, images: 2, concepts: [],
+    failures: [{ frame: 0, error: "OutOfMemoryError: CUDA out of memory" },
+               { frame: 1, error: "OutOfMemoryError: CUDA out of memory" }] };
+  const retried = await run(["discover", input, "--frames", "7", "--max-cost", "0.25"]);
+  assert.notEqual(JSON.parse(retried.stdout).id, firstId, "dead attempt re-runs instead of refusing forever");
+
+  const empty = await run(["discover", input, "--frames", "8", "--max-cost", "0.25"]);
+  const emptyId = JSON.parse(empty.stdout).id;
+  // Paid empty discovery: one truncated JPEG (decode failure, with frame)
+  // and one valid frame with no concepts. Ambiguous: preserve, never re-bill.
+  jobs.get(emptyId).report = { kind: "discover", sampled_frames: 1, images: 1, concepts: [],
+    failures: [{ frame: 0, error: "UnidentifiedImageError: cannot identify image file" }] };
+  const resumed = await run(["discover", input, "--frames", "8", "--max-cost", "0.25"]);
+  assert.equal(JSON.parse(resumed.stdout).id, emptyId, "paid empty result resumes, no second charge");
+});
