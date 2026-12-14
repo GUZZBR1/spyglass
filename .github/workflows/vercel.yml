@@ -98,4 +98,8 @@ jobs:
       - name: Deploy
         run: |
           if [ "$PRODUCTION" = "true" ]; then set -- --prod; else set --; fi
-          vercel deploy --prebuilt "$@" --token="$VERCEL_TOKEN"
+          # --archive=tgz sends the prebuilt output as one archive. Without
+          # it every output file is a separate upload against the Hobby
+          # api-upload-free limit (5,000 file uploads/day, team-wide);
+          # a burst of deploys burns it and every later upload aborts.
+          vercel deploy --prebuilt --archive=tgz "$@" --token="$VERCEL_TOKEN"
