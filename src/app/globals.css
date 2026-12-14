@@ -235,6 +235,10 @@
   border-color: color-mix(in oklch, var(--edge) var(--hero-base), var(--hero-edge, var(--edge)));
   box-shadow: 8px 8px 0 color-mix(in srgb, color-mix(in oklch, var(--shadow) var(--hero-base), var(--hero-box, var(--shadow))) 75%, transparent);
 }
+/* The other tabs sit on the open sky, which turns light by day: a veil of the terminal's colour keeps them readable. */
+.hero .install-tabs button[aria-selected="false"] {
+  background: color-mix(in srgb, color-mix(in oklch, var(--box) var(--hero-base), var(--hero-box, var(--box))) 60%, transparent);
+}
 .hero .install-tabs button[aria-selected="true"] {
   background: color-mix(in oklch, var(--box) var(--hero-base), var(--hero-box, var(--box)));
   border-color: color-mix(in oklch, var(--edge) var(--hero-base), var(--hero-edge, var(--edge)));
