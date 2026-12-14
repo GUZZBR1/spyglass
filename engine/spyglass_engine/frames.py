@@ -326,7 +326,7 @@ def extract_frames(video, times, targets, duration, fps):
     with ThreadPoolExecutor(min(8, len(times))) as pool:
         return list(pool.map(
             lambda pair: extract(video, f"{max(0, pair[0] - 0.00001):.6f}", pair[1], threads),
-            zip(starts, targets)))
+            zip(starts, targets, strict=True)))
 
 
 def thumbnail(path):
@@ -373,7 +373,7 @@ def select(paths, max_frames, interval=None, dedup=None):
             times = one_sample_per_frame(shown, times, spread=interval is None)
             targets = [Path(workdir.name) / f"{source_index:05d}_{i:06d}.jpg" for i in range(len(times))]
             extracted = extract_frames(source, times, targets, start + duration, fps)
-            for seconds, target, ok in zip(times, targets, extracted):
+            for seconds, target, ok in zip(times, targets, extracted, strict=True):
                 if not ok:
                     failures.append({"source": source.name, "timestamp": seconds, "error": "frame extraction failed"})
                     continue

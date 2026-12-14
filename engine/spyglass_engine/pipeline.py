@@ -202,7 +202,7 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
         depth = prefetch if prefetch is not None else prefetch_depth()
         frames_in_order = (_prefetch(selected, depth, prepared_input) if depth > 1
                            else _sequential(selected, prepared_input))
-        for number, ((path, source, source_index, timestamp), slot) in enumerate(zip(selected, frames_in_order)):
+        for number, ((_path, source, source_index, timestamp), slot) in enumerate(zip(selected, frames_in_order, strict=True)):
             name = f"{number:06d}"
             _, value, decoding_error = slot
             try:
