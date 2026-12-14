@@ -58,3 +58,33 @@ echo
 echo "Installed: $("$command_name" --version)"
 echo "Next: $display_name join \"<your invite link>\""
 echo "Or paste your invite link to your coding agent and ask it to set Spyglass up."
+
+# The Spyglass mark, only when a person sees this. stdout is what matters: with `curl ... | sh`,
+# stdin is the script itself. Same drawing and color rules as cli/src/banner/.
+if [ -t 1 ]; then
+  color= bold= reset=
+  if [ -z "${NO_COLOR+set}" ] && [ "${TERM:-}" != "dumb" ]; then
+    color=$(printf '\033[38;5;147m') bold=$(printf '\033[1m') reset=$(printf '\033[0m')
+    case "${COLORTERM:-}:${WT_SESSION+wt}" in
+      truecolor:*|24bit:*|*:wt) color=$(printf '\033[38;2;175;166;252m') ;;
+    esac
+  fi
+  columns=$( (stty size </dev/tty) 2>/dev/null | awk '{print $2}')
+  [ "${columns:-0}" -gt 0 ] 2>/dev/null || columns=80
+  mark() { printf '  %s%s%s' "$color" "$1" "$reset"; }
+  name="${bold}Spyglass${reset}" tagline="Label by naming what to find."
+  echo
+  if [ "$columns" -ge 44 ]; then
+    mark "    ███ ███"; echo
+    mark "    ▀▀▀ ▀▀▀"; printf '  %s\n' "$name"
+    mark "███ ███    "; printf '  %s\n' "$tagline"
+    mark "▀▀▀ ▀▀▀"; echo
+  else
+    mark "    ███ ███"; echo
+    mark "    ▀▀▀ ▀▀▀"; echo
+    mark "███ ███"; echo
+    mark "▀▀▀ ▀▀▀"; echo
+    echo
+    printf '  %s\n  %s\n' "$name" "$tagline"
+  fi
+fi

@@ -1,0 +1,82 @@
+{
+  "estimate": {
+    "code": 0,
+    "stdout": "{\"max_credits\":1,\"balance\":1000,\"affordable\":true}\n",
+    "stderr": ""
+  },
+  "estimateAuto": {
+    "code": 0,
+    "stdout": "{\"discover_max_credits\":200,\"annotate_max_credits\":1,\"max_credits\":201,\"balance\":1000,\"affordable\":true}\n",
+    "stderr": ""
+  },
+  "discover": {
+    "code": 0,
+    "stdout": "{\"id\":\"job_1\",\"state\":\"completed\",\"reserved\":1,\"used\":1,\"error\":null,\"report\":{\"images\":1,\"objects\":2,\"failures\":[],\"kind\":\"discover\",\"concepts\":[{\"name\":\"cat\",\"categories\":{\"animal\":1},\"frames_seen\":1,\"example_phrases\":[],\"verified\":null}]},\"concepts\":[{\"name\":\"cat\",\"categories\":{\"animal\":1},\"frames_seen\":1,\"example_phrases\":[],\"verified\":null}],\"credits_used\":1}\n",
+    "stderr": "{\"event\":\"job_reserved\",\"job\":\"job_1\",\"max_credits\":1}\n{\"event\":\"job_state\",\"job\":\"job_1\",\"state\":\"completed\"}\n"
+  },
+  "annotate": {
+    "code": 0,
+    "stdout": "{\"id\":\"job_1\",\"state\":\"completed\",\"reserved\":1,\"used\":1,\"error\":null,\"report\":{\"images\":1,\"objects\":2,\"failures\":[],\"kind\":\"discover\",\"concepts\":[{\"name\":\"cat\",\"categories\":{\"animal\":1},\"frames_seen\":1,\"example_phrases\":[],\"verified\":null}]},\"output\":\"<home>/one\",\"credits_used\":1,\"elapsed_seconds\":0}\n",
+    "stderr": "{\"event\":\"job_reserved\",\"job\":\"job_1\",\"max_credits\":1}\n{\"event\":\"job_state\",\"job\":\"job_1\",\"state\":\"completed\"}\n{\"event\":\"download\",\"files\":1,\"total\":1}\n"
+  },
+  "annotateAuto": {
+    "code": 0,
+    "stdout": "{\"id\":\"job_1\",\"state\":\"completed\",\"reserved\":1,\"used\":1,\"error\":null,\"report\":{\"images\":1,\"objects\":2,\"failures\":[],\"kind\":\"discover\",\"concepts\":[{\"name\":\"cat\",\"categories\":{\"animal\":1},\"frames_seen\":1,\"example_phrases\":[],\"verified\":null}]},\"output\":\"<home>/two\",\"credits_used\":1,\"discovered_objects\":[\"cat\"],\"elapsed_seconds\":0}\n",
+    "stderr": "{\"event\":\"job_reserved\",\"job\":\"job_1\",\"max_credits\":1}\n{\"event\":\"job_state\",\"job\":\"job_1\",\"state\":\"completed\"}\n{\"event\":\"discovered\",\"job\":\"job_1\",\"objects\":[\"cat\"],\"credits_used\":1}\n{\"event\":\"job_reserved\",\"job\":\"job_1\",\"max_credits\":1}\n{\"event\":\"job_state\",\"job\":\"job_1\",\"state\":\"completed\"}\n{\"event\":\"download\",\"files\":1,\"total\":1}\n"
+  },
+  "annotateNoWait": {
+    "code": 0,
+    "stdout": "{\"id\":\"job_1\",\"state\":\"completed\",\"reserved\":1,\"used\":1,\"error\":null,\"report\":{\"images\":1,\"objects\":2,\"failures\":[]}}\n",
+    "stderr": "{\"event\":\"job_reserved\",\"job\":\"job_1\",\"max_credits\":1}\n"
+  },
+  "overCap": {
+    "code": 4,
+    "stdout": "{\"error\":{\"code\":\"over_max_cost\",\"message\":\"Discovery (up to 200) + annotation (up to 5000) exceeds --max-credits 5. Nothing was charged.\",\"hint\":\"The job would exceed --max-credits. Re-estimate, then raise the cap only with the user's approval.\",\"next\":\"spyglass estimate <input> --objects <list>\"}}\n",
+    "stderr": ""
+  },
+  "noMaxCredits": {
+    "code": 2,
+    "stdout": "{\"error\":{\"code\":\"usage\",\"message\":\"required option '--max-credits <n>' not specified\",\"hint\":\"Run spyglass --help for usage.\"}}\n",
+    "stderr": ""
+  },
+  "badNumber": {
+    "code": 2,
+    "stdout": "{\"error\":{\"code\":\"usage\",\"message\":\"option '--frames <n>' argument 'no' is invalid. Expected a positive integer.\",\"hint\":\"Run spyglass --help for usage.\"}}\n",
+    "stderr": ""
+  },
+  "missingInput": {
+    "code": 2,
+    "stdout": "{\"error\":{\"code\":\"bad_input\",\"message\":\"No such file or directory: nothing.mp4\",\"hint\":\"Supported: jpg/png/webp/bmp images, mp4/mov/mkv/webm/avi videos, a folder of them, or a direct file link.\"}}\n",
+    "stderr": ""
+  },
+  "jobs": {
+    "code": 0,
+    "stdout": "{\"jobs\":[{\"id\":\"job_1\",\"state\":\"completed\",\"reserved\":1,\"used\":1,\"error\":null,\"report\":{\"images\":1,\"objects\":2,\"failures\":[]}}]}\n",
+    "stderr": ""
+  },
+  "status": {
+    "code": 0,
+    "stdout": "{\"id\":\"job_1\",\"state\":\"completed\",\"reserved\":1,\"used\":1,\"error\":null,\"report\":{\"images\":1,\"objects\":2,\"failures\":[],\"kind\":\"discover\",\"concepts\":[{\"name\":\"cat\",\"categories\":{\"animal\":1},\"frames_seen\":1,\"example_phrases\":[],\"verified\":null}]}}\n",
+    "stderr": ""
+  },
+  "unknownJob": {
+    "code": 1,
+    "stdout": "{\"error\":{\"code\":\"not_found\",\"message\":\"Unknown job.\"}}\n",
+    "stderr": ""
+  },
+  "download": {
+    "code": 0,
+    "stdout": "{\"id\":\"job_1\",\"output\":\"<home>/three\"}\n",
+    "stderr": "{\"event\":\"job_state\",\"job\":\"job_1\",\"state\":\"completed\"}\n{\"event\":\"download\",\"files\":1,\"total\":1}\n"
+  },
+  "cancel": {
+    "code": 0,
+    "stdout": "{\"id\":\"job_1\",\"state\":\"cancelled\",\"reserved\":1,\"used\":0,\"error\":null,\"report\":{\"images\":1,\"objects\":2,\"failures\":[]}}\n",
+    "stderr": ""
+  },
+  "nothingFound": {
+    "code": 1,
+    "stdout": "{\"error\":{\"code\":\"no_concepts\",\"message\":\"Discovery found no concepts to annotate. Nothing beyond discovery was charged.\"},\"job\":\"job_1\"}\n",
+    "stderr": "{\"event\":\"job_reserved\",\"job\":\"job_1\",\"max_credits\":1}\n{\"event\":\"job_state\",\"job\":\"job_1\",\"state\":\"completed\"}\n"
+  }
+}
