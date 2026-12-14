@@ -25,7 +25,9 @@ You do not have to name the objects. Discovery samples frames from your
 footage and names what is there:
 
 - With `annotate --objects auto`, discovery is included: up to 20 sampled
-  frames, within a per-account daily limit. One `--max-cost` covers the run.
+  frames, within a per-account daily limit. The $0.25 is held up front and
+  refunded when the annotation completes, so the net cost is the annotation
+  alone. One `--max-cost` covers hold plus annotation.
 - Standalone `spyglass discover` is a flat $0.25 per execution.
 - `spyglass estimate --objects auto` prints the maximum before you spend
   anything.

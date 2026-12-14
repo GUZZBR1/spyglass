@@ -18,7 +18,7 @@ Standalone discovery is a flat $0.25 per execution, sampling up to 20 frames.
 spyglass annotate ./video.mp4 --objects auto --frames 500 --max-cost 1.00
 ```
 
-`--objects auto` runs discovery first, takes the top concepts, and labels the dataset with them. Discovery is included with annotation (up to 20 sampled frames, within a per-account daily limit), and one `--max-cost` covers the run: if it cannot cover labeling, nothing runs and nothing is charged.
+`--objects auto` runs discovery first, takes the top concepts, and labels the dataset with them. Discovery is included with annotation (up to 20 sampled frames, within a per-account daily limit): the $0.25 is held up front and refunded when the annotation completes. One `--max-cost` covers hold plus labeling; if it cannot, nothing runs and nothing is charged.
 
 ## Estimate first
 
