@@ -66,7 +66,7 @@ app = modal.App("spyglass-concept-batch-benchmark", image=image)
 TIMED_COUNTS = (3, 4, 5, 10)
 BAND_COUNTS = (5, 10)  # per-query score capture subset, as round 1
 CAPTURE_IMAGES = 12
-HOOK_NAME_PARTS = ("encoder", "decoder", "dot_product", "segmentation",
+HOOK_NAME_PARTS = ("encoder", "decoder", "dot_prod", "segmentation",
                    "presence", "grounding")
 MAX_ACTIVATION_ELEMENTS = 100_000  # stride-sample larger tensors for diffing
 
@@ -233,7 +233,7 @@ class Bench:
             groups.setdefault(name.split(".")[0], []).append((name, module))
         hooked = []
         for group in sorted(groups):
-            hooked.extend(groups[group][-14:])
+            hooked.extend(groups[group][:7] + groups[group][-14:])
         captured = {}
 
         def make_hook(name):
@@ -332,6 +332,17 @@ class Bench:
                                   self.model._language_outputs(concept).items()}
                         for concept in concepts}
             inner.float()  # head params+buffers fp32; backbone already done
+            # Some bf16 weights are plain tensor attributes, not registered
+            # parameters (geometry_encoder.img_pre_norm survived float()):
+            # cast every tensor attribute on every submodule explicitly.
+            for module in inner.modules():
+                for attr, value in list(vars(module).items()):
+                    if isinstance(value, torch.Tensor):
+                        setattr(module, attr, value.float())
+                for store in (module._parameters, module._buffers):
+                    for key, value in list(store.items()):
+                        if isinstance(value, torch.Tensor):
+                            store[key] = value.float()
             torch.autocast = lambda *a, **k: contextlib.nullcontext()
             torch.amp.autocast = lambda *a, **k: contextlib.nullcontext()
             self.model._find_stages = {}
