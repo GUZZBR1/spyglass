@@ -1,42 +1,165 @@
 # spyglass
 
-Annotate images and videos by naming what to find. Private beta, by invitation, no payments yet.
+spyglass turns video and photos into a labeled dataset for computer vision, with boxes and masks in COCO, YOLO or YOLO-seg.
+Name the objects or let spyglass discover them; it is built for computer vision developers, and your own agent can run it through the CLI.
+It is a private beta, by invitation, with no open sign-up.
 
-| Folder | What it is | Runs on |
-|---|---|---|
-| `src/` | Landing page (Next.js) | Vercel |
-| `api/` | Accounts, balance, jobs, invite links, `/admin` | Cloudflare Workers, D1, R2 |
-| `engine/` | Frame selection, SAM 3, dataset export | Modal (GPU) |
-| `cli/` | The `spyglass` command and the agent skill | The user's machine |
+> Annotations are model output and no person reviews them. Read `report.json` before you train.
+
+## get started
+
+- **Site:** <https://spyglass-roan.vercel.app/>
+- **Docs:** [quickstart](https://spyglass-roan.vercel.app/docs/quickstart)
+- **Access:** use the [**Email us for access**](https://spyglass-roan.vercel.app/#demo) button on the site.
+
+An invitation comes with US$20 of processing balance. There are no payments yet.
+
+## quickstart
+
+You need Node.js 20 or newer and an invite link. Install on macOS or Linux:
 
 ```bash
-npm install && npm run dev     # landing page on http://localhost:3000; see .env.example
-npm run lint && npm run build
+curl -fsSL https://spyglass-roan.vercel.app/install | sh
 ```
 
-Local verification is split by component: `npm run test:api` starts a local Wrangler/D1 integration fixture,
-`npm run test:cli` builds and tests the CLI, and `npm run test:engine` runs the CPU-only Python tests (requires
-its development dependencies and ffmpeg). `npm run typecheck:api` and `npm run typecheck:cli` check the two
-TypeScript packages. CI runs these checks independently alongside the landing-page lint and production build.
+On Windows, in PowerShell:
 
-The site deploys from GitHub Actions (`.github/workflows/vercel.yml`), not Vercel's Git
-integration, so pushes that don't change site files never spend deployment quota: `main`
-deploys as production, any other branch as a preview, and only when site files changed
-since that branch's last successful deployment. It needs three repository secrets:
-`VERCEL_TOKEN`, `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID`.
-The API and the GPU service deploy automatically from GitHub Actions on every push to
-`main` that touches `api/` or `engine/` (`.github/workflows/deploy.yml`). It needs four
-repository secrets: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `MODAL_TOKEN_ID` and
-`MODAL_TOKEN_SECRET`.
+```powershell
+irm https://spyglass-roan.vercel.app/install.ps1 | iex
+```
 
-What agents read is in `public/`: `llms.txt`, `skill.md` (same as `cli/SKILL.md`), `docs.md`, `index.md`,
-`robots.txt` and `sitemap.xml`.
+Or install with npm:
 
-`api/`, `engine/`, `cli/` and `benchmarks/` each have their own README. The CLI is published to npm as `@spyglass-ai/cli`
-(`npm install -g @spyglass-ai/cli`). To release: bump the version in `cli/package.json`
-(the CLI reads it at startup, and a CLI test asserts `--version` matches), merge, then tag
-`cli-v<version>` and push the tag; the publish workflow tests and publishes
-with provenance via trusted publishing.
+```bash
+npm install -g @spyglass-ai/cli
+spyglass --version
+```
 
-Licensing is per component — the CLI is Apache-2.0, the engine and API are
-proprietary. See `LICENSING.md`.
+Then sign in, check the maximum cost, and annotate:
+
+```bash
+spyglass join "<your invite link>"
+spyglass estimate ./video.mp4 --objects "hand,screwdriver" --frames 200
+spyglass annotate ./video.mp4 --objects "hand,screwdriver" --frames 200 \
+  --format yolo-seg --max-cost 0.50 --output ./dataset
+```
+
+`./dataset` must be empty or not exist yet. See [installation](https://spyglass-roan.vercel.app/docs/installation),
+the [CLI reference](https://spyglass-roan.vercel.app/docs/cli-reference) and
+[export formats](https://spyglass-roan.vercel.app/docs/export-formats).
+
+## how it works
+
+1. **Join.** Install the CLI and sign in with your invite link.
+2. **Approve a cap.** Your agent runs `estimate`, shows you the maximum cost, and asks you to approve a cap
+   before it uploads or spends anything. The [agent skill](https://spyglass-roan.vercel.app/skill.md) tells it to;
+   see [spyglass for agents](https://spyglass-roan.vercel.app/docs/agents).
+3. **Annotate.** `annotate` uploads the file, runs the job, and downloads the dataset to the folder you choose.
+
+You do not have to name the objects. [Object discovery](https://spyglass-roan.vercel.app/docs/object-discovery)
+can list them first, or find and label them in one job:
+
+```bash
+# name the objects first: flat US$0.25
+spyglass discover ./video.mp4 --max-cost 0.25
+
+# or discover and label in one job: discovery is included
+spyglass annotate ./video.mp4 --objects auto --frames 200 \
+  --format yolo-seg --max-cost 0.60 --output ./dataset-auto
+```
+
+With `--objects auto`, US$0.25 is held until the annotation completes, then refunded, so `--max-cost` must cover
+both. Included discovery samples up to 20 frames, within a daily limit per account.
+
+## cost
+
+- `estimate` uploads nothing and prints the most the job can cost.
+- `annotate` requires `--max-cost`, in US dollars. It is a hard cap, and you pay only for processed frames.
+- Video is US$0.10 per minute at 1 frame per second and images are US$2 per 1,000:
+  [pricing](https://spyglass-roan.vercel.app/docs/pricing).
+
+## developing this repo
+
+| Path | What it holds |
+|---|---|
+| [`src/`](src) | The site (Next.js, on Vercel) |
+| [`public/`](public) | [Docs pages](public/docs), installers ([`install`](public/install), [`install.ps1`](public/install.ps1)), [`llms.txt`](public/llms.txt), [`skill.md`](public/skill.md) |
+| [`api/`](api/README.md) | Accounts, balance, jobs and invite links (Cloudflare Workers, D1, R2) |
+| [`engine/`](engine/README.md) | Frame selection, inference and dataset export (Modal GPU) |
+| [`cli/`](cli/README.md) | The `spyglass` command and the [agent skill](cli/SKILL.md) |
+| [`benchmarks/`](benchmarks/README.md) | Measured performance, with provenance |
+| [`scripts/`](scripts), [`test/`](test), [`.github/workflows/`](.github/workflows) | Deploy triage, site and docs tests, CI and deploy |
+
+`/docs.md` and `/llms-full.txt` are generated by routes in [`src/app/`](src/app); they are not files in `public/`.
+
+### run locally
+
+Development follows CI: Node.js 22, plus Python 3.12 and ffmpeg for the engine. Each block starts at the repo root.
+
+Site, on <http://localhost:3000> (see [`.env.example`](.env.example)):
+
+```bash
+npm ci
+npm run dev
+```
+
+API, on port 8787:
+
+```bash
+cd api && npm ci
+printf 'ADMIN_SECRET=%s\nRUNNER_SECRET=%s\nRUNNER_URL=http://127.0.0.1:8788/\n' "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" > .dev.vars
+npm run dev -- --local --port 8787
+```
+
+The engine runs on CPU without GPU cost, but needs about 8 GB of free RAM and access to the SAM 3 model.
+Follow [engine/README.md](engine/README.md).
+
+### tests
+
+A fresh clone needs dependencies installed in each component before the root shortcuts
+(`npm run test:api`, `test:cli`, `test:engine`) work. These are the CI steps:
+
+```bash
+npm ci && npm run lint && npm test && npm run build
+(cd api && npm ci && npm run typecheck && npm test)    # ports 8787 and 8788 must be free
+(cd cli && npm ci && npm run typecheck && npm test)
+
+# engine, inside a Python 3.12 virtual environment
+python -m pip install -r engine/requirements-dev.txt --extra-index-url https://download.pytorch.org/whl/cpu
+(cd engine && python -m ruff check spyglass_engine discover_app.py modal_service.py modal_app.py && python -m pytest -q tests)
+```
+
+### deploy
+
+**Site** ([vercel.yml](.github/workflows/vercel.yml)). Runs on push to `main` and by manual dispatch
+(`workflow_dispatch`). A preview of another branch is a manual dispatch on that branch. A push normally skips the
+deploy when no site file changed since the last deployment; it deploys anyway when that reference is unknown or
+unreachable, or the diff fails. A manual dispatch always deploys.
+Secrets: `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`.
+
+**API and engine** ([deploy.yml](.github/workflows/deploy.yml)). Every push to `main` compares each service with its
+last successful deployment ([rules](scripts/deploy-changes.sh)):
+
+- The API redeploys when `api/`, `src/components/`, `src/app/tokens.css`, `src/app/icon.svg`,
+  `src/app/favicon.ico`, the deploy workflow or `scripts/deploy-*` changed.
+- The engine redeploys when `engine/`, the deploy workflow or `scripts/deploy-*` changed.
+- A service with an unknown or unreachable reference is deployed. A manual dispatch on `main` deploys both.
+
+Secrets: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET`.
+
+**CLI release.** Bump the version in [cli/package.json](cli/package.json), update [cli/CHANGELOG.md](cli/CHANGELOG.md),
+merge, then push the tag `cli-v<version>`. The tag must match the package version exactly, or
+[publishing](.github/workflows/publish-cli.yml) stops.
+
+### license
+
+Licensing is per component; see [LICENSING.md](LICENSING.md).
+
+| Component | Terms |
+|---|---|
+| CLI (`cli/`) | [Apache-2.0](cli/LICENSE) |
+| Public docs and agent skill | CC BY 4.0 |
+| Benchmark results and methodology | CC BY 4.0 |
+| Engine, API, site, workflows and benchmark harness | Proprietary, all rights reserved |
+
+Third-party models, including SAM 3, keep their own licenses.
