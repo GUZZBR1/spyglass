@@ -2,6 +2,20 @@ name = "spyglass-api"
 main = "src/index.ts"
 compatibility_date = "2026-10-01"
 
+[build]
+command = "node scripts/build-scene.mjs"
+
+# Logos, radius tokens and the favicon are bundled: the pages load nothing from other origins.
+[[rules]]
+type = "Text"
+globs = ["**/*.svg", "**/tokens.css"]
+fallthrough = true
+
+[[rules]]
+type = "Data"
+globs = ["**/*.ico"]
+fallthrough = true
+
 [[d1_databases]]
 binding = "DB"
 database_name = "spyglass"
