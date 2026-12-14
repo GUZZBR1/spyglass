@@ -34,9 +34,11 @@ const call = async (path, { token, method = "GET", json, body, headers = {} } = 
   return { status: response.status, data };
 };
 
-async function account(name, credits) {
+// Grants are in image-equivalents (US$0.002 each) so balance assertions stay
+// readable; the ledger itself is microdollars.
+async function account(name, imageUnits) {
   const email = `${name}-${run}@example.com`;
-  const { data } = await call("/v1/admin/invites", { method: "POST", token: vars.ADMIN_SECRET, json: { email, credits: credits ?? 0, ref: email } });
+  const { data } = await call("/v1/admin/invites", { method: "POST", token: vars.ADMIN_SECRET, json: { email, balance_usd: (imageUnits ?? 0) * 0.002, ref: email } });
   const invite = data.link.split("#")[1];
   const { data: device } = await call("/v1/auth/device", { method: "POST", headers: { "cf-connecting-ip": name + run } });
   const clientIp = `${name}-${run}`;
@@ -47,16 +49,17 @@ async function account(name, credits) {
   return { token: login.token, email };
 }
 
-const request = { files: [{ name: "a.jpg", size: 3 }], objects: ["cat"], max_credits: 5 };
+const request = { files: [{ name: "a.jpg", size: 3 }], objects: ["cat"], max_cost_micro: 10_000 };
 const create = (token, key, extra = {}, headers = {}) => call("/v1/jobs", { method: "POST", token, json: { ...request, ...extra }, headers: { "idempotency-key": key, ...headers } });
 const resume = { "x-spyglass-resume-sequence": "1" };
-const balance = async (token) => (await call("/v1/credits", { token })).data.balance;
+const balanceMicro = async (token) => (await call("/v1/balance", { token })).data.balance_micro;
+const balance = async (token) => (await balanceMicro(token)) / 2000;
 const upload = (token, id) => call(`/v1/jobs/${id}/files/a.jpg`, { method: "PUT", token, body: "abc" });
 const start = (token, id) => call(`/v1/jobs/${id}/start`, { method: "POST", token });
 const cancel = (token, id) => call(`/v1/jobs/${id}/cancel`, { method: "POST", token });
 
 test("needs a token, and admin needs the admin secret", async () => {
-  assert.equal((await call("/v1/credits")).status, 401);
+  assert.equal((await call("/v1/balance")).status, 401);
   assert.equal((await call("/v1/admin/grants", { method: "POST", token: "wrong", json: {} })).status, 401);
 });
 
@@ -65,7 +68,7 @@ test("rejects bad input and unaffordable or over-budget jobs", async () => {
   assert.equal((await create(token, "a", { files: [{ name: "../x.jpg", size: 3 }] })).status, 400);
   assert.equal((await create(token, "b", { files: [{ name: "x.exe", size: 3 }] })).status, 400);
   assert.equal((await create(token, "c", { files: [{ name: "v.mp4", size: 3 }], frames: 100 })).data.error.code, "over_max_cost");
-  assert.equal((await create(token, "d", { files: [{ name: "v.mp4", size: 3 }], frames: 4 })).data.error.code, "insufficient_credits");
+  assert.equal((await create(token, "d", { files: [{ name: "v.mp4", size: 3 }], frames: 4 })).data.error.code, "insufficient_balance");
   assert.equal(await balance(token), 1);
 });
 
@@ -120,7 +123,7 @@ test("runner flow charges once for delivered images and deletes inputs", async (
 test("failures are free; cancelling is free before processing and charged after", async () => {
   const { token } = await account("cancel", 5);
   const first = (await create(token, "1")).data;
-  assert.equal((await cancel(token, first.id)).data.used, 0);
+  assert.equal((await cancel(token, first.id)).data.used_micro, 0);
   assert.equal(await balance(token), 5);
 
   runnerStatus = 500;
@@ -134,7 +137,7 @@ test("failures are free; cancelling is free before processing and charged after"
   await upload(token, third.id);
   await start(token, third.id);
   await call(`/internal/jobs/${third.id}/inputs/a.jpg`, { token: lastJob.secret });
-  assert.equal((await cancel(token, third.id)).data.used, 1);
+  assert.equal((await cancel(token, third.id)).data.used_micro, 2000);
   assert.equal(await balance(token), 4);
 });
 
@@ -179,28 +182,28 @@ test("cancelling an incomplete multipart upload runs cleanup", async () => {
 });
 
 test("approving a request grants once and returns a usable message", async () => {
-  const invite = () => call("/v1/admin/invites", { method: "POST", token: vars.ADMIN_SECRET, json: { email: `Guest-${run}@example.com`, credits: 30, ref: `beta-${run}` } });
+  const invite = () => call("/v1/admin/invites", { method: "POST", token: vars.ADMIN_SECRET, json: { email: `Guest-${run}@example.com`, balance_usd: 30, ref: `beta-${run}` } });
   const malformedRef = await call("/v1/admin/invites", { method: "POST", token: vars.ADMIN_SECRET,
-    json: { email: `Bad-${run}@example.com`, credits: 1, ref: `bad\nref-${run}` } });
+    json: { email: `Bad-${run}@example.com`, balance_usd: 1, ref: `bad\nref-${run}` } });
   assert.equal(malformedRef.status, 400);
   const first = (await invite()).data;
-  assert.equal(first.balance, 30);
+  assert.equal(first.balance_usd, 30); assert.equal(first.balance_micro, 30_000_000);
   const again = (await invite()).data;
-  assert.equal(again.balance, 30);
+  assert.equal(again.balance_usd, 30);
   assert.equal(again.link, first.link, "a retry must preserve the original working invite link");
   const exchange = await call("/v1/auth/invite", { method: "POST", json: { invite: first.link.split("#")[1] } });
   assert.equal(exchange.status, 200, "the retried link must still authorize an account");
   assert.match(again.message, /\/join#inv_/);
   const conflict = await call("/v1/admin/invites", { method: "POST", token: vars.ADMIN_SECRET,
-    json: { email: `Guest-${run}@example.com`, credits: 31, ref: `beta-${run}` } });
+    json: { email: `Guest-${run}@example.com`, balance_usd: 31, ref: `beta-${run}` } });
   assert.equal(conflict.status, 409);
   assert.equal(conflict.data.error.code, "invite_ref_conflict");
 });
 
 test("reissuing a replaced invite cannot revive the revoked link", async () => {
   const email = `rotate-${run}@example.com`;
-  const issue = (ref, credits) => call("/v1/admin/invites", {
-    method: "POST", token: vars.ADMIN_SECRET, json: { email, credits, ref },
+  const issue = (ref, balance_usd) => call("/v1/admin/invites", {
+    method: "POST", token: vars.ADMIN_SECRET, json: { email, balance_usd, ref },
   });
   const original = await issue(`rotate-old-${run}`, 7);
   assert.equal(original.status, 200);
@@ -221,13 +224,13 @@ test("the admin page needs the password and a double click grants once", async (
   const email = `form-${run}@example.com`;
   const post = (path, fields, cookie) => fetch(API + path, { method: "POST", redirect: "manual", headers: { "cf-connecting-ip": `adm${run}`, ...(cookie && { cookie }) }, body: new URLSearchParams(fields) });
   assert.equal((await post("/admin", { secret: "wrong" })).status, 401);
-  assert.equal((await post("/admin/approve", { email, credits: "7" })).status, 401);
+  assert.equal((await post("/admin/approve", { email, balance_usd: "7" })).status, 401);
   const cookie = (await post("/admin", { secret: vars.ADMIN_SECRET })).headers.get("set-cookie").split(";")[0];
-  await post("/admin/approve", { email, credits: "7" }, cookie);
-  const second = await (await post("/admin/approve", { email, credits: "7" }, cookie)).text();
+  await post("/admin/approve", { email, balance_usd: "7" }, cookie);
+  const second = await (await post("/admin/approve", { email, balance_usd: "7" }, cookie)).text();
   const invite = second.match(/join#(inv_[a-f0-9]{32})/)[1];
   const login = await call("/v1/auth/invite", { method: "POST", json: { invite }, headers: { "cf-connecting-ip": `join${run}` } });
-  assert.equal(await balance(login.data.token), 7);
+  assert.equal(await balanceMicro(login.data.token), 7_000_000);
 });
 
 test("the join page is one onboard-your-agent pill that copies the prompt", async () => {
@@ -254,7 +257,7 @@ test("the join page is one onboard-your-agent pill that copies the prompt", asyn
   assert.match(copied, /spyglass --version/);
   assert.match(copied, /npx @spyglass-ai\/cli/, "prompt covers npm global bin missing from PATH");
   assert.match(copied, /spyglass join "/);
-  assert.match(copied, /--objects auto --discover-frames 5 --frames 50 --max-credits 100/);
+  assert.match(copied, /--objects auto --discover-frames 5 --frames 50 --max-cost 1.00/);
   assert.match(elements["onboard-label"].textContent, /Copied/);
   assert.equal(elements.fallback, undefined, "fallback stays hidden when copy succeeds");
   assert.equal(elements.bad, undefined, "valid link must not show the incomplete message");
@@ -287,7 +290,7 @@ test("cancelling a queued job is charged: the GPU was already called", async () 
   const { data: job } = await create(token, "q");
   await upload(token, job.id);
   await start(token, job.id);
-  assert.equal((await cancel(token, job.id)).data.used, 1);
+  assert.equal((await cancel(token, job.id)).data.used_micro, 2000);
   assert.equal(await balance(token), 2);
 });
 
@@ -331,7 +334,7 @@ const sql = (command) => {
   const run = spawnSync(process.execPath, [fileURLToPath(new URL("../node_modules/wrangler/bin/wrangler.js", import.meta.url)), "d1", "execute", "spyglass", "--local", "--command", command], { cwd: fileURLToPath(new URL("..", import.meta.url)), encoding: "utf8" });
   assert.equal(run.status, 0, run.stderr);
 };
-const issue = (email, ref, credits) => call("/v1/admin/invites", { method: "POST", token: vars.ADMIN_SECRET, json: { email, credits, ref } });
+const issue = (email, ref, balance_usd) => call("/v1/admin/invites", { method: "POST", token: vars.ADMIN_SECRET, json: { email, balance_usd, ref } });
 const opens = async (link) => (await call("/v1/auth/invite", { method: "POST", json: { invite: link.split("#")[1] }, headers: { "cf-connecting-ip": `open${Math.random()}` } })).status;
 
 test("retention removes terminal job metadata even after a prolonged cron outage", async () => {
@@ -340,11 +343,11 @@ test("retention removes terminal job metadata even after a prolonged cron outage
   await cancel(token, job.id);
   const old = Math.floor(Date.now() / 1000) - 4 * 86400;
   sql(`UPDATE jobs SET updated_at = ${old} WHERE id = '${job.id}'`);
-  const before = (await call("/v1/credits", { token })).data.balance;
+  const before = (await call("/v1/balance", { token })).data.balance_micro;
   const scheduled = await fetch(`${API}/cdn-cgi/local/scheduled`);
   assert.equal(scheduled.status, 200);
   assert.equal((await call(`/v1/jobs/${job.id}`, { token })).status, 404);
-  assert.equal((await call("/v1/credits", { token })).data.balance, before, "billing ledger is retained");
+  assert.equal((await call("/v1/balance", { token })).data.balance_micro, before, "billing ledger is retained");
 });
 
 test("a failed activation keeps neither the grant nor the link, and the same ref then works", async () => {
@@ -359,7 +362,7 @@ test("a failed activation keeps neither the grant nor the link, and the same ref
   assert.equal(await opens(first.link), 200);
   const retry = await issue(email, ref, 10);
   assert.equal(retry.status, 200);
-  assert.equal(retry.data.balance, 15);
+  assert.equal(retry.data.balance_usd, 15);
   assert.equal(await opens(retry.data.link), 200);
 });
 
@@ -372,7 +375,7 @@ test("a link that cannot be rebuilt is reported, not replaced or called revoked"
     assert.equal(retry.status, 409);
     assert.equal(retry.data.error.code, code);
     const replacement = await issue(email, `${ref}-new`, 0);
-    assert.equal(replacement.data.balance, 4);
+    assert.equal(replacement.data.balance_usd, 4);
     assert.equal(await opens(replacement.data.link), 200);
   }
 });
@@ -390,27 +393,32 @@ test("active job list finds an old active job behind newer finished ones", async
   assert.deepEqual(active.map((j) => j.id), [old.id]);
 });
 
-test("discover jobs reserve per sampled frame and settle on the actual count", async () => {
+test("discover standalone is a flat US$0.25, settled once on success", async () => {
   const { token } = await account("discover", 500);
   const estimate = await call("/v1/estimates", { method: "POST", token,
     json: { kind: "discover", files: [{ name: "v.mp4", size: 3 }], frames: 5 } });
-  assert.equal(estimate.data.max_credits, 50);
-  assert.equal(estimate.data.config.kind, "discover");
+  assert.equal(estimate.data.max_cost_micro, 250_000);
+  assert.equal(estimate.data.max_cost_usd, 0.25);
+  assert.equal(estimate.data.pricing.video_usd_per_minute_at_1fps, 0.1);
   const tooMany = await call("/v1/estimates", { method: "POST", token,
     json: { kind: "discover", files: [{ name: "v.mp4", size: 3 }], frames: 21 } });
   assert.equal(tooMany.status, 400);
 
-  // Photo-only input: one photo can sample at most one frame, so the
-  // default 20-frame cap must not reserve 200 credits.
+  // Included with annotate still holds the flat fee; the refund is earned
+  // by the linked annotate job completing, not by declaring "included".
+  const included = await call("/v1/estimates", { method: "POST", token,
+    json: { kind: "discover", included: true, files: [{ name: "v.mp4", size: 3 }] } });
+  assert.equal(included.data.max_cost_micro, 250_000);
+
+  // Photo-only input samples at most one frame per photo.
   const photoEstimate = await call("/v1/estimates", { method: "POST", token,
     json: { kind: "discover", files: [{ name: "a.jpg", size: 3 }] } });
-  assert.equal(photoEstimate.data.max_credits, 10);
   assert.equal(photoEstimate.data.config.frames, 1);
   const { data: job } = await call("/v1/jobs", { method: "POST", token,
-    json: { kind: "discover", files: [{ name: "a.jpg", size: 3 }], max_credits: 10 },
+    json: { kind: "discover", files: [{ name: "a.jpg", size: 3 }], max_cost_micro: 250_000 },
     headers: { "idempotency-key": "disc-1" } });
-  assert.equal(job.reserved, 10, "accepted at the real maximum, not the frame cap");
-  assert.equal(await balance(token), 490);
+  assert.equal(job.reserved_micro, 250_000);
+  assert.equal(await balance(token), 375, "US$0.25 reserved from a US$1.00 balance");
   const byKey = await call("/v1/jobs?request_key=disc-1", { token });
   assert.equal(byKey.data.job.id, job.id, "idempotency lookup finds the job without creating");
   const missing = await call("/v1/jobs?request_key=nope", { token });
@@ -420,18 +428,78 @@ test("discover jobs reserve per sampled frame and settle on the actual count", a
   assert.equal(lastJob.config.kind, "discover", "discover jobs route to the discover service");
   const secret = lastJob.secret;
   await call(`/internal/jobs/${job.id}/outputs/frames%2Fframe_000.jpg`, { method: "PUT", token: secret, body: "img" });
-  const report = { kind: "discover", sampled_frames: 1, credits: 10, images: 10,
+  const report = { kind: "discover", sampled_frames: 1, images: 1,
     concepts: [{ name: "cat", categories: { animal: 1 }, frames_seen: 1, example_phrases: ["a cat"], frame_indices: [0] }],
     failures: [] };
   assert.equal((await call(`/internal/jobs/${job.id}/done`, { method: "POST", token: secret, json: { report } })).status, 200);
+  assert.equal((await call(`/internal/jobs/${job.id}/done`, { method: "POST", token: secret, json: { report } })).status, 409, "duplicate settlement refused");
   const done = (await call(`/v1/jobs/${job.id}`, { token })).data;
-  assert.equal(done.used, 10, "settled on sampled frames, not the reservation");
-  assert.equal(await balance(token), 490);
+  assert.equal(done.used_micro, 250_000, "flat fee settled exactly once");
+  assert.equal(done.used_usd, 0.25);
+  assert.equal(await balance(token), 375);
   assert.equal(done.report.concepts[0].name, "cat");
   assert.equal(done.report.concepts[0].verified, null, "unambiguous concepts are not verified");
   const files = (await call(`/v1/jobs/${job.id}/result`, { token })).data.files;
   assert.ok(files.includes("concepts.json"));
   assert.ok(files.includes("frames/frame_000.jpg"));
+});
+
+test("pricing: video frames at US$6/hour exact, images US$2/1000, mixed sums", async () => {
+  const { token } = await account("pricing", 100_000);
+  const est = async (json) => (await call("/v1/estimates", { method: "POST", token, json })).data;
+  // 2,000 video frames (the job cap): ceil(2000 * 5000 / 3) micro.
+  assert.equal((await est({ files: [{ name: "v.mp4", size: 3 }], objects: ["cat"], frames: 2000 })).max_cost_micro, 3_333_334);
+  assert.equal((await est({ files: [{ name: "v.mp4", size: 3 }], objects: ["cat"], frames: 60 })).max_cost_micro, 100_000, "one minute at 1 FPS is US$0.10");
+  assert.equal((await est({ files: [{ name: "a.jpg", size: 3 }, { name: "b.jpg", size: 3 }], objects: ["cat"] })).max_cost_micro, 4_000);
+  const mixed = await est({ files: [{ name: "v.mp4", size: 3 }, { name: "a.jpg", size: 3 }], objects: ["cat"], frames: 61 });
+  assert.equal(mixed.breakdown.video_frames, 60);
+  assert.equal(mixed.breakdown.images, 1);
+  assert.equal(mixed.max_cost_micro, 100_000 + 2_000);
+  // The authorized ceiling is a hard bound, and the old unit is refused.
+  const over = await create(token, "ceil", { files: [{ name: "v.mp4", size: 3 }], frames: 61, max_cost_micro: 100_000 });
+  assert.equal(over.data.error.code, "over_max_cost");
+  const old = await call("/v1/jobs", { method: "POST", token, json: { ...request, max_credits: 5 }, headers: { "idempotency-key": "old-unit" } });
+  assert.equal(old.status, 410);
+  assert.equal(old.data.error.code, "upgrade_required");
+  assert.equal((await call("/v1/credits", { token })).status, 410);
+});
+
+test("included discovery holds the fee and is capped per account per day", async () => {
+  const { token } = await account("included-cap", 10_000);
+  for (let i = 0; i < 10; i++) {
+    const { data: job, status } = await call("/v1/jobs", { method: "POST", token,
+      json: { kind: "discover", included: true, files: [{ name: "v.mp4", size: 3 }], max_cost_micro: 250_000 },
+      headers: { "idempotency-key": `inc-${i}` } });
+    assert.equal(status, 201, JSON.stringify(job));
+    assert.equal(job.reserved_micro, 250_000, "declaring included does not make discovery free");
+    await cancel(token, job.id);
+  }
+  const eleventh = await call("/v1/jobs", { method: "POST", token,
+    json: { kind: "discover", included: true, files: [{ name: "v.mp4", size: 3 }], max_cost_micro: 250_000 },
+    headers: { "idempotency-key": "inc-11" } });
+  assert.equal(eleventh.status, 429, "included discovery cannot be farmed");
+  assert.equal(await balance(token), 10_000, "cancelled holds are released in full");
+});
+
+test("historical credit rows never enter a dollar balance", async () => {
+  const { token, email } = await account("unit-isolation", 10);
+  const before = await balanceMicro(token);
+  sql(`INSERT INTO ledger (user_id, kind, amount, units, ref, at, unit)
+       SELECT id, 'adjustment', 200, 0, 'legacy-credit-${run}', ${Math.floor(Date.now() / 1000)}, 'credit' FROM users WHERE email = '${email}'`);
+  assert.equal(await balanceMicro(token), before, "200 old credits are not US$0.0002");
+  const conflict = await issue(email, `legacy-credit-${run}`, 20);
+  assert.equal(conflict.status, 409, "a credit-era ref cannot be reused for a dollar grant");
+});
+
+test("a timed-out job refunds its full reservation", async () => {
+  const { token } = await account("timeout", 10);
+  const { data: job } = await create(token, "stuck");
+  assert.equal(await balance(token), 9);
+  sql(`UPDATE jobs SET updated_at = ${Math.floor(Date.now() / 1000) - 3600} WHERE id = '${job.id}'`);
+  const after = (await call(`/v1/jobs/${job.id}`, { token })).data;
+  assert.equal(after.state, "failed");
+  assert.equal(after.used_micro, 0);
+  assert.equal(await balance(token), 10, "timeout settles at zero");
 });
 
 test("a purged early attempt does not hide or re-charge the paid later attempt", async () => {
@@ -553,10 +621,115 @@ test("monthly cap counts purged jobs through the ledger", async () => {
   const twoDaysAgo = Math.floor(Date.now() / 1000) - 2 * 86400;
   sql(`UPDATE ledger SET units = 9900, at = ${twoDaysAgo} WHERE ref IN ('${jobs[0]}', '${jobs[1]}') AND kind IN ('reservation', 'capture')`);
   try {
-    const third = await create(token, "cap-c", { files: [{ name: "v.mp4", size: 3 }], frames: 300, max_credits: 300 });
+    const third = await create(token, "cap-c", { files: [{ name: "v.mp4", size: 3 }], frames: 300, max_cost_micro: 1_000_000 });
     assert.equal(third.status, 429, "19,800 purged units + 300 exceeds the 20,000 monthly cap");
     assert.equal(third.data.error.code, "limit_reached");
   } finally {
     sql(`UPDATE ledger SET units = CASE kind WHEN 'reservation' THEN 1 ELSE 0 END WHERE ref IN ('${jobs[0]}', '${jobs[1]}') AND kind IN ('reservation', 'capture')`);
   }
+});
+
+test("included discovery is refunded only by a completed linked annotate", async () => {
+  const { token } = await account("included-refund", 10_000);
+  const before = await balanceMicro(token);
+  const { data: discover } = await call("/v1/jobs", { method: "POST", token,
+    json: { kind: "discover", included: true, files: [{ name: "a.jpg", size: 3 }], max_cost_micro: 250_000 },
+    headers: { "idempotency-key": "refund-disc" } });
+  await upload(token, discover.id);
+  await start(token, discover.id);
+  const discoverSecret = lastJob.secret;
+  await call(`/internal/jobs/${discover.id}/done`, { method: "POST", token: discoverSecret,
+    json: { report: { kind: "discover", sampled_frames: 1, images: 1, concepts: [], failures: [] } } });
+  assert.equal(await balanceMicro(token), before - 250_000, "no annotation yet: the fee stands");
+
+  const { data: annotate } = await create(token, "refund-ann", { included_discovery_job: discover.id });
+  await upload(token, annotate.id);
+  await start(token, annotate.id);
+  const annotateSecret = lastJob.secret;
+  await call(`/internal/jobs/${annotate.id}/outputs/images%2F000000.jpg`, { method: "PUT", token: annotateSecret, body: "img" });
+  await call(`/internal/jobs/${annotate.id}/done`, { method: "POST", token: annotateSecret, json: { report: { images: 1 } } });
+  assert.equal(await balanceMicro(token), before - 2_000, "only the annotated image was paid for");
+
+  const again = await create(token, "refund-ann-2", { included_discovery_job: discover.id });
+  assert.equal(again.status, 409, "one discovery earns one refund");
+});
+
+const includedDiscovery = async (token, key) => {
+  const { data: job } = await call("/v1/jobs", { method: "POST", token,
+    json: { kind: "discover", included: true, files: [{ name: "a.jpg", size: 3 }], max_cost_micro: 250_000 },
+    headers: { "idempotency-key": key } });
+  await upload(token, job.id);
+  await start(token, job.id);
+  await call(`/internal/jobs/${job.id}/done`, { method: "POST", token: lastJob.secret,
+    json: { report: { kind: "discover", sampled_frames: 1, images: 1, concepts: [], failures: [] } } });
+  return job.id;
+};
+
+test("an annotate accepted in time is refunded even if it finishes after the window and the discovery is purged", async () => {
+  const { token } = await account("late-refund", 10_000);
+  const before = await balanceMicro(token);
+  const discovery = await includedDiscovery(token, "late-disc");
+  const { data: annotate } = await create(token, "late-ann", { included_discovery_job: discovery });
+  await upload(token, annotate.id);
+  await start(token, annotate.id);
+  const secret = lastJob.secret;
+  const old = Math.floor(Date.now() / 1000) - 2 * 86400;
+  sql(`UPDATE jobs SET created_at = ${old}, updated_at = ${old} WHERE id = '${discovery}'`);
+  assert.equal((await fetch(`${API}/cdn-cgi/local/scheduled`)).status, 200);
+  assert.equal((await call(`/v1/jobs/${discovery}`, { token })).status, 404, "discovery metadata is purged");
+  await call(`/internal/jobs/${annotate.id}/outputs/images%2F000000.jpg`, { method: "PUT", token: secret, body: "img" });
+  await call(`/internal/jobs/${annotate.id}/done`, { method: "POST", token: secret, json: { report: { images: 1 } } });
+  assert.equal(await balanceMicro(token), before - 2_000);
+});
+
+test("concurrent annotate jobs cannot share a discovery, and a cancelled one frees it", async () => {
+  const { token } = await account("link-race", 10_000);
+  const discovery = await includedDiscovery(token, "race-disc");
+  const before = await balanceMicro(token);
+  const link = { included_discovery_job: discovery };
+  const replies = await Promise.all(["coco", "yolo", "yolo-seg"].map((format) => create(token, `race-${format}`, { ...link, format })));
+  assert.deepEqual(replies.map((r) => r.status).sort(), [201, 409, 409]);
+  assert.ok(replies.filter((r) => r.status === 409).every((r) => r.data.error.code === "discovery_link_used"));
+  assert.equal(await balanceMicro(token), before - 2_000, "the refused requests reserved nothing");
+  const winner = replies.find((r) => r.status === 201).data.id;
+  await cancel(token, winner);
+  const retry = await create(token, "race-retry", link);
+  assert.equal(retry.status, 201, JSON.stringify(retry.data));
+  await cancel(token, retry.data.id);
+});
+
+test("invite in the old credits format is refused, explicit zero grants nothing", async () => {
+  const email = `old-format-${run}@example.com`;
+  const old = await call("/v1/admin/invites", { method: "POST", token: vars.ADMIN_SECRET,
+    json: { email, credits: 0, ref: `old-format-${run}` } });
+  assert.equal(old.status, 410);
+  const zero = await issue(email, `zero-grant-${run}`, 0);
+  assert.equal(zero.status, 200);
+  assert.equal(zero.data.balance_micro, 0, "balance_usd 0 grants nothing");
+  const absent = await call("/v1/admin/invites", { method: "POST", token: vars.ADMIN_SECRET,
+    json: { email: `absent-${run}@example.com`, ref: `absent-${run}` } });
+  assert.equal(absent.data.balance_micro, 20_000_000, "absent balance_usd is the US$20 beta grant");
+});
+
+test("credit-era discover settles at 10 credits per frame and never reads as dollars", async () => {
+  const { token, email } = await account("credit-discover", 10_000);
+  const { data: job } = await call("/v1/jobs", { method: "POST", token,
+    json: { kind: "discover", files: [{ name: "a.jpg", size: 3 }], frames: 5, max_cost_micro: 250_000 },
+    headers: { "idempotency-key": "credit-disc" } });
+  // Rewind the job into the credit era, as a reservation made before activation.
+  sql(`UPDATE jobs SET unit = 'credit', reserved = 50 WHERE id = '${job.id}'`);
+  sql(`UPDATE ledger SET unit = 'credit', amount = -50 WHERE ref = '${job.id}' AND kind = 'reservation'`);
+  const active = (await call(`/v1/jobs/${job.id}`, { token })).data;
+  assert.equal(active.unit, "credit");
+  assert.equal(active.reserved, 50);
+  assert.equal(active.reserved_micro, undefined, "credit amounts are not published as microdollars");
+  await upload(token, job.id);
+  await start(token, job.id);
+  const secret = lastJob.secret;
+  await call(`/internal/jobs/${job.id}/done`, { method: "POST", token: secret,
+    json: { report: { kind: "discover", sampled_frames: 3, images: 3, concepts: [], failures: [] } } });
+  const done = (await call(`/v1/jobs/${job.id}`, { token })).data;
+  assert.equal(done.used, 30, "3 sampled frames at the historical 10 credits each");
+  assert.equal(done.used_micro, undefined);
+  assert.equal(done.used_usd, undefined);
 });
