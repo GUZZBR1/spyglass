@@ -21,10 +21,10 @@ with numbers attached.
 
 Object names are short noun phrases (`hand`, `screwdriver`, `red car`). If the context names
 them, use them. If nothing in the project or conversation says what to label, do not ask:
-discovery names them. `spyglass discover <input> --max-credits <approved-max> --json` captions up
-to 20 sampled frames (10 credits each) and returns concepts with categories and frame counts;
-`spyglass annotate <input> --objects auto ...` runs discovery and then labels the top concepts
-within the same `--max-credits`. Pick from the discovered list yourself; never present a form.
+discovery names them. `spyglass discover <input> --max-cost <approved-max> --json` captions up
+to 20 sampled frames (flat $0.25 standalone) and returns concepts with categories and frame counts;
+`spyglass annotate <input> --objects auto ...` runs discovery included and then labels the top concepts
+within the same `--max-cost`. Pick from the discovered list yourself; never present a form.
 
 Format: Spyglass exports only `coco`, `yolo` and `yolo-seg`. Within those, the project's
 existing format wins over any default — `yolo-seg` if it trains YOLO segmentation, `yolo` for
@@ -48,8 +48,9 @@ labels to the project's IDs, then verify the IDs in the final dataset.
 `spyglass join "<link>"`. Without a link they cannot use Spyglass; do not invent one.
 
 `spyglass estimate <input> --objects "a,b" --format <project-format> --frames <frame-cap> --json` uploads nothing and
-returns the most credits the job can use. With `--objects auto` it returns the discovery maximum,
-the annotation maximum and the total; present the total. Run it before talking about cost, so the number you
+returns the most dollars the job can cost (video $0.10/min at 1 FPS, images $2 per 1,000;
+you pay only for processed frames). With `--objects auto` discovery is included and it returns
+the annotation maximum as the total; present the total. Run it before talking about cost, so the number you
 present is real. Whatever sampling you choose here — `--frames`, and `--interval` or `--dedup`
 when you use them, and the `--format` — repeat exactly in the annotate command; the CLI
 defaults differ per run, and an estimate without the format does not validate it.
@@ -57,18 +58,18 @@ defaults differ per run, and an estimate without the format does not validate it
 ## 3. Ask once, about budget
 
 Present the plan in one message: what will be uploaded, which objects, how many frames, the
-maximum credits from the estimate, and where the dataset will land. Their yes covers that
-upload and that spend. Pass that maximum as `--max-credits <approved-max>`; never raise it on
+maximum cost in dollars from the estimate, and where the dataset will land. Their yes covers that
+upload and that spend. Pass that maximum as `--max-cost <approved-max>`; never raise it on
 your own. A previous approval covers only the files and plan it named: if this job uploads
 different or additional files, ask again, even when the budget was already approved.
 
 ## 4. Annotate
 
-`spyglass annotate <input> --objects "a,b" --format <project-format> --frames <frame-cap> --max-credits <approved-max> --output ./dataset --json`
+`spyglass annotate <input> --objects "a,b" --format <project-format> --frames <frame-cap> --max-cost <approved-max> --output ./dataset --json`
 
-Exit codes: 0 done, 1 failed, 2 usage, 3 not logged in, 4 budget or credits, 5 still running.
+Exit codes: 0 done, 1 failed, 2 usage, 3 not logged in, 4 budget or balance, 5 still running.
 If it exits 5 or is interrupted, resume with `spyglass download <job> --output ./dataset`;
-never start a second job for the same work, it would spend credits twice. `spyglass status <job>
+never start a second job for the same work, it would spend twice. `spyglass status <job>
 --json` and `spyglass jobs --json` inspect without spending.
 
 ## 5. Report what was decided

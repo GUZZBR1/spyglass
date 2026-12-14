@@ -19,8 +19,8 @@ function handler(req, res) {
   if (req.headers.authorization !== "Bearer test-token") return res.writeHead(401, { "content-type": "application/json" })
     .end(JSON.stringify({ error: { code: "not_authenticated", message: "bad token" } }));
   if (req.url === "/v1/me") return json({ email: "a@example.com" });
-  if (req.url === "/v1/credits") return json({ balance: 42, unit: "image", history: [] });
-  if (req.url === "/v1/jobs?active=1") return json({ jobs: [{ id: "job_1", state: "processing", reserved: 5, used: null, error: null, report: null }] });
+  if (req.url === "/v1/balance") return json({ balance_micro: 42_000_000, balance_usd: 42, unit: "micro_usd", history: [] });
+  if (req.url === "/v1/jobs?active=1") return json({ jobs: [{ id: "job_1", state: "processing", reserved_micro: 10_000, used_micro: null, reserved_usd: 0.01, used_usd: null, error: null, report: null }] });
   return res.writeHead(404).end(JSON.stringify({ error: { code: "not_found", message: "missing" } }));
 }
 
@@ -64,7 +64,8 @@ test("errors carry code, hint and next command", async () => {
 
 test("limits and doctor orient an agent in one call", async () => {
   const limits = JSON.parse((await run(["limits"])).stdout);
-  assert.equal(limits.balance, 42);
+  assert.equal(limits.balance_micro, 42_000_000);
+  assert.equal(limits.balance_usd, 42);
   assert.equal(limits.active_jobs, 1);
   assert.deepEqual(limits.active_job_ids, ["job_1"]);
   const doctor = await run(["doctor"]);
