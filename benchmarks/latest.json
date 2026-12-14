@@ -50,6 +50,47 @@
    "source": "results/2026-12-13-annotate-prefetch-ab.json",
    "workload": "30 COCO val2017 images, 10 concepts, same container, two rounds"
   },
+  "annotate_e2e_prefetch_ab_and_profile": {
+   "code": "PR #32 branch arena/8f674697-spyglass (7da65ee) + PR #36 bench/annotate-e2e-profile",
+   "environment": {
+    "provider": "modal",
+    "gpu": "NVIDIA L4",
+    "cpu": 8,
+    "model": "SAM 3 (official, bf16)",
+    "peak_vram_gb": 5.38
+   },
+   "measured": "2026-12-14",
+   "metrics": {
+    "load_seconds": 26.82,
+    "selection_seconds": 2.71,
+    "prefetch_0_total_seconds": [
+     147.45,
+     146.64
+    ],
+    "prefetch_default_total_seconds": 144.59,
+    "prefetch_default_depth": 24,
+    "prefetch_saving_seconds_vs_0_mean": 2.46,
+    "inference_seconds_per_500_frames": 142.4,
+    "stage_seconds_per_500_frames_2_concepts": {
+     "image_tower": 81.5,
+     "grounding_head": 58.5,
+     "text_encode_cached": 0.012,
+     "other_inference": 2.4
+    },
+    "stage_share_of_inference": {
+     "image_tower": 0.57,
+     "grounding_head": 0.41,
+     "other": 0.02
+    },
+    "annotations_equal": true,
+    "objects": 0,
+    "cost_usd_estimate": 0.156,
+    "cost_basis": "Modal list prices Dec 2026: L4 USD 0.000206/s plus 8 CPU cores at USD 0.0000131/core/s over 500.6 billed seconds (load+generation+selection+3 arms+30 s scaledown); memory not included; estimate, not an invoice"
+   },
+   "source": "results/2026-12-14-annotate-e2e-prefetch-ab.json",
+   "workload": "500 frames sampled from synthetic 60 s 720p30 testsrc2 video, 2 concepts (hand, screwdriver), arms SPYGLASS_PREFETCH=0/default/0 on same selected frames, one container",
+   "caveats": "Synthetic video with zero detections: arms comparable to each other, totals NOT comparable to the 178 s job (600 s video), and annotation equality is trivial at 0 objects. Prefetch saving is small here because selection already extracted the frames; outside-inference time is what prefetch overlaps. Code fixes after recording (2026-12-14, not re-run): text_encode_calls originally counted cache lookups (1000/arm) rather than encodes (0 after warmup; stage time ~0 either way, tower/head split unaffected), the cost estimate excluded the 16-frame warmup from billed seconds, and the Modal wrapper could overwrite an existing result file (now refused before the remote call and written exclusively)."
+  },
   "concept_discovery_samtok": {
    "caveats": "Caption phrases are not clean classes (normalization required, PR #6). Mask count unreliable: 101 masks for 8 phrases on one image; masks are not used.",
    "environment": {
@@ -271,47 +312,6 @@
    },
    "caveats": "Median of 3 runs, 8 s window each. mobile_390_emulated_cpu4x is emulation (390x844, touch, DPR 3, CPU throttled 4x), not a real device: none was available. Software rendering; not a GPU browser.",
    "source": "results/2026-12-14-invite-scene.json"
-  },
-  "annotate_e2e_prefetch_ab_and_profile": {
-   "code": "PR #32 branch arena/8f674697-spyglass (7da65ee) + PR #36 bench/annotate-e2e-profile",
-   "environment": {
-    "provider": "modal",
-    "gpu": "NVIDIA L4",
-    "cpu": 8,
-    "model": "SAM 3 (official, bf16)",
-    "peak_vram_gb": 5.38
-   },
-   "measured": "2026-12-14",
-   "metrics": {
-    "load_seconds": 26.82,
-    "selection_seconds": 2.71,
-    "prefetch_0_total_seconds": [
-     147.45,
-     146.64
-    ],
-    "prefetch_default_total_seconds": 144.59,
-    "prefetch_default_depth": 24,
-    "prefetch_saving_seconds_vs_0_mean": 2.46,
-    "inference_seconds_per_500_frames": 142.4,
-    "stage_seconds_per_500_frames_2_concepts": {
-     "image_tower": 81.5,
-     "grounding_head": 58.5,
-     "text_encode_cached": 0.012,
-     "other_inference": 2.4
-    },
-    "stage_share_of_inference": {
-     "image_tower": 0.57,
-     "grounding_head": 0.41,
-     "other": 0.02
-    },
-    "annotations_equal": true,
-    "objects": 0,
-    "cost_usd_estimate": 0.156,
-    "cost_basis": "Modal list prices Dec 2026: L4 USD 0.000206/s plus 8 CPU cores at USD 0.0000131/core/s over 500.6 billed seconds (load+generation+selection+3 arms+30 s scaledown); memory not included; estimate, not an invoice"
-   },
-   "source": "results/2026-12-14-annotate-e2e-prefetch-ab.json",
-   "workload": "500 frames sampled from synthetic 60 s 720p30 testsrc2 video, 2 concepts (hand, screwdriver), arms SPYGLASS_PREFETCH=0/default/0 on same selected frames, one container",
-   "caveats": "Synthetic video with zero detections: arms comparable to each other, totals NOT comparable to the 178 s job (600 s video), and annotation equality is trivial at 0 objects. Prefetch saving is small here because selection already extracted the frames; outside-inference time is what prefetch overlaps."
   }
  },
  "updated": "2026-12-14"
