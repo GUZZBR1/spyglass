@@ -312,6 +312,46 @@
    },
    "caveats": "Median of 3 runs, 8 s window each. mobile_390_emulated_cpu4x is emulation (390x844, touch, DPR 3, CPU throttled 4x), not a real device: none was available. Software rendering; not a GPU browser.",
    "source": "results/2026-12-14-invite-scene.json"
+  },
+  "torch_compile_ab": {
+   "code": "perf/torch-compile-guarded stacked on PR #36; SPYGLASS_COMPILE=1, GuardedCompile fallback, image tower only",
+   "environment": {
+    "provider": "modal",
+    "gpu": "NVIDIA L4",
+    "cpu": 8,
+    "model": "SAM 3 (official, bf16)"
+   },
+   "measured": "2026-12-14",
+   "metrics": {
+    "seconds_per_frame_eager": [
+     0.2989,
+     0.3417
+    ],
+    "seconds_per_frame_tower_compiled": [
+     0.2759,
+     0.3259
+    ],
+    "saving_ms_per_frame": [
+     23.0,
+     15.8
+    ],
+    "compile_warmup_extra_seconds": [
+     54.0,
+     73.8
+    ],
+    "breakeven_frames_per_process": "about 2400-4700 (extrapolated from two runs)",
+    "grounding_head_compile": "hard-fails under Dynamo: pin_memory on fake tensor in geometry encoder; guard fell back, head stays eager",
+    "equivalence": {
+     "detections": "120/120 both runs",
+     "min_mask_iou": 0.998985,
+     "max_score_diff": 0.0039,
+     "max_box_diff_px": 0.21
+    },
+    "cost_usd_estimate_two_runs": 0.093
+   },
+   "source": "results/2026-12-14-torch-compile-ab.json (+ -head-failure.json for the first run)",
+   "workload": "24 mirror/crop variants of COCO val2017 000000039769, 3 concepts, eager vs compiled rounds, same container/model, two runs",
+   "caveats": "Default OFF: a single 500-frame job loses to compile warmup; only a warm process serving thousands of frames wins. One source image; per-frame deltas vary between containers."
   }
  },
  "updated": "2026-12-14"

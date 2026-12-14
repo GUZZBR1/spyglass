@@ -1,0 +1,50 @@
+{
+  "operation": "torch_compile_ab",
+  "measured": "2026-12-14",
+  "code": "perf/torch-compile-guarded (SPYGLASS_COMPILE, GuardedCompile fallback)",
+  "environment": {
+    "provider": "modal",
+    "gpu": "NVIDIA L4",
+    "cpu": 8,
+    "model": "SAM 3 (official, bf16)",
+    "peak_vram_bytes": 5377035776
+  },
+  "workload": "24 variants (mirror/crop) of COCO val2017 000000039769, 3 concepts (cat, remote, couch), same container/model, eager rounds then compiled rounds",
+  "metrics": {
+    "load_seconds": 15.36,
+    "eager_round_seconds": [
+      7.21,
+      7.173
+    ],
+    "compile_warmup_round_seconds": 60.66,
+    "compiled_round_seconds": [
+      6.64,
+      6.621
+    ],
+    "seconds_per_frame_eager": 0.2989,
+    "seconds_per_frame_compiled": 0.2759,
+    "compile_status": {
+      "image_tower": {
+        "failed": false,
+        "failure": null
+      },
+      "grounding_head": {
+        "failed": true,
+        "failure": "TorchRuntimeError: Dynamo failed to run FX node with fake tensors: call_method pin_memory(*(FakeTensor(..., size=(4,)),), **{}): got AssertionError('NYI: aten._pin_memory.default')\n\nfrom user code:\n   File \"/usr/local/lib/python3.12/site-packages/sam3/model/sam3_image.py\", line 450, in forward_grounding\n    prompt, prompt_mask, backbone_out = self._encode_prompt(\n  File \"/usr/local/lib/python3.12/site-packages/sam3/model/sam3_image.py\", line 190, in _encode_prompt\n    geo_feats, geo_masks = self.geometry_encoder(\n  File \"/usr/local/lib/python3.12/site-packages/sam3/model/geometry_encoders.py\", line 795, in forward\n    boxes_embeds, boxes_mask = self._encode_boxes(\n  File \"/usr/local/lib/python3.12/site-packages/sam3/model/geometry_encoders.py\", line 649, in _encode_boxes\n    scale = scale.pin_memory().to(device=boxes_xyxy.device, non_blocking=True)\n\nSet TORCHDYNAMO_VERBOSE=1 for the internal stack trace (please do this especially if you're reporting a bug to PyTorch). For even more developer context, set TORCH_LOGS=\"+dynamo\"\n"
+      }
+    },
+    "equivalence": {
+      "detections_eager": 120,
+      "detections_compiled": 120,
+      "counts_equal_per_image": true,
+      "max_score_diff": 0.0039,
+      "max_box_diff_px": 0.21,
+      "min_mask_iou": 0.998985
+    },
+    "extrapolation_500_frames_2_concepts": "per-frame delta at 3 concepts scaled by inference share; compile warmup amortises over the job \u2014 see report, not a measurement",
+    "billed_seconds_estimate": 133.7,
+    "cost_usd_estimate": 0.042,
+    "cost_basis": "Modal list prices Dec 2026; excludes eager warmup round and image fetch (seconds), memory not included; estimate, not an invoice"
+  },
+  "caveats": "One source image and its variants: equivalence and per-frame timing on real detections, not a production workload. Compiled numerics may drift in last bits; equivalence is detection count + score/box drift + mask IoU, not bit equality."
+}

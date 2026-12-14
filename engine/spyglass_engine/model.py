@@ -1,6 +1,7 @@
 """SAM 3, official implementation, image concept segmentation. No training, no changes to the model."""
 
 import contextlib
+import os
 from collections import OrderedDict
 
 SAM3_COMMIT = "e5c4f025d249bee7882e25251e6c331f3830d101"
@@ -10,6 +11,41 @@ MAX_CACHED_CONCEPTS = 64
 CHECKPOINT_REPO = "facebook/sam3"
 CHECKPOINT_REVISION = "3c879f39826c281e95690f02c7821c4de09afae7"
 CHECKPOINT_FILE = "sam3.pt"
+
+
+def compile_enabled(env=None):
+    """SPYGLASS_COMPILE=1 opts in. Default off: compile is measured, not assumed."""
+    return (os.environ if env is None else env).get("SPYGLASS_COMPILE", "").strip().lower() in ("1", "true", "yes")
+
+
+class GuardedCompile:
+    """torch.compile with a fallback for its lazy failure mode.
+
+    torch.compile returns fine and the error surfaces on the first compiled
+    call, mid-job. This wrapper catches that first failure, retries the same
+    call eagerly, and stays eager for the rest of the process, remembering
+    why. A job never dies because an optimisation did.
+    """
+
+    def __init__(self, torch, fn, name):
+        self.name = name
+        self._fn = fn
+        self._compiled = torch.compile(fn)
+        self.failed = False
+        self.failure = None
+
+    def __call__(self, *args, **kwargs):
+        if self.failed:
+            return self._fn(*args, **kwargs)
+        try:
+            return self._compiled(*args, **kwargs)
+        except Exception as exc:  # lazy compile errors land here, not at wrap time
+            self.failed = True
+            self.failure = f"{type(exc).__name__}: {exc}"
+            return self._fn(*args, **kwargs)
+
+    def status(self):
+        return {"failed": self.failed, "failure": self.failure}
 
 
 def _cpu_only():
@@ -55,14 +91,29 @@ class Sam3:
         with self._placement():
             model = build_sam3_image_model(checkpoint_path=checkpoint, load_from_HF=False, device=self.device)
             self.processor = Sam3Processor(model, device=self.device, confidence_threshold=threshold)
-        # The two calls that dominate a frame, bound once.
+        # The two calls that dominate a frame, bound once. Profiled 2026-12-14
+        # (benchmarks/results/2026-12-14-annotate-e2e-prefetch-ab.json): image
+        # tower 57% of inference, grounding head 41% at 2 concepts. Only the
+        # tower compiles: the head's geometry encoder calls pin_memory on a
+        # fake tensor under Dynamo and hard-fails (measured 2026-12-14,
+        # benchmarks/results/2026-12-14-torch-compile-ab.json) — the guard
+        # caught it and fell back, but paying the failed attempt per process
+        # is waste, so the head stays eager.
         self._encode_image = model.backbone.forward_image
         self._forward_grounding = model.forward_grounding
+        self._compile_wrappers = {}
+        if compile_enabled() and self.device == "cuda":
+            self._encode_image = GuardedCompile(torch, self._encode_image, "image_tower")
+            self._compile_wrappers = {"image_tower": self._encode_image}
         self._language = OrderedDict()
         self._dummy_prompt = None
         self.info = {"model": "SAM 3", "code_commit": SAM3_COMMIT, "checkpoint": f"{CHECKPOINT_REPO}/{CHECKPOINT_FILE}",
                      "checkpoint_revision": CHECKPOINT_REVISION, "device": self.device, "precision": "bfloat16",
-                     "score_threshold": threshold}
+                     "score_threshold": threshold, "torch_compile": bool(self._compile_wrappers)}
+
+    def compile_status(self):
+        """Per-stage compile state, so a silent fallback is visible in reports."""
+        return {name: wrapper.status() for name, wrapper in self._compile_wrappers.items()}
 
     def _placement(self):
         return _cpu_only() if self.device == "cpu" else contextlib.nullcontext()
