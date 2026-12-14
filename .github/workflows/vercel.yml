@@ -3,15 +3,15 @@ name: Deploy site to Vercel
 # a cancelled ignoreCommand build still spends Hobby deployment quota, so
 # the site-path decision happens here, before any deployment exists.
 #
-# Trigger is push only, on every branch: that covers PR branches and
-# branches without a PR with a single event, so a branch update can never
-# spend quota twice (push + pull_request). No paths filter: GitHub compares
-# PR paths three-dot against the base, which redeploys previews on API-only
-# pushes and misses reverts of site changes. Instead the triage job diffs
-# site paths against the last deployment of this branch.
+# Trigger is push to main only, plus manual dispatch: branch previews were
+# burning the Hobby deployment quota and starving production deploys, so a
+# preview is now an explicit workflow_dispatch on that branch. No paths
+# filter: GitHub compares PR paths three-dot against the base, which
+# redeploys on API-only pushes and misses reverts of site changes. Instead
+# the triage job diffs site paths against the last deployment of this branch.
 on:
   push:
-    branches: ["**"]
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
