@@ -1,0 +1,46 @@
+{
+  "operation": "torch_compile_ab",
+  "measured": "2026-12-14",
+  "code": "perf/torch-compile-guarded (SPYGLASS_COMPILE, GuardedCompile fallback)",
+  "environment": {
+    "provider": "modal",
+    "gpu": "NVIDIA L4",
+    "cpu": 8,
+    "model": "SAM 3 (official, bf16)",
+    "peak_vram_bytes": 5377035776
+  },
+  "workload": "24 variants (mirror/crop) of COCO val2017 000000039769, 3 concepts (cat, remote, couch), same container/model, eager rounds then compiled rounds",
+  "metrics": {
+    "load_seconds": 21.58,
+    "eager_round_seconds": [
+      8.201,
+      8.221
+    ],
+    "compile_warmup_round_seconds": 81.674,
+    "compiled_round_seconds": [
+      7.843,
+      7.821
+    ],
+    "seconds_per_frame_eager": 0.3417,
+    "seconds_per_frame_compiled": 0.3259,
+    "compile_status": {
+      "image_tower": {
+        "failed": false,
+        "failure": null
+      }
+    },
+    "equivalence": {
+      "detections_eager": 120,
+      "detections_compiled": 120,
+      "counts_equal_per_image": true,
+      "max_score_diff": 0.0039,
+      "max_box_diff_px": 0.21,
+      "min_mask_iou": 0.998985
+    },
+    "extrapolation_500_frames_2_concepts": "per-frame delta at 3 concepts scaled by inference share; compile warmup amortises over the job \u2014 see report, not a measurement",
+    "billed_seconds_estimate": 165.3,
+    "cost_usd_estimate": 0.051,
+    "cost_basis": "Modal list prices Dec 2026; excludes eager warmup round and image fetch (seconds), memory not included; estimate, not an invoice"
+  },
+  "caveats": "One source image and its variants: equivalence and per-frame timing on real detections, not a production workload. Compiled numerics may drift in last bits; equivalence is detection count + score/box drift + mask IoU, not bit equality."
+}

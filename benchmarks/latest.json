@@ -312,6 +312,434 @@
    },
    "caveats": "Median of 3 runs, 8 s window each. mobile_390_emulated_cpu4x is emulation (390x844, touch, DPR 3, CPU throttled 4x), not a real device: none was available. Software rendering; not a GPU browser.",
    "source": "results/2026-12-14-invite-scene.json"
+  },
+  "torch_compile_ab": {
+   "code": "perf/torch-compile-guarded stacked on PR #36; SPYGLASS_COMPILE=1, GuardedCompile fallback, image tower only",
+   "environment": {
+    "provider": "modal",
+    "gpu": "NVIDIA L4",
+    "cpu": 8,
+    "model": "SAM 3 (official, bf16)"
+   },
+   "measured": "2026-12-14",
+   "metrics": {
+    "seconds_per_frame_eager": [
+     0.2989,
+     0.3417
+    ],
+    "seconds_per_frame_tower_compiled": [
+     0.2759,
+     0.3259
+    ],
+    "saving_ms_per_frame": [
+     23.0,
+     15.8
+    ],
+    "compile_warmup_extra_seconds": [
+     54.0,
+     73.8
+    ],
+    "breakeven_frames_per_process": "about 2400-4700 (extrapolated from two runs)",
+    "grounding_head_compile": "hard-fails under Dynamo: pin_memory on fake tensor in geometry encoder; guard fell back, head stays eager",
+    "equivalence": {
+     "detections": "120/120 both runs",
+     "min_mask_iou": 0.998985,
+     "max_score_diff": 0.0039,
+     "max_box_diff_px": 0.21
+    },
+    "cost_usd_estimate_two_runs": 0.093
+   },
+   "source": "results/2026-12-14-torch-compile-ab.json (+ -head-failure.json for the first run)",
+   "workload": "24 mirror/crop variants of COCO val2017 000000039769, 3 concepts, eager vs compiled rounds, same container/model, two runs",
+   "caveats": "Default OFF: a single 500-frame job loses to compile warmup; only a warm process serving thousands of frames wins. One source image; per-frame deltas vary between containers."
+  },
+  "concept_batch_ab": {
+   "code": "PR #38 perf/concept-batch, stacked on PR #36; adaptive by default prepared (serial 1-2 concepts, batched >=3; SPYGLASS_CONCEPT_BATCH=0 kill switch, =1 forces batched) pending Lucas merge/deploy",
+   "environment": {
+    "provider": "modal",
+    "gpu": "NVIDIA L4",
+    "cpu": 8,
+    "model": "SAM 3 (official, bf16)"
+   },
+   "measured": "2026-12-14",
+   "metrics": {
+    "load_seconds": 21.06,
+    "mean_ms_per_frame": {
+     "2_concepts": {
+      "serial": 281.8,
+      "batched": 289.6,
+      "speedup": 0.973
+     },
+     "5_concepts": {
+      "serial": 471.4,
+      "batched": 376.1,
+      "speedup": 1.253
+     },
+     "10_concepts": {
+      "serial": 780.5,
+      "batched": 540.2,
+      "batched_chunk5": 588.6,
+      "speedup": 1.445,
+      "speedup_chunk5": 1.326
+     }
+    },
+    "peak_vram_gb": {
+     "serial": 4.77,
+     "batched_2": 5.04,
+     "batched_5": 5.99,
+     "batched_10": 7.56,
+     "batched_chunk5_at_10": 5.99
+    },
+    "mask_postprocess_ms_per_frame_at_10": {
+     "serial": 9.8,
+     "batched": 9.5,
+     "batched_chunk5": 9.7
+    },
+    "cost_usd_per_1000_frames_estimate": {
+     "10_concepts_serial": 0.2426,
+     "10_concepts_batched": 0.1679,
+     "5_concepts_serial": 0.1465,
+     "5_concepts_batched": 0.1169,
+     "2_concepts_serial": 0.0876,
+     "2_concepts_batched": 0.09
+    },
+    "gate_declared_before_running": {
+     "counts_equal": true,
+     "max_score_diff": 0.01,
+     "min_mask_iou": 0.99
+    },
+    "gate_passed": {
+     "2_concepts": true,
+     "5_concepts": false,
+     "10_concepts": false,
+     "10_concepts_chunk5": false
+    },
+    "threshold_flips": {
+     "2_concepts": "0/4800 queries",
+     "5_concepts": "3/12000",
+     "10_concepts": "4/24000",
+     "10_concepts_chunk5": "6/24000"
+    },
+    "score_diff_p95": {
+     "2_concepts": 0.000916,
+     "5_concepts": 0.001587,
+     "10_concepts": 0.00293
+    },
+    "cost_usd_estimate": 0.095,
+    "cost_basis": "Modal list prices Dec 2026: L4 USD 0.000206/s plus 8 CPU cores at USD 0.0000131/core/s over 305.5 billed seconds (load+fetch+timed rounds+score capture+30 s scaledown, warmup excluded); memory not included; estimate, not an invoice",
+    "round2": {
+     "speedup_reconfirmed_one_round_30_frames": {
+      "3_concepts": 1.085,
+      "4_concepts": 1.187,
+      "5_concepts": 1.262,
+      "10_concepts": 1.458
+     },
+     "mean_ms_per_frame": {
+      "3_concepts": {
+       "serial": 342.1,
+       "batched": 315.2
+      },
+      "4_concepts": {
+       "serial": 408.5,
+       "batched": 344.1
+      },
+      "5_concepts": {
+       "serial": 474.4,
+       "batched": 375.8
+      },
+      "10_concepts": {
+       "serial": 775.6,
+       "batched": 531.9
+      }
+     },
+     "gate2_declared_before_running": {
+      "max_unmatched_rate": 0.005,
+      "min_matched_mask_iou": 0.99,
+      "max_matched_score_diff": 0.01,
+      "max_flips_per_10k_queries": 5.0,
+      "fp32_max_score_diff": 0.01
+     },
+     "gate2_passed": {
+      "5_concepts": false,
+      "10_concepts": false
+     },
+     "h1_class_iou_matching": {
+      "5_concepts": {
+       "matched_pairs": 262,
+       "unmatched_serial": 1,
+       "unmatched_batched": 0,
+       "unmatched_rate": 0.003802,
+       "matched_min_mask_iou": 0.974359,
+       "matched_mean_mask_iou": 0.999173,
+       "matched_max_score_diff": 0.0195,
+       "flips_per_10k_queries": 2.5
+      },
+      "10_concepts": {
+       "matched_pairs": 404,
+       "unmatched_serial": 0,
+       "unmatched_batched": 2,
+       "unmatched_rate": 0.00495,
+       "matched_min_mask_iou": 0.972222,
+       "matched_mean_mask_iou": 0.998912,
+       "matched_max_score_diff": 0.0117,
+       "flips_per_10k_queries": 1.667
+      }
+     },
+     "h2_fp32": "NOT MEASURED: three attempts failed on SAM 3 hardcoded bf16 (ViT backbone autocast; geometry_encoder.img_pre_norm weight stays bf16 through float() and manual tensor casts). Head-only fp32 isolation also blocked at geometry encoder. No fp32 verdict.",
+     "h3_activation_diff_dense_n10": {
+      "geometry_encoder_relative_max": 0.0046,
+      "presence_head_relative_max": 0.0154,
+      "dot_prod_scoring_max_abs_diff_logit": 2.76367188,
+      "dot_prod_scoring_mean_abs_diff_logit": 0.03059399,
+      "pred_logits_max_abs_diff": 2.73242188,
+      "pred_logits_mean_abs_diff": 0.05354099,
+      "reading": "early stages diverge at bf16-noise scale (relative <=0.5%); amplification appears at dot-product scoring, consistent with bf16 accumulation over unstable queries, not structural cross-concept contamination; segmentation head and transformer encoder activations were unsliceable/sampled and not compared"
+     },
+     "cost_usd_estimate_round2_total": 0.126,
+     "cost_basis_round2": "four sessions (full 192.6s + focus 59.3s + focus2 64.9s + focus3 91.6s billed estimate) x USD 0.0003108/s Modal list Dec 2026; estimate, not invoice; authorised ~0.10, front ceiling 0.155 not exceeded"
+    },
+    "round3_fp32_selective": {
+     "scope": "6 dense scenes, 10 concepts, serial/batched x bf16/selective-fp32-scoring, one L4 session",
+     "criterion_declared_before_running": {
+      "resolves_max_score_diff": 0.01,
+      "resolves_max_flips": 0,
+      "partial_shrink_factor": 10.0,
+      "rigid_cap_usd": 0.03
+     },
+     "verdict": "no: selective fp32 scoring does not resolve or shrink the divergence",
+     "per_query_vs_serial_bf16": {
+      "batched_bf16": {
+       "score_diff_mean": 0.001468,
+       "score_diff_p95": 0.005615,
+       "score_diff_max": 0.487793,
+       "threshold_flips": "4/12000"
+      },
+      "batched_selective_fp32": {
+       "score_diff_mean": 0.0015,
+       "score_diff_p95": 0.005485,
+       "score_diff_max": 0.48888,
+       "threshold_flips": "6/12000"
+      },
+      "serial_selective_fp32": {
+       "score_diff_mean": 0.00015,
+       "score_diff_p95": 0.000679,
+       "score_diff_max": 0.004326,
+       "threshold_flips": "3/12000"
+      }
+     },
+     "per_query_selective_serial_vs_batched": {
+      "score_diff_max": 0.488609,
+      "threshold_flips": "3/12000"
+     },
+     "matched_class_iou_batched_selective_vs_serial": {
+      "matched_pairs": 284,
+      "unmatched_batched": 4,
+      "matched_min_mask_iou": 0.972222,
+      "matched_mean_mask_iou": 0.998496,
+      "matched_max_score_diff": 0.0126
+     },
+     "mean_ms_per_frame_dense_n10": {
+      "serial_bf16": 822.2,
+      "batched_bf16": 553.0,
+      "batched_selective_fp32": 553.1,
+      "serial_selective_fp32": 807.8,
+      "sample_frames_batched_arms": 12,
+      "sample_frames_serial_arms": 6
+     },
+     "reading": "scoring inputs already arrive fp32 and selective fp32 changes serial scores by at most 0.0043, yet selective serial-vs-batched still diverges 0.489: the batched divergence is already present in the scoring inputs (upstream of dot-product scoring), which faithfully amplifies it. Selective fp32 costs no measurable latency (553.1 vs 553.0 ms) but buys no equivalence. Gate2 stays failed; default stays off. Next diagnostic would be fp32 head with bench LayerNorm patch (designed, not run: did not fit the rigid cap with slack) or the ground-truth quality gate (benchmarks/concept-batch-gt-gate.md, designed, awaiting approval).",
+     "cost_usd_estimate": 0.0258,
+     "cost_basis": "83.1 billed seconds (load 20.89 + fetch 6.68 + compute 25.49 + 30 s scaledown) x US$ 0.0003108/s Modal list Dec 2026; rigid cap US$ 0.03 / 96.5 billed seconds respected; memory not included; estimate, not an invoice"
+    },
+    "gt_quality_gate": {
+     "scope": "50 quality-benchmark images (seed 42, 342 GT) + 6 densest separate (320 prompted GT); serial bf16 vs adaptive batched bf16 (serial <3 concepts, batched >=3); one L4 session; preliminary gate, not proof of non-inferiority",
+     "margins_declared_before_running": {
+      "max_precision_drop_pp": 0.5,
+      "max_recall_drop_pp": 0.5,
+      "max_mean_iou_drop": 0.002,
+      "max_review_minutes_increase_pct": 1.0,
+      "max_dense_precision_drop_pp": 1.0,
+      "max_dense_recall_drop_pp": 1.0,
+      "rigid_cap_usd": 0.04
+     },
+     "passed": true,
+     "sample50": {
+      "serial": {
+       "tp": 264,
+       "fp": 132,
+       "fn": 78,
+       "precision": 0.6667,
+       "recall": 0.7719,
+       "mean_iou_matched": 0.8235,
+       "review_minutes_per_1000_images": 1000.0,
+       "mean_ms_per_frame": 386.2
+      },
+      "batched_adaptive": {
+       "tp": 264,
+       "fp": 133,
+       "fn": 78,
+       "precision": 0.665,
+       "recall": 0.7719,
+       "mean_iou_matched": 0.8235,
+       "review_minutes_per_1000_images": 1001.67,
+       "mean_ms_per_frame": 320.9
+      },
+      "diff": {
+       "precision_delta_pp": -0.17,
+       "recall_delta_pp": 0.0,
+       "mean_iou_delta": 0.0,
+       "review_minutes_delta_pct": 0.167
+      }
+     },
+     "dense6": {
+      "serial": {
+       "tp": 204,
+       "fp": 306,
+       "fn": 116,
+       "precision": 0.4,
+       "recall": 0.6375,
+       "mean_iou_matched": 0.8119,
+       "mean_ms_per_frame": 757.2
+      },
+      "batched_adaptive": {
+       "tp": 205,
+       "fp": 305,
+       "fn": 115,
+       "precision": 0.402,
+       "recall": 0.6406,
+       "mean_iou_matched": 0.8121,
+       "mean_ms_per_frame": 511.7
+      },
+      "diff": {
+       "precision_delta_pp": 0.2,
+       "recall_delta_pp": 0.31,
+       "mean_iou_delta": 0.0002,
+       "review_minutes_delta_pct": -0.699
+      }
+     },
+     "bootstrap_paired_per_image_sample50_ci95": {
+      "precision_delta_pp": [
+       -0.6,
+       0.0
+      ],
+      "recall_delta_pp": [
+       0.0,
+       0.0
+      ],
+      "mean_iou_delta": [
+       0.0,
+       0.0
+      ],
+      "review_minutes_delta_pct": [
+       0.0,
+       0.556
+      ]
+     },
+     "divergences_total": 3,
+     "reading": "Preliminary GT gate PASSED on every margin: sample identical TP/FN, +1 FP (image 76547 dining table score 0.5039); dense subset slightly better batched (+1 TP chair IoU 0.8695, -1 FP). Serial arm exactly reproduces the 2026-12-13 quality benchmark (264/132/78). Bootstrap CI for precision reaches -0.6 pp, past the -0.5 margin: point pass at this sample size, not statistical proof. Equivalence gate2 stays failed; default stays off pending a larger independent validation before enabling.",
+     "cost_usd_estimate": 0.0306,
+     "cost_basis": "98.4 billed seconds (load 20.47 + fetch 1.63 + compute 46.26 + 30 s scaledown) x US$ 0.0003108/s Modal list Dec 2026; rigid cap US$ 0.04 / 128.7 billed seconds respected; memory not included; estimate, not an invoice"
+    },
+    "gt_validation300": {
+     "scope": "300 COCO val2017 images seed 20261214 excluding preliminary 50 (seed 42) + dense 6; 871 prompts, 2144 prompted GT; dense subset inside sample >=20 prompted GT (21 images, 526 GT); serial bf16 vs adaptive batched bf16; one L4 session",
+     "margins_declared_before_running": {
+      "max_precision_drop_pp": 0.5,
+      "max_recall_drop_pp": 0.5,
+      "max_mean_iou_drop": 0.002,
+      "max_review_minutes_increase_pct": 1.0,
+      "max_dense_precision_drop_pp": 1.0,
+      "max_dense_recall_drop_pp": 1.0,
+      "rigid_cap_usd": 0.1
+     },
+     "passed": true,
+     "validation300": {
+      "serial": {
+       "tp": 1582,
+       "fp": 815,
+       "fn": 562,
+       "precision": 0.66,
+       "recall": 0.7379,
+       "mean_iou_matched": 0.8273,
+       "review_minutes_per_1000_images": 1163.06,
+       "mean_ms_per_frame": 352.5,
+       "cost_usd_per_1000_frames_estimate": 0.1096
+      },
+      "batched_adaptive": {
+       "tp": 1581,
+       "fp": 814,
+       "fn": 563,
+       "precision": 0.6601,
+       "recall": 0.7374,
+       "mean_iou_matched": 0.8273,
+       "review_minutes_per_1000_images": 1164.44,
+       "mean_ms_per_frame": 316.0,
+       "cost_usd_per_1000_frames_estimate": 0.0982
+      },
+      "diff": {
+       "precision_delta_pp": 0.01,
+       "recall_delta_pp": -0.05,
+       "mean_iou_delta": 0.0,
+       "review_minutes_delta_pct": 0.119
+      }
+     },
+     "dense_subset": {
+      "serial": {
+       "tp": 334,
+       "fp": 245,
+       "fn": 192,
+       "precision": 0.5769,
+       "recall": 0.635,
+       "mean_iou_matched": 0.8034,
+       "mean_ms_per_frame": 567.0
+      },
+      "batched_adaptive": {
+       "tp": 334,
+       "fp": 245,
+       "fn": 192,
+       "precision": 0.5769,
+       "recall": 0.635,
+       "mean_iou_matched": 0.8035,
+       "mean_ms_per_frame": 432.6
+      },
+      "diff": {
+       "precision_delta_pp": 0.0,
+       "recall_delta_pp": 0.0,
+       "mean_iou_delta": 0.0001,
+       "review_minutes_delta_pct": 0.0
+      }
+     },
+     "bootstrap_paired_per_image_ci95": {
+      "precision_delta_pp": [
+       -0.04,
+       0.09
+      ],
+      "recall_delta_pp": [
+       -0.15,
+       0.0
+      ],
+      "mean_iou_delta": [
+       0.0,
+       0.0
+      ],
+      "review_minutes_delta_pct": [
+       -0.067,
+       0.462
+      ]
+     },
+     "by_concept_count_band_speedup": {
+      "1-2": 1.002,
+      "3-4": 1.124,
+      "5-10": 1.333
+     },
+     "divergences_total": 6,
+     "reading": "Independent validation PASSED every pre-declared margin with bootstrap CIs inside the margins: -1 TP, -1 FP net over 300 images; dense subset identical counts, 1.31x faster. Equivalence gate2 stays failed and recorded as failed; this judges GT quality, not numeric identity. Adaptive-by-default prepared in PR #38 (kill switch SPYGLASS_CONCEPT_BATCH=0); merge/deploy are Lucas's call. 10-concept API cap unchanged.",
+     "cost_usd_estimate": 0.0803,
+     "cost_basis": "258.2 billed seconds (load 21.29 + fetch 1.78 + compute 205.18 + 30 s scaledown) x US$ 0.0003108/s Modal list Dec 2026; rigid cap US$ 0.10 / 321.8 billed seconds respected; memory not included; estimate, not an invoice"
+    }
+   },
+   "source": "results/2026-12-14-concept-batch-ab.json + results/2026-12-14-concept-batch-ab-round2.json (+ round2-focus/focus2/focus3 for H2/H3 attempts) + results/2026-12-14-concept-batch-fp32-selective.json + results/2026-12-14-concept-batch-gt-gate.json + results/2026-12-14-concept-batch-gt-validation300.json",
+   "workload": "24 variants of COCO val2017 000000039769 plus 6 densest val2017 images, 2/5/10 concepts, serial vs one grounding pass (chunk=5 arm at 10), two rounds, 60 frames/arm, one container",
+   "caveats": "Round 1 gate FAILED at 5/10 concepts. Round 2 with class+IoU matching: fake IoU-0 pairs gone, unmatched rate and flips pass gate2, but matched min mask IoU (0.972-0.974 < 0.99) and matched max score diff (0.0117-0.0195 > 0.01) still fail at 5/10 \u2014 gate2 FAILED, default stays off. Speedup reconfirmed and extended: 0.97x at 2 (round 1), 1.085x at 3, 1.187x at 4, 1.26x at 5, 1.46x at 10. H2 fp32 not measured (SAM 3 hardcoded bf16 blocks it); H3 localises amplification to dot-product scoring. 20-concept projection ~880 ms/frame is 12.8% ABOVE 10-concept serial 780 ms (round-1 report had the comparison sign wrong): double the concepts for +12.8% time, projection not measurement. Round 3 (selective fp32 dot-product scoring, rigid US$ 0.03 cap, spent US$ 0.0258 estimated): verdict \"no\" against the pre-declared criterion \u2014 max per-query diff 0.4889 vs 0.4878 bf16, flips 6/12000; divergence is upstream of scoring. Default stays off. GT quality gate (preliminary, rigid US$ 0.04 cap, spent US$ 0.0306 estimated): PASSED every pre-declared margin on sample50 + dense6; bootstrap precision CI still crosses the margin, so larger independent validation required before enabling by default. Independent 300-image GT validation (rigid US$ 0.10 cap, spent US$ 0.0803 estimated): PASSED every margin, bootstrap CIs inside margins (precision [-0.04,0.09] pp, recall [-0.15,0] pp); dense subset identical TP/FP/FN at 1.31x. Adaptive-by-default prepared, merge/deploy pending Lucas.",
+   "review_fix_caveat_2026_12_14": "Gate metrics were rounded before differencing (could approve a 0.5057pp precision drop as -0.500); recorded GT margins were wide (300 imgs: precision +0.01pp, recall -0.05pp) so verdicts are unaffected. Code now keeps full precision until presentation; rigid budget cap enforced by local image prep over HTTPS, preflight refusal, external deadline cancel and in-container watchdog at worst-case rate incl. 16 GiB memory limit; COCO annotations/images fetch over HTTPS only."
   }
  },
  "updated": "2026-12-14"

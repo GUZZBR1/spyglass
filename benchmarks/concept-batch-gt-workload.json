@@ -1,0 +1,1049 @@
+{
+ "dataset": "COCO val2017",
+ "sample": "50 images, random.Random(42) over images with >=1 non-crowd polygon instance (benchmarks/quality.py)",
+ "dense": "6 densest val2017 images by instance annotation count (round-1 criterion), reported separately",
+ "prompt_cap": 10,
+ "prompt_selection": "GT categories present, capped at 10 by GT instance count desc, name tie-break; only prompted-category GT instances scored",
+ "items": [
+  {
+   "id": 108864,
+   "url": "http://images.cocodataset.org/val2017/000000108864.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "elephant"
+   ],
+   "concepts_present": [
+    "elephant"
+   ],
+   "gt_instances_total": 2,
+   "gt_instances_prompted": 2
+  },
+  {
+   "id": 21167,
+   "url": "http://images.cocodataset.org/val2017/000000021167.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "person",
+    "tie",
+    "wine glass"
+   ],
+   "concepts_present": [
+    "person",
+    "tie",
+    "wine glass"
+   ],
+   "gt_instances_total": 4,
+   "gt_instances_prompted": 4
+  },
+  {
+   "id": 262587,
+   "url": "http://images.cocodataset.org/val2017/000000262587.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "person",
+    "surfboard"
+   ],
+   "concepts_present": [
+    "person",
+    "surfboard"
+   ],
+   "gt_instances_total": 2,
+   "gt_instances_prompted": 2
+  },
+  {
+   "id": 231747,
+   "url": "http://images.cocodataset.org/val2017/000000231747.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "baseball bat",
+    "baseball glove",
+    "person",
+    "sports ball"
+   ],
+   "concepts_present": [
+    "baseball bat",
+    "baseball glove",
+    "person",
+    "sports ball"
+   ],
+   "gt_instances_total": 15,
+   "gt_instances_prompted": 15
+  },
+  {
+   "id": 212072,
+   "url": "http://images.cocodataset.org/val2017/000000212072.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "stop sign"
+   ],
+   "concepts_present": [
+    "stop sign"
+   ],
+   "gt_instances_total": 1,
+   "gt_instances_prompted": 1
+  },
+  {
+   "id": 135673,
+   "url": "http://images.cocodataset.org/val2017/000000135673.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "airplane"
+   ],
+   "concepts_present": [
+    "airplane"
+   ],
+   "gt_instances_total": 2,
+   "gt_instances_prompted": 2
+  },
+  {
+   "id": 99053,
+   "url": "http://images.cocodataset.org/val2017/000000099053.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "bowl",
+    "broccoli",
+    "dining table",
+    "fork"
+   ],
+   "concepts_present": [
+    "bowl",
+    "broccoli",
+    "dining table",
+    "fork"
+   ],
+   "gt_instances_total": 8,
+   "gt_instances_prompted": 8
+  },
+  {
+   "id": 522713,
+   "url": "http://images.cocodataset.org/val2017/000000522713.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "bench",
+    "boat",
+    "person"
+   ],
+   "concepts_present": [
+    "bench",
+    "boat",
+    "person"
+   ],
+   "gt_instances_total": 13,
+   "gt_instances_prompted": 13
+  },
+  {
+   "id": 84362,
+   "url": "http://images.cocodataset.org/val2017/000000084362.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "cat",
+    "chair",
+    "couch",
+    "person",
+    "remote",
+    "truck",
+    "tv"
+   ],
+   "concepts_present": [
+    "cat",
+    "chair",
+    "couch",
+    "person",
+    "remote",
+    "truck",
+    "tv"
+   ],
+   "gt_instances_total": 8,
+   "gt_instances_prompted": 8
+  },
+  {
+   "id": 568584,
+   "url": "http://images.cocodataset.org/val2017/000000568584.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "chair",
+    "clock",
+    "couch",
+    "person"
+   ],
+   "concepts_present": [
+    "chair",
+    "clock",
+    "couch",
+    "person"
+   ],
+   "gt_instances_total": 4,
+   "gt_instances_prompted": 4
+  },
+  {
+   "id": 404484,
+   "url": "http://images.cocodataset.org/val2017/000000404484.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "dog",
+    "person",
+    "potted plant",
+    "teddy bear",
+    "tv"
+   ],
+   "concepts_present": [
+    "dog",
+    "person",
+    "potted plant",
+    "teddy bear",
+    "tv"
+   ],
+   "gt_instances_total": 5,
+   "gt_instances_prompted": 5
+  },
+  {
+   "id": 27696,
+   "url": "http://images.cocodataset.org/val2017/000000027696.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "fork",
+    "knife",
+    "person",
+    "pizza"
+   ],
+   "concepts_present": [
+    "fork",
+    "knife",
+    "person",
+    "pizza"
+   ],
+   "gt_instances_total": 4,
+   "gt_instances_prompted": 4
+  },
+  {
+   "id": 25228,
+   "url": "http://images.cocodataset.org/val2017/000000025228.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "person",
+    "surfboard"
+   ],
+   "concepts_present": [
+    "person",
+    "surfboard"
+   ],
+   "gt_instances_total": 2,
+   "gt_instances_prompted": 2
+  },
+  {
+   "id": 90062,
+   "url": "http://images.cocodataset.org/val2017/000000090062.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "cow"
+   ],
+   "concepts_present": [
+    "cow"
+   ],
+   "gt_instances_total": 1,
+   "gt_instances_prompted": 1
+  },
+  {
+   "id": 207306,
+   "url": "http://images.cocodataset.org/val2017/000000207306.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "person",
+    "teddy bear"
+   ],
+   "concepts_present": [
+    "person",
+    "teddy bear"
+   ],
+   "gt_instances_total": 2,
+   "gt_instances_prompted": 2
+  },
+  {
+   "id": 221693,
+   "url": "http://images.cocodataset.org/val2017/000000221693.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "dog",
+    "frisbee"
+   ],
+   "concepts_present": [
+    "dog",
+    "frisbee"
+   ],
+   "gt_instances_total": 2,
+   "gt_instances_prompted": 2
+  },
+  {
+   "id": 482477,
+   "url": "http://images.cocodataset.org/val2017/000000482477.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "bird"
+   ],
+   "concepts_present": [
+    "bird"
+   ],
+   "gt_instances_total": 1,
+   "gt_instances_prompted": 1
+  },
+  {
+   "id": 579321,
+   "url": "http://images.cocodataset.org/val2017/000000579321.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "dog",
+    "person"
+   ],
+   "concepts_present": [
+    "dog",
+    "person"
+   ],
+   "gt_instances_total": 2,
+   "gt_instances_prompted": 2
+  },
+  {
+   "id": 22705,
+   "url": "http://images.cocodataset.org/val2017/000000022705.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "bottle",
+    "bowl",
+    "person",
+    "refrigerator",
+    "wine glass"
+   ],
+   "concepts_present": [
+    "bottle",
+    "bowl",
+    "person",
+    "refrigerator",
+    "wine glass"
+   ],
+   "gt_instances_total": 5,
+   "gt_instances_prompted": 5
+  },
+  {
+   "id": 539143,
+   "url": "http://images.cocodataset.org/val2017/000000539143.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "train"
+   ],
+   "concepts_present": [
+    "train"
+   ],
+   "gt_instances_total": 1,
+   "gt_instances_prompted": 1
+  },
+  {
+   "id": 187362,
+   "url": "http://images.cocodataset.org/val2017/000000187362.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "person",
+    "surfboard"
+   ],
+   "concepts_present": [
+    "person",
+    "surfboard"
+   ],
+   "gt_instances_total": 2,
+   "gt_instances_prompted": 2
+  },
+  {
+   "id": 522156,
+   "url": "http://images.cocodataset.org/val2017/000000522156.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "pizza"
+   ],
+   "concepts_present": [
+    "pizza"
+   ],
+   "gt_instances_total": 1,
+   "gt_instances_prompted": 1
+  },
+  {
+   "id": 402346,
+   "url": "http://images.cocodataset.org/val2017/000000402346.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "bowl",
+    "vase"
+   ],
+   "concepts_present": [
+    "bowl",
+    "vase"
+   ],
+   "gt_instances_total": 3,
+   "gt_instances_prompted": 3
+  },
+  {
+   "id": 209753,
+   "url": "http://images.cocodataset.org/val2017/000000209753.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "cell phone",
+    "person",
+    "tv"
+   ],
+   "concepts_present": [
+    "cell phone",
+    "person",
+    "tv"
+   ],
+   "gt_instances_total": 3,
+   "gt_instances_prompted": 3
+  },
+  {
+   "id": 430871,
+   "url": "http://images.cocodataset.org/val2017/000000430871.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "parking meter",
+    "traffic light"
+   ],
+   "concepts_present": [
+    "parking meter",
+    "traffic light"
+   ],
+   "gt_instances_total": 2,
+   "gt_instances_prompted": 2
+  },
+  {
+   "id": 567640,
+   "url": "http://images.cocodataset.org/val2017/000000567640.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "car",
+    "person",
+    "sports ball",
+    "truck"
+   ],
+   "concepts_present": [
+    "car",
+    "person",
+    "sports ball",
+    "truck"
+   ],
+   "gt_instances_total": 11,
+   "gt_instances_prompted": 11
+  },
+  {
+   "id": 265816,
+   "url": "http://images.cocodataset.org/val2017/000000265816.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "horse",
+    "person",
+    "potted plant"
+   ],
+   "concepts_present": [
+    "horse",
+    "person",
+    "potted plant"
+   ],
+   "gt_instances_total": 5,
+   "gt_instances_prompted": 5
+  },
+  {
+   "id": 5529,
+   "url": "http://images.cocodataset.org/val2017/000000005529.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "person",
+    "skis"
+   ],
+   "concepts_present": [
+    "person",
+    "skis"
+   ],
+   "gt_instances_total": 2,
+   "gt_instances_prompted": 2
+  },
+  {
+   "id": 154718,
+   "url": "http://images.cocodataset.org/val2017/000000154718.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "person",
+    "toilet"
+   ],
+   "concepts_present": [
+    "person",
+    "toilet"
+   ],
+   "gt_instances_total": 2,
+   "gt_instances_prompted": 2
+  },
+  {
+   "id": 404922,
+   "url": "http://images.cocodataset.org/val2017/000000404922.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "person",
+    "tennis racket"
+   ],
+   "concepts_present": [
+    "person",
+    "tennis racket"
+   ],
+   "gt_instances_total": 5,
+   "gt_instances_prompted": 5
+  },
+  {
+   "id": 325838,
+   "url": "http://images.cocodataset.org/val2017/000000325838.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "cell phone",
+    "chair",
+    "keyboard",
+    "laptop",
+    "mouse",
+    "person"
+   ],
+   "concepts_present": [
+    "cell phone",
+    "chair",
+    "keyboard",
+    "laptop",
+    "mouse",
+    "person"
+   ],
+   "gt_instances_total": 18,
+   "gt_instances_prompted": 18
+  },
+  {
+   "id": 265518,
+   "url": "http://images.cocodataset.org/val2017/000000265518.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "broccoli",
+    "cup",
+    "fork",
+    "sandwich"
+   ],
+   "concepts_present": [
+    "broccoli",
+    "cup",
+    "fork",
+    "sandwich"
+   ],
+   "gt_instances_total": 5,
+   "gt_instances_prompted": 5
+  },
+  {
+   "id": 151820,
+   "url": "http://images.cocodataset.org/val2017/000000151820.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "bottle",
+    "chair",
+    "cup",
+    "dining table",
+    "handbag",
+    "person",
+    "spoon",
+    "wine glass"
+   ],
+   "concepts_present": [
+    "bottle",
+    "chair",
+    "cup",
+    "dining table",
+    "handbag",
+    "person",
+    "spoon",
+    "wine glass"
+   ],
+   "gt_instances_total": 26,
+   "gt_instances_prompted": 26
+  },
+  {
+   "id": 203639,
+   "url": "http://images.cocodataset.org/val2017/000000203639.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "person",
+    "tie"
+   ],
+   "concepts_present": [
+    "person",
+    "tie"
+   ],
+   "gt_instances_total": 2,
+   "gt_instances_prompted": 2
+  },
+  {
+   "id": 322829,
+   "url": "http://images.cocodataset.org/val2017/000000322829.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "bench"
+   ],
+   "concepts_present": [
+    "bench"
+   ],
+   "gt_instances_total": 1,
+   "gt_instances_prompted": 1
+  },
+  {
+   "id": 99024,
+   "url": "http://images.cocodataset.org/val2017/000000099024.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "kite",
+    "person",
+    "scissors"
+   ],
+   "concepts_present": [
+    "kite",
+    "person",
+    "scissors"
+   ],
+   "gt_instances_total": 3,
+   "gt_instances_prompted": 3
+  },
+  {
+   "id": 89296,
+   "url": "http://images.cocodataset.org/val2017/000000089296.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "baseball bat",
+    "person",
+    "sports ball"
+   ],
+   "concepts_present": [
+    "baseball bat",
+    "person",
+    "sports ball"
+   ],
+   "gt_instances_total": 6,
+   "gt_instances_prompted": 6
+  },
+  {
+   "id": 363666,
+   "url": "http://images.cocodataset.org/val2017/000000363666.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "chair",
+    "cup",
+    "dining table",
+    "donut",
+    "fork",
+    "knife",
+    "person",
+    "sandwich"
+   ],
+   "concepts_present": [
+    "chair",
+    "cup",
+    "dining table",
+    "donut",
+    "fork",
+    "knife",
+    "person",
+    "sandwich"
+   ],
+   "gt_instances_total": 40,
+   "gt_instances_prompted": 40
+  },
+  {
+   "id": 93261,
+   "url": "http://images.cocodataset.org/val2017/000000093261.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "kite",
+    "person"
+   ],
+   "concepts_present": [
+    "kite",
+    "person"
+   ],
+   "gt_instances_total": 4,
+   "gt_instances_prompted": 4
+  },
+  {
+   "id": 344100,
+   "url": "http://images.cocodataset.org/val2017/000000344100.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "cup",
+    "dining table",
+    "laptop",
+    "sandwich",
+    "spoon"
+   ],
+   "concepts_present": [
+    "cup",
+    "dining table",
+    "laptop",
+    "sandwich",
+    "spoon"
+   ],
+   "gt_instances_total": 5,
+   "gt_instances_prompted": 5
+  },
+  {
+   "id": 329080,
+   "url": "http://images.cocodataset.org/val2017/000000329080.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "bed",
+    "suitcase"
+   ],
+   "concepts_present": [
+    "bed",
+    "suitcase"
+   ],
+   "gt_instances_total": 3,
+   "gt_instances_prompted": 3
+  },
+  {
+   "id": 581100,
+   "url": "http://images.cocodataset.org/val2017/000000581100.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "cow",
+    "giraffe"
+   ],
+   "concepts_present": [
+    "cow",
+    "giraffe"
+   ],
+   "gt_instances_total": 4,
+   "gt_instances_prompted": 4
+  },
+  {
+   "id": 251572,
+   "url": "http://images.cocodataset.org/val2017/000000251572.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "couch",
+    "dog",
+    "person"
+   ],
+   "concepts_present": [
+    "couch",
+    "dog",
+    "person"
+   ],
+   "gt_instances_total": 3,
+   "gt_instances_prompted": 3
+  },
+  {
+   "id": 39477,
+   "url": "http://images.cocodataset.org/val2017/000000039477.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "book",
+    "couch",
+    "potted plant",
+    "tv",
+    "vase"
+   ],
+   "concepts_present": [
+    "book",
+    "couch",
+    "potted plant",
+    "tv",
+    "vase"
+   ],
+   "gt_instances_total": 15,
+   "gt_instances_prompted": 15
+  },
+  {
+   "id": 441468,
+   "url": "http://images.cocodataset.org/val2017/000000441468.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "car",
+    "fire hydrant",
+    "person"
+   ],
+   "concepts_present": [
+    "car",
+    "fire hydrant",
+    "person"
+   ],
+   "gt_instances_total": 11,
+   "gt_instances_prompted": 11
+  },
+  {
+   "id": 513524,
+   "url": "http://images.cocodataset.org/val2017/000000513524.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "person",
+    "surfboard"
+   ],
+   "concepts_present": [
+    "person",
+    "surfboard"
+   ],
+   "gt_instances_total": 2,
+   "gt_instances_prompted": 2
+  },
+  {
+   "id": 122962,
+   "url": "http://images.cocodataset.org/val2017/000000122962.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "cell phone",
+    "dining table",
+    "person",
+    "pizza"
+   ],
+   "concepts_present": [
+    "cell phone",
+    "dining table",
+    "person",
+    "pizza"
+   ],
+   "gt_instances_total": 29,
+   "gt_instances_prompted": 29
+  },
+  {
+   "id": 361586,
+   "url": "http://images.cocodataset.org/val2017/000000361586.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "backpack",
+    "handbag",
+    "person",
+    "suitcase",
+    "tv"
+   ],
+   "concepts_present": [
+    "backpack",
+    "handbag",
+    "person",
+    "suitcase",
+    "tv"
+   ],
+   "gt_instances_total": 18,
+   "gt_instances_prompted": 18
+  },
+  {
+   "id": 76547,
+   "url": "http://images.cocodataset.org/val2017/000000076547.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "backpack",
+    "bench",
+    "bicycle",
+    "chair",
+    "dining table",
+    "laptop",
+    "person",
+    "tie",
+    "traffic light",
+    "train"
+   ],
+   "concepts_present": [
+    "backpack",
+    "bench",
+    "bicycle",
+    "chair",
+    "dining table",
+    "laptop",
+    "person",
+    "tie",
+    "traffic light",
+    "train"
+   ],
+   "gt_instances_total": 13,
+   "gt_instances_prompted": 13
+  },
+  {
+   "id": 529939,
+   "url": "http://images.cocodataset.org/val2017/000000529939.jpg",
+   "subset": "sample50",
+   "concepts": [
+    "person",
+    "surfboard"
+   ],
+   "concepts_present": [
+    "person",
+    "surfboard"
+   ],
+   "gt_instances_total": 14,
+   "gt_instances_prompted": 14
+  },
+  {
+   "id": 435081,
+   "url": "http://images.cocodataset.org/val2017/000000435081.jpg",
+   "subset": "dense6",
+   "concepts": [
+    "bowl",
+    "cake",
+    "carrot",
+    "cup",
+    "dining table",
+    "donut",
+    "fork",
+    "knife",
+    "sandwich",
+    "spoon"
+   ],
+   "concepts_present": [
+    "bowl",
+    "cake",
+    "carrot",
+    "chair",
+    "cup",
+    "dining table",
+    "donut",
+    "fork",
+    "knife",
+    "pizza",
+    "sandwich",
+    "spoon",
+    "vase"
+   ],
+   "gt_instances_total": 62,
+   "gt_instances_prompted": 59
+  },
+  {
+   "id": 470924,
+   "url": "http://images.cocodataset.org/val2017/000000470924.jpg",
+   "subset": "dense6",
+   "concepts": [
+    "car",
+    "chair",
+    "cup",
+    "dining table",
+    "fork",
+    "knife",
+    "person",
+    "pizza",
+    "wine glass"
+   ],
+   "concepts_present": [
+    "car",
+    "chair",
+    "cup",
+    "dining table",
+    "fork",
+    "knife",
+    "person",
+    "pizza",
+    "wine glass"
+   ],
+   "gt_instances_total": 55,
+   "gt_instances_prompted": 55
+  },
+  {
+   "id": 18380,
+   "url": "http://images.cocodataset.org/val2017/000000018380.jpg",
+   "subset": "dense6",
+   "concepts": [
+    "bowl",
+    "carrot",
+    "chair",
+    "cup",
+    "dining table",
+    "fork",
+    "knife",
+    "person",
+    "spoon",
+    "wine glass"
+   ],
+   "concepts_present": [
+    "bowl",
+    "carrot",
+    "chair",
+    "cup",
+    "dining table",
+    "fork",
+    "knife",
+    "person",
+    "spoon",
+    "vase",
+    "wine glass"
+   ],
+   "gt_instances_total": 53,
+   "gt_instances_prompted": 52
+  },
+  {
+   "id": 303566,
+   "url": "http://images.cocodataset.org/val2017/000000303566.jpg",
+   "subset": "dense6",
+   "concepts": [
+    "apple",
+    "backpack",
+    "car",
+    "handbag",
+    "orange",
+    "person"
+   ],
+   "concepts_present": [
+    "apple",
+    "backpack",
+    "car",
+    "handbag",
+    "orange",
+    "person"
+   ],
+   "gt_instances_total": 53,
+   "gt_instances_prompted": 53
+  },
+  {
+   "id": 31296,
+   "url": "http://images.cocodataset.org/val2017/000000031296.jpg",
+   "subset": "dense6",
+   "concepts": [
+    "bottle",
+    "cell phone",
+    "chair",
+    "clock",
+    "cup",
+    "dining table",
+    "person",
+    "tie"
+   ],
+   "concepts_present": [
+    "bottle",
+    "cell phone",
+    "chair",
+    "clock",
+    "cup",
+    "dining table",
+    "person",
+    "tie"
+   ],
+   "gt_instances_total": 52,
+   "gt_instances_prompted": 52
+  },
+  {
+   "id": 36494,
+   "url": "http://images.cocodataset.org/val2017/000000036494.jpg",
+   "subset": "dense6",
+   "concepts": [
+    "bottle",
+    "bowl",
+    "chair",
+    "clock",
+    "cup",
+    "dining table",
+    "person",
+    "refrigerator",
+    "vase"
+   ],
+   "concepts_present": [
+    "bottle",
+    "bowl",
+    "chair",
+    "clock",
+    "cup",
+    "dining table",
+    "person",
+    "refrigerator",
+    "vase"
+   ],
+   "gt_instances_total": 49,
+   "gt_instances_prompted": 49
+  }
+ ]
+}

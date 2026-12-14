@@ -1,0 +1,448 @@
+{
+  "operation": "concept_batch_ab",
+  "measured": "2026-12-14",
+  "code": "perf/concept-batch (SPYGLASS_CONCEPT_BATCH, stacked on PR #36)",
+  "environment": {
+    "provider": "modal",
+    "gpu": "NVIDIA L4",
+    "cpu": 8,
+    "model": "SAM 3 (official, bf16)"
+  },
+  "workload": "24 variants (mirror/crop) of COCO val2017 000000039769 plus 6 densest val2017 images by instance count, concept counts [2, 5, 10], same container/model, serial vs one grounding pass per frame (chunk=5 arm at 10), two rounds per arm",
+  "metrics": {
+    "load_seconds": 21.06,
+    "fetch_seconds": 4.58,
+    "dense_images": [
+      {
+        "image_id": 435081,
+        "file_name": "000000435081.jpg",
+        "instance_annotations": 62
+      },
+      {
+        "image_id": 470924,
+        "file_name": "000000470924.jpg",
+        "instance_annotations": 55
+      },
+      {
+        "image_id": 18380,
+        "file_name": "000000018380.jpg",
+        "instance_annotations": 53
+      },
+      {
+        "image_id": 303566,
+        "file_name": "000000303566.jpg",
+        "instance_annotations": 53
+      },
+      {
+        "image_id": 31296,
+        "file_name": "000000031296.jpg",
+        "instance_annotations": 52
+      },
+      {
+        "image_id": 36494,
+        "file_name": "000000036494.jpg",
+        "instance_annotations": 49
+      }
+    ],
+    "gate_declared_before_running": {
+      "counts_equal": true,
+      "max_score_diff": 0.01,
+      "min_mask_iou": 0.99
+    },
+    "per_concept_count": {
+      "2": {
+        "concepts": [
+          "cat",
+          "remote"
+        ],
+        "arms": {
+          "serial": {
+            "chunk": 1,
+            "round_seconds": [
+              8.415,
+              8.492
+            ],
+            "latency_per_frame": {
+              "sample_frames": 60,
+              "mean_ms": 281.8,
+              "p50_ms": 280.9,
+              "p95_ms": 287.0,
+              "min_ms": 276.3,
+              "max_ms": 295.3
+            },
+            "peak_vram_bytes_per_round": [
+              4769835008,
+              4769835008
+            ],
+            "peak_vram_bytes": 4769835008,
+            "stages_ms_per_frame": {
+              "grounding_head": 120.2,
+              "mask_postprocess": 2.2,
+              "other": 159.4
+            },
+            "cost_per_1000_frames": {
+              "inference_seconds_per_1000": 281.8,
+              "cost_usd_per_1000_estimate": 0.0876,
+              "cost_basis": "281.8 s x (L4 USD 0.000206/s + 8 cores x USD 1.31e-05/core/s) = USD 0.0876; Modal list prices Dec 2026 (benchmarks/latest.json), memory not included, estimate not invoice",
+              "with_fixed_cost": {
+                "fixed_seconds_load_plus_scaledown": 51.1,
+                "cost_usd_per_1000_estimate": 0.1035
+              }
+            }
+          },
+          "batched": {
+            "chunk": null,
+            "round_seconds": [
+              8.699,
+              8.674
+            ],
+            "latency_per_frame": {
+              "sample_frames": 60,
+              "mean_ms": 289.6,
+              "p50_ms": 289.3,
+              "p95_ms": 292.8,
+              "min_ms": 286.4,
+              "max_ms": 296.5
+            },
+            "peak_vram_bytes_per_round": [
+              5041081856,
+              5041081856
+            ],
+            "peak_vram_bytes": 5041081856,
+            "stages_ms_per_frame": {
+              "grounding_head": 126.5,
+              "mask_postprocess": 2.3,
+              "other": 160.8
+            },
+            "cost_per_1000_frames": {
+              "inference_seconds_per_1000": 289.6,
+              "cost_usd_per_1000_estimate": 0.09,
+              "cost_basis": "289.6 s x (L4 USD 0.000206/s + 8 cores x USD 1.31e-05/core/s) = USD 0.0900; Modal list prices Dec 2026 (benchmarks/latest.json), memory not included, estimate not invoice",
+              "with_fixed_cost": {
+                "fixed_seconds_load_plus_scaledown": 51.1,
+                "cost_usd_per_1000_estimate": 0.1059
+              }
+            }
+          }
+        },
+        "batched": {
+          "speedup_mean": 0.973,
+          "equivalence": {
+            "detections_serial": 96,
+            "detections_batched": 96,
+            "counts_equal_per_image": true,
+            "max_score_diff": 0.0,
+            "max_box_diff_px": 0.1,
+            "min_mask_iou": 0.999488
+          },
+          "equivalence_dense_scenes": {
+            "detections_serial": 0,
+            "detections_batched": 0,
+            "counts_equal_per_image": true,
+            "max_score_diff": 0.0,
+            "max_box_diff_px": 0.0,
+            "min_mask_iou": null
+          },
+          "threshold_band": {
+            "queries_compared": 4800,
+            "score_diff_mean": 0.000226,
+            "score_diff_p95": 0.000916,
+            "score_diff_max": 0.019561,
+            "queries_in_band_0.4_0.6": 0,
+            "threshold_flips": 0,
+            "flips_with_both_scores_in_band": 0
+          },
+          "gate_passed": true
+        }
+      },
+      "5": {
+        "concepts": [
+          "cat",
+          "remote",
+          "couch",
+          "dog",
+          "person"
+        ],
+        "arms": {
+          "serial": {
+            "chunk": 1,
+            "round_seconds": [
+              13.983,
+              14.299
+            ],
+            "latency_per_frame": {
+              "sample_frames": 60,
+              "mean_ms": 471.4,
+              "p50_ms": 467.6,
+              "p95_ms": 492.1,
+              "min_ms": 458.1,
+              "max_ms": 497.5
+            },
+            "peak_vram_bytes_per_round": [
+              4770574848,
+              4770574848
+            ],
+            "peak_vram_bytes": 4770574848,
+            "stages_ms_per_frame": {
+              "grounding_head": 305.6,
+              "mask_postprocess": 5.9,
+              "other": 159.9
+            },
+            "cost_per_1000_frames": {
+              "inference_seconds_per_1000": 471.4,
+              "cost_usd_per_1000_estimate": 0.1465,
+              "cost_basis": "471.4 s x (L4 USD 0.000206/s + 8 cores x USD 1.31e-05/core/s) = USD 0.1465; Modal list prices Dec 2026 (benchmarks/latest.json), memory not included, estimate not invoice",
+              "with_fixed_cost": {
+                "fixed_seconds_load_plus_scaledown": 51.1,
+                "cost_usd_per_1000_estimate": 0.1624
+              }
+            }
+          },
+          "batched": {
+            "chunk": null,
+            "round_seconds": [
+              11.245,
+              11.318
+            ],
+            "latency_per_frame": {
+              "sample_frames": 60,
+              "mean_ms": 376.1,
+              "p50_ms": 375.8,
+              "p95_ms": 383.6,
+              "min_ms": 367.5,
+              "max_ms": 396.1
+            },
+            "peak_vram_bytes_per_round": [
+              5987461120,
+              5987461120
+            ],
+            "peak_vram_bytes": 5987461120,
+            "stages_ms_per_frame": {
+              "grounding_head": 205.6,
+              "mask_postprocess": 5.7,
+              "other": 164.8
+            },
+            "cost_per_1000_frames": {
+              "inference_seconds_per_1000": 376.1,
+              "cost_usd_per_1000_estimate": 0.1169,
+              "cost_basis": "376.1 s x (L4 USD 0.000206/s + 8 cores x USD 1.31e-05/core/s) = USD 0.1169; Modal list prices Dec 2026 (benchmarks/latest.json), memory not included, estimate not invoice",
+              "with_fixed_cost": {
+                "fixed_seconds_load_plus_scaledown": 51.1,
+                "cost_usd_per_1000_estimate": 0.1328
+              }
+            }
+          }
+        },
+        "batched": {
+          "speedup_mean": 1.253,
+          "equivalence": {
+            "detections_serial": 263,
+            "detections_batched": 262,
+            "counts_equal_per_image": false,
+            "max_score_diff": 0.3516,
+            "max_box_diff_px": 414.58,
+            "min_mask_iou": 0.0
+          },
+          "equivalence_dense_scenes": {
+            "detections_serial": 143,
+            "detections_batched": 142,
+            "counts_equal_per_image": false,
+            "max_score_diff": 0.3516,
+            "max_box_diff_px": 414.58,
+            "min_mask_iou": 0.0
+          },
+          "threshold_band": {
+            "queries_compared": 12000,
+            "score_diff_mean": 0.000587,
+            "score_diff_p95": 0.001587,
+            "score_diff_max": 0.670898,
+            "queries_in_band_0.4_0.6": 23,
+            "threshold_flips": 3,
+            "flips_with_both_scores_in_band": 1
+          },
+          "gate_passed": false
+        }
+      },
+      "10": {
+        "concepts": [
+          "cat",
+          "remote",
+          "couch",
+          "dog",
+          "person",
+          "chair",
+          "table",
+          "book",
+          "bottle",
+          "cup"
+        ],
+        "arms": {
+          "serial": {
+            "chunk": 1,
+            "round_seconds": [
+              23.362,
+              23.469
+            ],
+            "latency_per_frame": {
+              "sample_frames": 60,
+              "mean_ms": 780.5,
+              "p50_ms": 779.1,
+              "p95_ms": 796.1,
+              "min_ms": 765.2,
+              "max_ms": 813.8
+            },
+            "peak_vram_bytes_per_round": [
+              4771315712,
+              4771315712
+            ],
+            "peak_vram_bytes": 4771315712,
+            "stages_ms_per_frame": {
+              "grounding_head": 605.5,
+              "mask_postprocess": 9.8,
+              "other": 165.2
+            },
+            "cost_per_1000_frames": {
+              "inference_seconds_per_1000": 780.5,
+              "cost_usd_per_1000_estimate": 0.2426,
+              "cost_basis": "780.5 s x (L4 USD 0.000206/s + 8 cores x USD 1.31e-05/core/s) = USD 0.2426; Modal list prices Dec 2026 (benchmarks/latest.json), memory not included, estimate not invoice",
+              "with_fixed_cost": {
+                "fixed_seconds_load_plus_scaledown": 51.1,
+                "cost_usd_per_1000_estimate": 0.2584
+              }
+            }
+          },
+          "batched": {
+            "chunk": null,
+            "round_seconds": [
+              16.225,
+              16.187
+            ],
+            "latency_per_frame": {
+              "sample_frames": 60,
+              "mean_ms": 540.2,
+              "p50_ms": 539.1,
+              "p95_ms": 549.8,
+              "min_ms": 527.4,
+              "max_ms": 564.1
+            },
+            "peak_vram_bytes_per_round": [
+              7560060928,
+              7560060928
+            ],
+            "peak_vram_bytes": 7560060928,
+            "stages_ms_per_frame": {
+              "grounding_head": 362.2,
+              "mask_postprocess": 9.5,
+              "other": 168.5
+            },
+            "cost_per_1000_frames": {
+              "inference_seconds_per_1000": 540.2,
+              "cost_usd_per_1000_estimate": 0.1679,
+              "cost_basis": "540.2 s x (L4 USD 0.000206/s + 8 cores x USD 1.31e-05/core/s) = USD 0.1679; Modal list prices Dec 2026 (benchmarks/latest.json), memory not included, estimate not invoice",
+              "with_fixed_cost": {
+                "fixed_seconds_load_plus_scaledown": 51.1,
+                "cost_usd_per_1000_estimate": 0.1838
+              }
+            }
+          },
+          "batched_chunk5": {
+            "chunk": 5,
+            "round_seconds": [
+              17.649,
+              17.666
+            ],
+            "latency_per_frame": {
+              "sample_frames": 60,
+              "mean_ms": 588.6,
+              "p50_ms": 586.6,
+              "p95_ms": 601.2,
+              "min_ms": 576.1,
+              "max_ms": 620.7
+            },
+            "peak_vram_bytes_per_round": [
+              5988729344,
+              5988729344
+            ],
+            "peak_vram_bytes": 5988729344,
+            "stages_ms_per_frame": {
+              "grounding_head": 408.9,
+              "mask_postprocess": 9.7,
+              "other": 170.0
+            },
+            "cost_per_1000_frames": {
+              "inference_seconds_per_1000": 588.6,
+              "cost_usd_per_1000_estimate": 0.1829,
+              "cost_basis": "588.6 s x (L4 USD 0.000206/s + 8 cores x USD 1.31e-05/core/s) = USD 0.1829; Modal list prices Dec 2026 (benchmarks/latest.json), memory not included, estimate not invoice",
+              "with_fixed_cost": {
+                "fixed_seconds_load_plus_scaledown": 51.1,
+                "cost_usd_per_1000_estimate": 0.1988
+              }
+            }
+          }
+        },
+        "batched": {
+          "speedup_mean": 1.445,
+          "equivalence": {
+            "detections_serial": 404,
+            "detections_batched": 406,
+            "counts_equal_per_image": false,
+            "max_score_diff": 0.4297,
+            "max_box_diff_px": 571.68,
+            "min_mask_iou": 0.0
+          },
+          "equivalence_dense_scenes": {
+            "detections_serial": 284,
+            "detections_batched": 286,
+            "counts_equal_per_image": false,
+            "max_score_diff": 0.4297,
+            "max_box_diff_px": 571.68,
+            "min_mask_iou": 0.0
+          },
+          "threshold_band": {
+            "queries_compared": 24000,
+            "score_diff_mean": 0.000796,
+            "score_diff_p95": 0.00293,
+            "score_diff_max": 0.487793,
+            "queries_in_band_0.4_0.6": 110,
+            "threshold_flips": 4,
+            "flips_with_both_scores_in_band": 2
+          },
+          "gate_passed": false
+        },
+        "batched_chunk5": {
+          "speedup_mean": 1.326,
+          "equivalence": {
+            "detections_serial": 404,
+            "detections_batched": 404,
+            "counts_equal_per_image": false,
+            "max_score_diff": 0.4297,
+            "max_box_diff_px": 571.74,
+            "min_mask_iou": 0.0
+          },
+          "equivalence_dense_scenes": {
+            "detections_serial": 284,
+            "detections_batched": 284,
+            "counts_equal_per_image": false,
+            "max_score_diff": 0.4297,
+            "max_box_diff_px": 571.74,
+            "min_mask_iou": 0.0
+          },
+          "threshold_band": {
+            "queries_compared": 24000,
+            "score_diff_mean": 0.000866,
+            "score_diff_p95": 0.003174,
+            "score_diff_max": 0.670898,
+            "queries_in_band_0.4_0.6": 108,
+            "threshold_flips": 6,
+            "flips_with_both_scores_in_band": 2
+          },
+          "gate_passed": false
+        }
+      }
+    },
+    "billed_seconds_estimate": 305.5,
+    "cost_usd_estimate": 0.095,
+    "cost_basis": "Modal list prices Dec 2026 (benchmarks/latest.json); includes load, fetch, timed rounds, score capture and 30 s scaledown; excludes warmup (4 frames per arm shape); memory not included; estimate, not an invoice"
+  },
+  "caveats": "One source image's variants plus 6 dense images: timing and equivalence on real detections, not a production workload. p95 is the top few frames at this sample size. Batched bf16 numerics may drift in last bits; equivalence is detection count + score/box drift + mask IoU against the pre-declared gate, not bit equality. Per-frame deltas extrapolate to jobs only at the same concept count."
+}
