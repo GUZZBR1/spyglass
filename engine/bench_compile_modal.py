@@ -6,7 +6,7 @@ Run from engine/ on a machine with Modal auth:
 
 Why: the 2026-12-14 profile put 57% of inference in the image tower and 41%
 in the grounding head (2 concepts); compile is the one optimisation that
-attacks both. This measures, in one container and one model instance:
+attacks the tower; the head hard-fails under Dynamo (pin_memory in its geometry encoder). This measures, in one container and one model instance:
 eager time, compile warmup cost (first compiled call per stage), compiled
 time, and detection equivalence (count, score/box drift, mask IoU) on
 variants of one COCO image with real detections. Small sample on purpose:
@@ -77,11 +77,10 @@ class Bench:
         eager_seconds, eager = timed_round()
         eager_seconds2, _ = timed_round()
 
+        # Tower only: the grounding head hard-fails under Dynamo (pin_memory
+        # on a fake tensor in the geometry encoder, measured 2026-12-14).
         self.model._encode_image = GuardedCompile(torch, self.model._encode_image, "image_tower")
-        self.model._forward_grounding = GuardedCompile(
-            torch, self.model._forward_grounding, "grounding_head")
-        wrappers = {"image_tower": self.model._encode_image,
-                    "grounding_head": self.model._forward_grounding}
+        wrappers = {"image_tower": self.model._encode_image}
         compile_seconds, _ = timed_round()  # first compiled calls pay compilation
         compiled_seconds, compiled = timed_round()
         compiled_seconds2, _ = timed_round()

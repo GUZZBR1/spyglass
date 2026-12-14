@@ -93,16 +93,18 @@ class Sam3:
             self.processor = Sam3Processor(model, device=self.device, confidence_threshold=threshold)
         # The two calls that dominate a frame, bound once. Profiled 2026-12-14
         # (benchmarks/results/2026-12-14-annotate-e2e-prefetch-ab.json): image
-        # tower 57% of inference, grounding head 41% at 2 concepts — compile
-        # is the one optimisation that attacks both, behind SPYGLASS_COMPILE.
+        # tower 57% of inference, grounding head 41% at 2 concepts. Only the
+        # tower compiles: the head's geometry encoder calls pin_memory on a
+        # fake tensor under Dynamo and hard-fails (measured 2026-12-14,
+        # benchmarks/results/2026-12-14-torch-compile-ab.json) — the guard
+        # caught it and fell back, but paying the failed attempt per process
+        # is waste, so the head stays eager.
         self._encode_image = model.backbone.forward_image
         self._forward_grounding = model.forward_grounding
         self._compile_wrappers = {}
         if compile_enabled() and self.device == "cuda":
             self._encode_image = GuardedCompile(torch, self._encode_image, "image_tower")
-            self._forward_grounding = GuardedCompile(torch, self._forward_grounding, "grounding_head")
-            self._compile_wrappers = {"image_tower": self._encode_image,
-                                      "grounding_head": self._forward_grounding}
+            self._compile_wrappers = {"image_tower": self._encode_image}
         self._language = OrderedDict()
         self._dummy_prompt = None
         self.info = {"model": "SAM 3", "code_commit": SAM3_COMMIT, "checkpoint": f"{CHECKPOINT_REPO}/{CHECKPOINT_FILE}",
