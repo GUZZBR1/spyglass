@@ -1,15 +1,21 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 type Entry = { slug: string; title: string; group: string; headings: string[]; text: string };
+
+const subscribeNone = () => () => {};
+// The server and the first client render say "Ctrl K", as hydration needs; a Mac then swaps in the Cmd symbol.
+const serverShortcut = () => "Ctrl K";
+const platformShortcut = () => (/Mac|iPhone|iPad|iPod/.test(navigator.userAgent) ? "⌘K" : "Ctrl K");
 
 /** Search over every docs page. The index loads the first time the box gets focus. */
 export function DocsSearch() {
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState<Entry[] | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const shortcut = useSyncExternalStore(subscribeNone, platformShortcut, serverShortcut);
 
   // "/" or Ctrl/Cmd+K focuses the box, as in most documentation sites.
   useEffect(() => {
@@ -49,6 +55,10 @@ export function DocsSearch() {
 
   return (
     <div className="docs-search" role="search">
+      <svg className="docs-search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" focusable="false">
+        <circle cx="11" cy="11" r="7" />
+        <path d="m20 20-3.5-3.5" />
+      </svg>
       <input
         ref={input}
         type="search"
@@ -61,6 +71,7 @@ export function DocsSearch() {
           if (event.key === "Escape") setQuery("");
         }}
       />
+      <kbd className="docs-search-kbd" aria-hidden="true">{shortcut}</kbd>
       {q && (
         <ul className="docs-search-results">
           {results.length === 0 && index && <li className="docs-search-empty">No results for “{query}”.</li>}

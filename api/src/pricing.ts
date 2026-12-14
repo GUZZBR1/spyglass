@@ -1,5 +1,5 @@
 /**
- * Single source of truth for Spyglass prices. The server is the financial
+ * Single source of truth for spyglass prices. The server is the financial
  * authority: the CLI displays what the estimate endpoint returns from here,
  * and the docs/landing numbers are guarded against these constants by the
  * docs consistency test. Change a price here and nowhere else.

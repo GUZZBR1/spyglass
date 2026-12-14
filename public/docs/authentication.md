@@ -1,6 +1,6 @@
 # Authentication
 
-Spyglass accounts are created by invitation. Sign in with an invite link, or with a browser login.
+spyglass accounts are created by invitation. Sign in with an invite link, or with a browser login.
 
 ## Sign in with an invite link
 

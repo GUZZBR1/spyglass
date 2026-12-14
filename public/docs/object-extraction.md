@@ -1,6 +1,6 @@
 # Object extraction
 
-Name what to find in plain words. Spyglass searches each frame for those objects and labels every match.
+Name what to find in plain words. spyglass searches each frame for those objects and labels every match.
 
 ```bash
 spyglass annotate ./photos --objects "hand,screwdriver,bolt" --max-cost 1.00

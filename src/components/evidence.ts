@@ -1,4 +1,4 @@
-/** Third-party findings, checked against each source on 2026-12-12. None is a Spyglass result. */
+/** Third-party findings, checked against each source on 2026-12-12. None is a spyglass result. */
 export type Evidence = { figure: string; text: string; source: string; url: string; about: string };
 
 const VOXEL = { about: "Voxel51 survey of 709 visual AI professionals", source: "Voxel51, 2026", url: "https://voxel51.com/whitepapers/state-of-physical-ai-2026" };

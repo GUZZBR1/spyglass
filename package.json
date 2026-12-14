@@ -8,6 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "test": "node --test \"test/*.test.mjs\"",
+    "test:docs": "node --test test/docs-consistency.test.mjs",
     "test:api": "npm --prefix api test",
     "test:cli": "npm --prefix cli test",
     "test:engine": "python -m pytest -q engine/tests",

@@ -6,7 +6,7 @@ export function BetaBanner() {
         <source srcSet="/under-construction.png" media="(prefers-reduced-motion: reduce)" />
         <img src="/under-construction.gif" width="468" height="80" alt="Under construction: beta test" />
       </picture>
-      <p>Spyglass is in beta. You are seeing an early version, so things may change or break.</p>
+      <p>spyglass is in beta. You are seeing an early version, so things may change or break.</p>
     </aside>
   );
 }

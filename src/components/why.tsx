@@ -6,7 +6,7 @@ import { PixelIcon } from "./pixel-icon";
 
 const ITEMS = [...DATA, ...CASE];
 
-// The lookout: Spyglass's own character, not a real person.
+// The lookout: spyglass's own character, not a real person.
 const LOOKOUT = [
   "......####......",
   "....########....",

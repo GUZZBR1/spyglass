@@ -1,6 +1,6 @@
 # Automatic labeling
 
-Spyglass labels a dataset in four steps. You give it the inputs and the object names. It returns the labels.
+spyglass labels a dataset in four steps. You give it the inputs and the object names. It returns the labels.
 
 ```bash
 spyglass annotate ./clips --objects "hand" --frames 300 --max-cost 1.00
@@ -18,10 +18,10 @@ spyglass annotate ./clips --objects "hand" --frames 300 --max-cost 1.00
 | Option | Effect |
 |---|---|
 | `--frames N` | The most images for a job that contains video, counting any still images in it. Default: 100. Maximum: 2,000. A job of images only ignores it. |
-| `--interval SECONDS` | The time between frames. If the interval would produce more frames than `--frames`, Spyglass widens it, so the whole video is still covered. |
+| `--interval SECONDS` | The time between frames. If the interval would produce more frames than `--frames`, spyglass widens it, so the whole video is still covered. |
 | `--dedup DIFFERENCE` | Drop frames that look almost the same as the frame before. Lower values drop fewer frames. |
 
-Spyglass never asks for more frames than a video has. Extra frames would be copies, and you would pay for them.
+spyglass never asks for more frames than a video has. Extra frames would be copies, and you would pay for them.
 
 ## Failed inputs
 

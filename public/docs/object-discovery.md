@@ -1,6 +1,6 @@
 # Object discovery
 
-You do not have to name the objects. Point Spyglass at a video or images and it discovers what is there, then labels it.
+You do not have to name the objects. Point spyglass at a video or images and it discovers what is there, then labels it.
 
 ## Discover concepts
 

@@ -35,7 +35,7 @@ function disc(ctx: CanvasRenderingContext2D, x: number, y: number, r: number) {
   ctx.fillRect(x - r + 8, y - r, r * 2 - 16, r * 2);
 }
 
-/** The hero landscape. Where the reference floats boats, Spyglass floats falling pieces. */
+/** The hero landscape. Where the reference floats boats, spyglass floats falling pieces. */
 export function HeroScene() {
   const ref = useRef<HTMLCanvasElement>(null);
 

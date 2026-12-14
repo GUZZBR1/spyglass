@@ -1,4 +1,4 @@
-/* Pixel scrollbars in the Spyglass palette. Mouse and trackpad only: touch devices keep their native bars.
+/* Pixel scrollbars in the spyglass palette. Mouse and trackpad only: touch devices keep their native bars.
    Surfaces choose their colours with the --sb-* properties; the mark is the four squares of the logo. */
 
 @media (hover: hover) and (pointer: fine) {

@@ -12,7 +12,7 @@ import { paint } from "../dist/banner/theme.js";
 
 const CLI = fileURLToPath(new URL("../dist/index.js", import.meta.url));
 const INSTALL = fileURLToPath(new URL("../../public/install", import.meta.url));
-const PLAIN = "      ███ ███\n      ▀▀▀ ▀▀▀  Spyglass\n  ███ ███      Label by naming what to find.\n  ▀▀▀ ▀▀▀\n";
+const PLAIN = "      ███ ███\n      ▀▀▀ ▀▀▀  spyglass\n  ███ ███      Label by naming what to find.\n  ▀▀▀ ▀▀▀\n";
 const START = `${PLAIN}\n  Get started   spyglass join "<invite link>"\n  All commands  spyglass --help\n`;
 const plain = (_role, text) => text;
 
@@ -26,10 +26,10 @@ test("layout: aligned text, one left margin, never wider than the terminal", () 
   for (const columns of [120, 80, 60]) {
     const lines = layout(columns, plain);
     assert.equal(`${lines.join("\n")}\n`, PLAIN);
-    assert.equal(lines[1].indexOf("Spyglass"), lines[2].indexOf("Label"));
+    assert.equal(lines[1].indexOf("spyglass"), lines[2].indexOf("Label"));
   }
   assert.deepEqual(layout(40, plain),
-    ["      ███ ███", "      ▀▀▀ ▀▀▀", "  ███ ███", "  ▀▀▀ ▀▀▀", "", "  Spyglass", "  Label by naming what to find."]);
+    ["      ███ ███", "      ▀▀▀ ▀▀▀", "  ███ ███", "  ▀▀▀ ▀▀▀", "", "  spyglass", "  Label by naming what to find."]);
   for (let columns = 0; columns <= 120; columns++)
     for (const line of layout(columns, plain)) assert.ok(width(line) <= columns, `${columns}: ${line}`);
 });
@@ -72,7 +72,7 @@ describe("in a terminal", { skip: process.platform !== "linux" && "needs util-li
   });
 
   test("a 40-column terminal gets the stacked banner", () => {
-    assert.ok(cli([], { NO_COLOR: "1" }, 40).out.startsWith("      ███ ███\n      ▀▀▀ ▀▀▀\n  ███ ███\n  ▀▀▀ ▀▀▀\n\n  Spyglass\n"));
+    assert.ok(cli([], { NO_COLOR: "1" }, 40).out.startsWith("      ███ ███\n      ▀▀▀ ▀▀▀\n  ███ ███\n  ▀▀▀ ▀▀▀\n\n  spyglass\n"));
   });
 
   test("narrow terminals put each command under its label, whole and on one line", () => {
@@ -115,7 +115,7 @@ describe("in a terminal", { skip: process.platform !== "linux" && "needs util-li
         const help = cli(["--help"], env, columns).out;
         const banner = help.slice(0, help.indexOf("\nTurn a video"));
         const out = install(env, columns);
-        assert.ok(out.endsWith(`to set Spyglass up.\n\n${banner}`), JSON.stringify({ env, columns, out, banner }));
+        assert.ok(out.endsWith(`to set spyglass up.\n\n${banner}`), JSON.stringify({ env, columns, out, banner }));
       }
     const piped = spawnSync("sh", [INSTALL], { env: environment({ PATH, COLORTERM: "truecolor" }), encoding: "utf8" });
     assert.equal(piped.status, 0);

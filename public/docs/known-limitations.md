@@ -18,7 +18,7 @@ Each frame is labeled on its own. The same object in two frames gets two indepen
 
 ## Frames are sampled
 
-Spyglass does not label every frame of a video. It samples frames evenly, or at the `--interval` you set. Objects that appear between two sampled frames can be missed.
+spyglass does not label every frame of a video. It samples frames evenly, or at the `--interval` you set. Objects that appear between two sampled frames can be missed.
 
 ## The `data.yaml` split
 
@@ -36,10 +36,10 @@ Each object keeps only its largest outline. Smaller parts and holes are lost. Th
 
 ## Data that must not be uploaded
 
-Do not upload patient information, or any data you are not allowed to share. Spyglass does not claim a compliance certification, such as HIPAA or GDPR.
+Do not upload patient information, or any data you are not allowed to share. spyglass does not claim a compliance certification, such as HIPAA or GDPR.
 
 ## Service
 
-- Spyglass is in private beta, by invitation. There is no uptime commitment.
+- spyglass is in private beta, by invitation. There is no uptime commitment.
 - A job can wait in the queue before it runs.
 - Results are deleted 24 hours after a job completes.
