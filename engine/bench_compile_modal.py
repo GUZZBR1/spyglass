@@ -2,7 +2,10 @@
 
 Run from engine/ on a machine with Modal auth:
 
-    modal run bench_compile_modal.py --out ../benchmarks/results/YYYY-MM-DD-torch-compile-ab.json
+    modal run bench_compile_modal.py --out ../benchmarks/results/YYYY-MM-DD-torch-compile-ab-<session>.json
+
+Pick a unique <session> suffix per run: results are immutable history and
+an existing --out file is refused before any GPU time is spent.
 
 Why: the 2026-12-14 profile put 57% of inference in the image tower and 41%
 in the grounding head (2 concepts); compile is the one optimisation that
@@ -154,6 +157,16 @@ def compare(eager, compiled):
 def main(out: str = "", variants: int = 24):
     if not out:
         raise SystemExit("--out is required: results land in benchmarks/results/, never just stdout")
+    target = Path(out)
+    if target.exists():
+        raise SystemExit(f"result already exists: {target}; choose a new --out path")
     record = Bench().run.remote(variants)
-    Path(out).write_text(json.dumps(record, indent=2) + "\n")
+    try:
+        with target.open("x", encoding="utf-8") as output:
+            output.write(json.dumps(record, indent=2) + "\n")
+    except FileExistsError:
+        print(json.dumps(record, indent=2), flush=True)
+        raise SystemExit(
+            f"{target} appeared during the run; refusing to overwrite it — "
+            "the record was printed to stdout, save it under a unique name")
     print(json.dumps(record, indent=2))
