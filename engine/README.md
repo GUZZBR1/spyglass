@@ -4,7 +4,8 @@ Images or videos plus text concepts in, annotated dataset out (COCO, YOLO detect
 Discovery (`discover_app.py`, Modal app `spyglass-discover`) captions sampled frames with SAMTok-v2,
 extracts object spans with GLiNER (category preserved), and returns concepts; the API verifies
 ambiguous ones with Clef-2. Its submit endpoint takes the same job payload as the runner.
-Private: the engine and infrastructure are not meant to be published with the CLI.
+Proprietary: the engine and infrastructure are not open source and are not
+published with the CLI. See ../LICENSING.md for the component map.
 
 ## Run locally (no GPU, no cost)
 
