@@ -1,0 +1,424 @@
+{
+ "measured": "2026-12-13",
+ "branch": "feat/clef-verification",
+ "environment": {
+  "annotate_gpu": "L4",
+  "provider": "modal",
+  "verifier": "Clef-2 via Cloudflare Workers AI",
+  "model": {
+   "model": "SAM 3",
+   "checkpoint_revision": "3c879f39826c281e95690f02c7821c4de09afae7",
+   "precision": "bfloat16",
+   "collection_threshold": 0.1
+  }
+ },
+ "methodology": "benchmarks/verify.py docstring: same 50 COCO val2017 seed-42 images and GT prompts as quality.py; predictions collected once at threshold 0.1 (1796 detections); threshold sweep re-scored offline; Clef-2 verified all 1582 candidates with score<0.8 in two modes (presence-in-crop, mask-overlay crop), verdict operating point 0.05 pre-declared; review-minutes proxy premises: delete FP 5s, add missed instance 30s.",
+ "cost_usd_estimate": 0.21,
+ "cost_basis": "Estimate: Modal L4 ~82 billed seconds (20.8 load + 31.5 inference + 30 scaledown) at USD 0.000206/s ~= USD 0.02; Clef-2 774,446 input tokens over both modes at USD 0.24/M ~= USD 0.19.",
+ "sample": {
+  "dataset": "COCO val2017",
+  "images": 50,
+  "seed": 42,
+  "instances_gt": 342,
+  "predictions_at_0.1": 1796,
+  "weak_candidates_below_0.8": 1582
+ },
+ "sweep_sam3_alone": [
+  {
+   "threshold": 0.1,
+   "tp": 301,
+   "fp": 1495,
+   "fn": 41,
+   "precision": 0.1676,
+   "recall": 0.8801,
+   "f1": 0.2816,
+   "mean_iou_matched": 0.8221,
+   "review_minutes_per_50_images": 145.1
+  },
+  {
+   "threshold": 0.15,
+   "tp": 298,
+   "fp": 797,
+   "fn": 44,
+   "precision": 0.2721,
+   "recall": 0.8713,
+   "f1": 0.4148,
+   "mean_iou_matched": 0.8211,
+   "review_minutes_per_50_images": 88.4
+  },
+  {
+   "threshold": 0.2,
+   "tp": 293,
+   "fp": 526,
+   "fn": 49,
+   "precision": 0.3578,
+   "recall": 0.8567,
+   "f1": 0.5047,
+   "mean_iou_matched": 0.8197,
+   "review_minutes_per_50_images": 68.3
+  },
+  {
+   "threshold": 0.25,
+   "tp": 290,
+   "fp": 391,
+   "fn": 52,
+   "precision": 0.4258,
+   "recall": 0.848,
+   "f1": 0.567,
+   "mean_iou_matched": 0.8203,
+   "review_minutes_per_50_images": 58.6
+  },
+  {
+   "threshold": 0.3,
+   "tp": 285,
+   "fp": 306,
+   "fn": 57,
+   "precision": 0.4822,
+   "recall": 0.8333,
+   "f1": 0.6109,
+   "mean_iou_matched": 0.8214,
+   "review_minutes_per_50_images": 54.0
+  },
+  {
+   "threshold": 0.35,
+   "tp": 280,
+   "fp": 234,
+   "fn": 62,
+   "precision": 0.5447,
+   "recall": 0.8187,
+   "f1": 0.6542,
+   "mean_iou_matched": 0.8226,
+   "review_minutes_per_50_images": 50.5
+  },
+  {
+   "threshold": 0.4,
+   "tp": 276,
+   "fp": 187,
+   "fn": 66,
+   "precision": 0.5961,
+   "recall": 0.807,
+   "f1": 0.6857,
+   "mean_iou_matched": 0.8234,
+   "review_minutes_per_50_images": 48.6
+  },
+  {
+   "threshold": 0.45,
+   "tp": 271,
+   "fp": 163,
+   "fn": 71,
+   "precision": 0.6244,
+   "recall": 0.7924,
+   "f1": 0.6985,
+   "mean_iou_matched": 0.824,
+   "review_minutes_per_50_images": 49.1
+  },
+  {
+   "threshold": 0.5,
+   "tp": 264,
+   "fp": 133,
+   "fn": 78,
+   "precision": 0.665,
+   "recall": 0.7719,
+   "f1": 0.7145,
+   "mean_iou_matched": 0.8235,
+   "review_minutes_per_50_images": 50.1
+  },
+  {
+   "threshold": 0.55,
+   "tp": 257,
+   "fp": 111,
+   "fn": 85,
+   "precision": 0.6984,
+   "recall": 0.7515,
+   "f1": 0.7239,
+   "mean_iou_matched": 0.8276,
+   "review_minutes_per_50_images": 51.8
+  },
+  {
+   "threshold": 0.6,
+   "tp": 250,
+   "fp": 89,
+   "fn": 92,
+   "precision": 0.7375,
+   "recall": 0.731,
+   "f1": 0.7342,
+   "mean_iou_matched": 0.8281,
+   "review_minutes_per_50_images": 53.4
+  },
+  {
+   "threshold": 0.65,
+   "tp": 241,
+   "fp": 72,
+   "fn": 101,
+   "precision": 0.77,
+   "recall": 0.7047,
+   "f1": 0.7359,
+   "mean_iou_matched": 0.8283,
+   "review_minutes_per_50_images": 56.5
+  },
+  {
+   "threshold": 0.7,
+   "tp": 227,
+   "fp": 56,
+   "fn": 115,
+   "precision": 0.8021,
+   "recall": 0.6637,
+   "f1": 0.7264,
+   "mean_iou_matched": 0.8316,
+   "review_minutes_per_50_images": 62.2
+  },
+  {
+   "threshold": 0.75,
+   "tp": 208,
+   "fp": 41,
+   "fn": 134,
+   "precision": 0.8353,
+   "recall": 0.6082,
+   "f1": 0.7039,
+   "mean_iou_matched": 0.8399,
+   "review_minutes_per_50_images": 70.4
+  },
+  {
+   "threshold": 0.8,
+   "tp": 186,
+   "fp": 28,
+   "fn": 156,
+   "precision": 0.8692,
+   "recall": 0.5439,
+   "f1": 0.6691,
+   "mean_iou_matched": 0.8463,
+   "review_minutes_per_50_images": 80.3
+  },
+  {
+   "threshold": 0.85,
+   "tp": 153,
+   "fp": 18,
+   "fn": 189,
+   "precision": 0.8947,
+   "recall": 0.4474,
+   "f1": 0.5965,
+   "mean_iou_matched": 0.8571,
+   "review_minutes_per_50_images": 96.0
+  },
+  {
+   "threshold": 0.9,
+   "tp": 111,
+   "fp": 9,
+   "fn": 231,
+   "precision": 0.925,
+   "recall": 0.3246,
+   "f1": 0.4805,
+   "mean_iou_matched": 0.8617,
+   "review_minutes_per_50_images": 116.2
+  }
+ ],
+ "presence_mode": {
+  "weak_candidates": {
+   "tp": 133,
+   "fp": 1449,
+   "fp_rejection_rate": 0.2319,
+   "tp_retention_rate": 0.9549
+  },
+  "arms": {
+   "sam3_alone_0.5": {
+    "tp": 264,
+    "fp": 133,
+    "fn": 78,
+    "precision": 0.665,
+    "recall": 0.7719,
+    "f1": 0.7145,
+    "mean_iou_matched": 0.8235,
+    "review_minutes_per_50_images": 50.1
+   },
+   "sam3_alone_best_f1": {
+    "threshold": 0.65,
+    "tp": 241,
+    "fp": 72,
+    "fn": 101,
+    "precision": 0.77,
+    "recall": 0.7047,
+    "f1": 0.7359,
+    "mean_iou_matched": 0.8283,
+    "review_minutes_per_50_images": 56.5
+   },
+   "sam3_alone_best_review": {
+    "threshold": 0.4,
+    "tp": 276,
+    "fp": 187,
+    "fn": 66,
+    "precision": 0.5961,
+    "recall": 0.807,
+    "f1": 0.6857,
+    "mean_iou_matched": 0.8234,
+    "review_minutes_per_50_images": 48.6
+   },
+   "verified_base_0.1": {
+    "tp": 296,
+    "fp": 1158,
+    "fn": 46,
+    "precision": 0.2036,
+    "recall": 0.8655,
+    "f1": 0.3296,
+    "mean_iou_matched": 0.8215,
+    "review_minutes_per_50_images": 119.5
+   },
+   "verified_base_0.3": {
+    "tp": 280,
+    "fp": 271,
+    "fn": 62,
+    "precision": 0.5082,
+    "recall": 0.8187,
+    "f1": 0.6271,
+    "mean_iou_matched": 0.8223,
+    "review_minutes_per_50_images": 53.6
+   },
+   "verified_base_0.5": {
+    "tp": 262,
+    "fp": 128,
+    "fn": 80,
+    "precision": 0.6718,
+    "recall": 0.7661,
+    "f1": 0.7158,
+    "mean_iou_matched": 0.8236,
+    "review_minutes_per_50_images": 50.7
+   }
+  }
+ },
+ "mask_mode": {
+  "weak_candidates": {
+   "tp": 133,
+   "fp": 1449,
+   "fp_rejection_rate": 0.2595,
+   "tp_retention_rate": 0.9549
+  },
+  "arms": {
+   "sam3_alone_0.5": {
+    "tp": 264,
+    "fp": 133,
+    "fn": 78,
+    "precision": 0.665,
+    "recall": 0.7719,
+    "f1": 0.7145,
+    "mean_iou_matched": 0.8235,
+    "review_minutes_per_50_images": 50.1
+   },
+   "sam3_alone_best_f1": {
+    "threshold": 0.65,
+    "tp": 241,
+    "fp": 72,
+    "fn": 101,
+    "precision": 0.77,
+    "recall": 0.7047,
+    "f1": 0.7359,
+    "mean_iou_matched": 0.8283,
+    "review_minutes_per_50_images": 56.5
+   },
+   "sam3_alone_best_review": {
+    "threshold": 0.4,
+    "tp": 276,
+    "fp": 187,
+    "fn": 66,
+    "precision": 0.5961,
+    "recall": 0.807,
+    "f1": 0.6857,
+    "mean_iou_matched": 0.8234,
+    "review_minutes_per_50_images": 48.6
+   },
+   "verified_base_0.1": {
+    "tp": 296,
+    "fp": 1118,
+    "fn": 46,
+    "precision": 0.2093,
+    "recall": 0.8655,
+    "f1": 0.3371,
+    "mean_iou_matched": 0.8213,
+    "review_minutes_per_50_images": 116.2
+   },
+   "verified_base_0.3": {
+    "tp": 279,
+    "fp": 265,
+    "fn": 63,
+    "precision": 0.5129,
+    "recall": 0.8158,
+    "f1": 0.6298,
+    "mean_iou_matched": 0.8213,
+    "review_minutes_per_50_images": 53.6
+   },
+   "verified_base_0.5": {
+    "tp": 261,
+    "fp": 123,
+    "fn": 81,
+    "precision": 0.6797,
+    "recall": 0.7632,
+    "f1": 0.719,
+    "mean_iou_matched": 0.8246,
+    "review_minutes_per_50_images": 50.8
+   }
+  },
+  "verdict_threshold_sensitivity_base_0.1": {
+   "0.01": {
+    "tp": 300,
+    "fp": 1440,
+    "fn": 42,
+    "precision": 0.1724,
+    "recall": 0.8772,
+    "f1": 0.2882,
+    "mean_iou_matched": 0.8222,
+    "review_minutes_per_50_images": 141.0
+   },
+   "0.05": {
+    "tp": 296,
+    "fp": 1118,
+    "fn": 46,
+    "precision": 0.2093,
+    "recall": 0.8655,
+    "f1": 0.3371,
+    "mean_iou_matched": 0.8213,
+    "review_minutes_per_50_images": 116.2
+   },
+   "0.1": {
+    "tp": 294,
+    "fp": 932,
+    "fn": 48,
+    "precision": 0.2398,
+    "recall": 0.8596,
+    "f1": 0.375,
+    "mean_iou_matched": 0.8209,
+    "review_minutes_per_50_images": 101.7
+   },
+   "0.2": {
+    "tp": 285,
+    "fp": 704,
+    "fn": 57,
+    "precision": 0.2882,
+    "recall": 0.8333,
+    "f1": 0.4282,
+    "mean_iou_matched": 0.8207,
+    "review_minutes_per_50_images": 87.2
+   },
+   "0.3": {
+    "tp": 276,
+    "fp": 538,
+    "fn": 66,
+    "precision": 0.3391,
+    "recall": 0.807,
+    "f1": 0.4775,
+    "mean_iou_matched": 0.8227,
+    "review_minutes_per_50_images": 77.8
+   },
+   "0.5": {
+    "tp": 259,
+    "fp": 317,
+    "fn": 83,
+    "precision": 0.4497,
+    "recall": 0.7573,
+    "f1": 0.5643,
+    "mean_iou_matched": 0.8268,
+    "review_minutes_per_50_images": 67.9
+   }
+  }
+ },
+ "post_hoc_grid_note": "Offline grid over base x verdict thresholds (tuned on this same sample, not a claim): best review-minutes presence 48.8 / mask 48.9 vs SAM 3 alone best 48.6 at threshold 0.4; best F1 mask 0.7451 (base 0.5, verdict>=0.4) vs SAM 3 alone best 0.7359 at 0.65, with worse review minutes (53.7 vs 50.1 at 0.5).",
+ "verdict": "Negative: Clef-2 crop verification does not beat SAM 3 alone on this sample. FP rejection 23% (presence) / 26% (mask) at TP retention 95%; in the 0.5-0.8 band presence rejects only 4.5% of FP because FP crops contain the object (near-miss, duplicate, fragment, neighbor in margin). Claim 'better than SAM 3 alone, less review' NOT supported by this layer as designed. Sweep finding stands: best review-minutes for SAM 3 alone is threshold 0.4 (48.6 min/50 images), best F1 at 0.65; recall ceiling 0.880 at 0.1.",
+ "caveats": "50 images, GT prompts, review-minutes premises uncalibrated, verdict operating point 0.05 borrowed from concept-presence measurement. Raw predictions/verdicts cached on the founder PC (/tmp/quality-pred01.json, /tmp/quality-verdicts*.json), not in repo."
+}
