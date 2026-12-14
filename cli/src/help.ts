@@ -4,7 +4,7 @@ import type { Command, Help } from "commander";
 
 export const JOIN = 'spyglass join "<invite link>"';
 
-export const DESCRIPTION = "Turn a video or folder of photos into a training-ready dataset by naming what to find. You set the credit cap before anything runs; you are never charged above it.";
+export const DESCRIPTION = "Turn a video or folder of photos into a training-ready dataset by naming what to find. You set the dollar cap before anything runs; you are never charged above it.";
 
 const examples = (lines: string[]) => `\nExamples:\n${lines.map((line) => `  ${line}`).join("\n")}`;
 
@@ -12,7 +12,7 @@ const examples = (lines: string[]) => `\nExamples:\n${lines.map((line) => `  ${l
 const GROUPS: [string, string[]][] = [
   ["Start here:", ["join", "estimate", "discover", "annotate"]],
   ["Check your work:", ["jobs", "status", "download", "cancel"]],
-  ["Account:", ["credits", "limits", "whoami", "login", "logout", "doctor"]],
+  ["Account:", ["balance", "limits", "whoami", "login", "logout", "doctor"]],
 ];
 
 /** `summary` is the line in the command list, `description` opens the command's own help. */
@@ -35,25 +35,25 @@ const TEXT: Record<string, { summary: string; description?: string; after?: stri
   },
   discover: {
     summary: "list the objects in your media",
-    description: "List the objects in your images or video, without labeling them. Costs 10 credits per frame, up to 20 frames (200 credits), never above your cap.",
+    description: "List the objects in your images or video, without labeling them. Standalone discovery is a flat $0.25 for up to 20 sampled frames, never above your cap. With annotate --objects auto, discovery is included.",
     after: examples([
-      "spyglass discover ./video.mp4 --max-credits 200",
-      "spyglass discover ./photos --frames 5 --max-credits 50",
+      "spyglass discover ./video.mp4 --max-cost 0.25",
+      "spyglass discover ./photos --frames 5 --max-cost 0.25",
     ]),
   },
   annotate: {
     summary: "build the dataset and download it",
-    description: "Build the dataset and download it. You set the credit cap; you are never charged above it. Labeling costs 1 credit per image, up to 2,000 images per job and 4 active jobs.",
+    description: "Build the dataset and download it. You set the dollar cap; you are never charged above it. Video is $0.10 per minute at 1 frame per second, images $2 per 1,000, and you pay only for processed frames. Up to 2,000 frames per job and 4 active jobs.",
     after: examples([
-      "spyglass annotate ./video.mp4 --objects auto --frames 200 --max-credits 400 --output ./dataset",
-      'spyglass annotate ./photos --objects "forklift,person" --max-credits 200 --output ./dataset',
+      "spyglass annotate ./video.mp4 --objects auto --frames 200 --max-cost 1.00 --output ./dataset",
+      'spyglass annotate ./photos --objects "forklift,person" --max-cost 0.50 --output ./dataset',
     ]),
   },
   jobs: { summary: "your recent jobs" },
   status: { summary: "see where one job is" },
   download: { summary: "download a job's dataset, waiting if it is still running" },
   cancel: { summary: "stop a job: free while uploading, charged once queued" },
-  credits: { summary: "your credit balance" },
+  balance: { summary: "your dollar balance" },
   limits: { summary: "your balance and active jobs" },
   whoami: { summary: "show the account you are signed in to" },
   login: { summary: "sign in again in the browser", after: `\nNew here? Start with: ${JOIN}` },
@@ -64,8 +64,8 @@ const TEXT: Record<string, { summary: string; description?: string; after?: stri
 const ROOT_EXAMPLES = [
   JOIN,
   "spyglass estimate ./video.mp4 --objects auto --frames 200",
-  "spyglass annotate ./video.mp4 --objects auto --frames 200 --max-credits 400 --output ./dataset",
-  'spyglass annotate ./photos --objects "forklift,person" --max-credits 200 --output ./dataset',
+  "spyglass annotate ./video.mp4 --objects auto --frames 200 --max-cost 1.00 --output ./dataset",
+  'spyglass annotate ./photos --objects "forklift,person" --max-cost 0.50 --output ./dataset',
 ];
 
 const OPTION_ORDER = ["--json", "--no-json", "--api", "--version", "--help"];

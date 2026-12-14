@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const CLI = fileURLToPath(new URL("../dist/index.js", import.meta.url));
 const COMMANDS = ["join", "estimate", "discover", "annotate", "jobs", "status", "download", "cancel",
-  "credits", "limits", "whoami", "login", "logout", "doctor"];
+  "balance", "limits", "whoami", "login", "logout", "doctor"];
 
 const home = mkdtempSync(join(tmpdir(), "spyglass-help-"));
 after(() => rmSync(home, { recursive: true, force: true }));
@@ -42,7 +42,7 @@ test("the main commands show two examples and their limits", () => {
     assert.equal(run(name, "--help").stdout.split("Examples:\n")[1].trim().split("\n").length, 2, name);
   const help = flat(run("annotate", "--help").stdout);
   assert.match(help, /\(default: 100, max: 2,000\)/);
-  assert.match(help, /Only with --objects auto\. Discovery costs 10 credits per frame, up to 20 frames\./);
+  assert.match(help, /Only with --objects auto\. Discovery is included, up to 20 sampled frames\./);
 });
 
 test("login without an API address points to join, same code and exit", () => {
