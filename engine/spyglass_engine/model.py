@@ -1,6 +1,7 @@
 """SAM 3, official implementation, image concept segmentation. No training, no changes to the model."""
 
 import contextlib
+import os
 from collections import OrderedDict
 
 SAM3_COMMIT = "e5c4f025d249bee7882e25251e6c331f3830d101"
@@ -10,6 +11,32 @@ MAX_CACHED_CONCEPTS = 64
 CHECKPOINT_REPO = "facebook/sam3"
 CHECKPOINT_REVISION = "3c879f39826c281e95690f02c7821c4de09afae7"
 CHECKPOINT_FILE = "sam3.pt"
+# forward_text returns seq-first features/embeds and batch-first mask; the
+# concatenation axis per key is what turns cached single-concept encodings
+# into one batched language input without re-encoding (see _language_batch).
+_LANGUAGE_CAT_DIM = {"language_features": 1, "language_embeds": 1, "language_mask": 0}
+
+
+def concept_batch_size():
+    """Concepts per grounding-head pass when SPYGLASS_CONCEPT_BATCH=1.
+
+    Default off (returns 1, the serial path) until the GPU A/B in
+    bench_concept_batch_modal.py measures speed and mask equivalence on the
+    L4: the head's FLOPs per concept do not disappear, only the launches
+    parallelise, and bf16 kernel tiling changes with batch shape. An
+    explicit SPYGLASS_CONCEPT_BATCH_SIZE chunks the batch (pred_masks is
+    ~33 MB per concept in bf16); unset means all concepts in one pass.
+    """
+    if os.environ.get("SPYGLASS_CONCEPT_BATCH", "").strip() != "1":
+        return 1
+    raw = os.environ.get("SPYGLASS_CONCEPT_BATCH_SIZE", "").strip()
+    if not raw:
+        return None  # one pass for every concept
+    try:
+        size = int(raw)
+    except ValueError:
+        return None
+    return size if size > 1 else 1
 
 
 def _cpu_only():
@@ -46,10 +73,14 @@ class Sam3:
     def __init__(self, device=None, threshold=0.5):
         import torch
         from huggingface_hub import hf_hub_download
+        from sam3.model import box_ops
+        from sam3.model.data_misc import interpolate
         from sam3.model.sam3_image_processor import Sam3Processor
         from sam3.model_builder import build_sam3_image_model
 
         self.torch = torch
+        self._box_ops = box_ops
+        self._interpolate = interpolate
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
         checkpoint = hf_hub_download(CHECKPOINT_REPO, CHECKPOINT_FILE, revision=CHECKPOINT_REVISION)
         with self._placement():
@@ -60,9 +91,11 @@ class Sam3:
         self._forward_grounding = model.forward_grounding
         self._language = OrderedDict()
         self._dummy_prompt = None
+        self._find_stages = {}  # concepts-per-pass -> (FindStage, dummy prompt)
+        self.concept_batch = concept_batch_size()
         self.info = {"model": "SAM 3", "code_commit": SAM3_COMMIT, "checkpoint": f"{CHECKPOINT_REPO}/{CHECKPOINT_FILE}",
                      "checkpoint_revision": CHECKPOINT_REVISION, "device": self.device, "precision": "bfloat16",
-                     "score_threshold": threshold}
+                     "score_threshold": threshold, "concept_batch": self.concept_batch}
 
     def _placement(self):
         return _cpu_only() if self.device == "cpu" else contextlib.nullcontext()
@@ -102,12 +135,82 @@ class Sam3:
             self._language.popitem(last=False)
         return cached
 
+    def _language_batch(self, concepts):
+        """Cached per-concept text encodings concatenated into one language input.
+
+        forward_text pads to a fixed context length, so a single-concept
+        encoding (32, 1, 256) / (1, 32) concatenates exactly; the tensors the
+        head sees are bit-for-bit the serial ones, only stacked. Encoding the
+        list jointly per frame would throw the cache away and repay the text
+        tower every frame.
+        """
+        parts = [self._language_outputs(concept) for concept in concepts]
+        unknown = set(parts[0]) - set(_LANGUAGE_CAT_DIM)
+        if unknown:
+            raise ValueError(f"forward_text returned keys with no batch axis: {sorted(unknown)}")
+        return {key: self.torch.cat([part[key] for part in parts], dim=_LANGUAGE_CAT_DIM[key])
+                for key in parts[0]}
+
+    def _find_stage(self, count):
+        """(FindStage, dummy prompt) routing `count` concepts over one frame.
+
+        The grounding head's batch is a set of find-queries by design — this
+        is the official training collator's layout (img_ids all pointing at
+        the one image, text_ids arange over the prompt batch), not a hack.
+        Only Sam3Processor pins it to one prompt. Cached per count (1..10).
+        """
+        if not hasattr(self, "_find_stages"):
+            self._find_stages = {}
+        if count not in self._find_stages:
+            factory = getattr(self, "_find_stage_factory", None)
+            if factory is None:
+                from sam3.model.data_misc import FindStage as factory
+
+            find_stage = factory(
+                img_ids=self.torch.zeros(count, device=self.device, dtype=self.torch.long),
+                text_ids=self.torch.arange(count, device=self.device, dtype=self.torch.long),
+                input_boxes=None, input_boxes_mask=None, input_boxes_label=None,
+                input_points=None, input_points_mask=None)
+            dummy = self.processor.model._get_dummy_prompt(num_prompts=count)
+            self._find_stages[count] = (find_stage, dummy)
+        return self._find_stages[count]
+
+    def _detections(self, class_id, probs, boxes, masks, width, height):
+        """One concept's slice of a grounding output -> detection dicts.
+
+        Shared by the serial and batched paths, so the A/B measures the head
+        and nothing else. probs/boxes/masks are (queries,), (queries, 4),
+        (queries, h, w) for this concept only.
+        """
+        keep = probs > self.processor.confidence_threshold
+        boxes = self._box_ops.box_cxcywh_to_xyxy(boxes[keep]) * \
+            self.torch.tensor([width, height, width, height], device=self.device)[None, :]
+        masks = self._interpolate(masks[keep].unsqueeze(1), (height, width),
+                                  mode="bilinear", align_corners=False).sigmoid() > 0.5
+        return [{"class_id": class_id, "score": round(float(score.float()), 4),
+                 "box": [round(float(v), 2) for v in box.float()],
+                 "mask": mask[0].cpu().numpy()}
+                for box, score, mask in zip(boxes, probs[keep], masks)]
+
+    def _ground(self, backbone_out, concepts, class_offset, width, height):
+        """One grounding pass for `concepts` (a chunk), detections in order."""
+        backbone_out.update(self._language_batch(concepts))
+        find_stage, dummy = self._find_stage(len(concepts))
+        output = self._forward_grounding(backbone_out=backbone_out, find_input=find_stage,
+                                         geometric_prompt=dummy, find_target=None)
+        # (concepts, queries): presence is per concept, as in the serial path.
+        probs = (output["pred_logits"].sigmoid()
+                 * output["presence_logit_dec"].sigmoid().unsqueeze(1)).squeeze(-1)
+        detections = []
+        for index in range(len(concepts)):
+            detections += self._detections(class_offset + index, probs[index],
+                                           output["pred_boxes"][index],
+                                           output["pred_masks"][index], width, height)
+        return detections
+
     def __call__(self, image, concepts):
         """The image embedding is computed once and reused for every concept."""
-        import torch
-        from sam3.model import box_ops
-        from sam3.model.data_misc import interpolate
-
+        torch = self.torch
         processor = self.processor
         detections = []
         with self._placement(), torch.autocast(self.device, dtype=torch.bfloat16), torch.inference_mode():
@@ -116,6 +219,16 @@ class Sam3:
             else:
                 width, height = image.size
             backbone_out = self._encode_image(self._pixels(image))
+            chunk = getattr(self, "concept_batch", 1) or len(concepts)
+            if chunk > 1 and len(concepts) > 1:
+                # All concepts (or chunks of them) in one grounding pass each:
+                # same backbone_out, language inputs stacked from the cache.
+                # No attention crosses concepts in the head; only bf16 kernel
+                # tiling changes with batch shape. Fails loud, no fallback.
+                for start in range(0, len(concepts), chunk):
+                    detections += self._ground(backbone_out, concepts[start:start + chunk],
+                                               start, width, height)
+                return detections
             if self._dummy_prompt is None:
                 self._dummy_prompt = processor.model._get_dummy_prompt()
             for class_id, concept in enumerate(concepts):
@@ -128,13 +241,6 @@ class Sam3:
                                                  geometric_prompt=self._dummy_prompt, find_target=None)
                 probs = (output["pred_logits"].sigmoid()
                          * output["presence_logit_dec"].sigmoid().unsqueeze(1)).squeeze(-1)
-                keep = probs > processor.confidence_threshold
-                boxes = box_ops.box_cxcywh_to_xyxy(output["pred_boxes"][keep]) * \
-                    torch.tensor([width, height, width, height], device=self.device)[None, :]
-                masks = interpolate(output["pred_masks"][keep].unsqueeze(1), (height, width),
-                                    mode="bilinear", align_corners=False).sigmoid() > 0.5
-                for box, score, mask in zip(boxes, probs[keep], masks):
-                    detections.append({"class_id": class_id, "score": round(float(score.float()), 4),
-                                       "box": [round(float(v), 2) for v in box.float()],
-                                       "mask": mask[0].cpu().numpy()})
+                detections += self._detections(class_id, probs[0], output["pred_boxes"][0],
+                                               output["pred_masks"][0], width, height)
         return detections
