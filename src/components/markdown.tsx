@@ -87,6 +87,11 @@ export function slugify(text: string): string {
   return text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 }
 
+/** A heading as plain words, for the contents list: the same inline markup as inline(), without the marks. */
+export function plainText(text: string): string {
+  return text.replace(/`([^`]+)`|\*\*([^*]+)\*\*|\[([^\]]+)\]\([^)\s]+\)/g, "$1$2$3");
+}
+
 /** Inline code, **bold** and [links](url). Everything else is plain text, escaped by React. */
 function inline(text: string): ReactNode[] {
   return text.split(/(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\([^)\s]+\))/).map((part, n) => {

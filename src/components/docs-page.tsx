@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { PAGES, readPage } from "@/lib/docs";
 import { CopyButton } from "./copy-button";
-import { Markdown, parseMarkdown, slugify } from "./markdown";
+import { Markdown, parseMarkdown, plainText, slugify } from "./markdown";
 
 /** One docs page (the sidebar is in the layout): the page, the contents on the right, and previous and next. */
 export function DocsPage({ slug }: { slug: string }) {
@@ -36,7 +36,7 @@ export function DocsPage({ slug }: { slug: string }) {
           <ul>
             {headings.map((heading) => (
               <li key={heading.text} className={heading.level === 3 ? "docs-toc-sub" : undefined}>
-                <a href={`#${slugify(heading.text)}`}>{heading.text}</a>
+                <a href={`#${slugify(heading.text)}`}>{plainText(heading.text)}</a>
               </li>
             ))}
           </ul>
