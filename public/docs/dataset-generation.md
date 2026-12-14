@@ -3,7 +3,7 @@
 A finished job downloads to one folder. The folder has the same files for every format, plus the label files for that format.
 
 ```bash
-spyglass annotate ./video.mp4 --objects "hand" --format yolo --max-credits 200 --output ./dataset
+spyglass annotate ./video.mp4 --objects "hand" --format yolo --max-cost 0.50 --output ./dataset
 ```
 
 ## Folder layout
@@ -61,12 +61,15 @@ seconds_total               time for the whole job
 seconds_inference           time spent in SAM 3
 device                      the hardware that ran SAM 3
 limitations                 what the run cannot tell you
+produced                    video frames and still images produced, which set the charge
+concept_batching            optional: how the object names were grouped for SAM 3
 ```
 
-Example values for a YOLO job with `--objects "hand,screwdriver,glove"` on one video and one photo. The numbers are examples:
+Example values for a YOLO job with `--objects "hand,screwdriver,glove"` on two videos and one photo. The numbers are examples:
 
 ```json
 {
+  "produced": { "video_frames": 2, "images": 1 },
   "images": 3,
   "objects": 7,
   "objects_per_class": {
@@ -104,6 +107,8 @@ Example values for a YOLO job with `--objects "hand,screwdriver,glove"` on one v
 Field types:
 
 - `images`, `objects` and `near_duplicates_removed` are integers.
+- `produced` has the integers `video_frames` and `images`.
+- `concept_batching` is an object that only some runs have. Treat it as optional.
 - `objects_per_class` maps each class name to an integer. Every name in `--objects` is a key, so a class with no objects shows `0`.
 - `images_without_detections` is an array of paths relative to the dataset folder, such as `images/000002.jpg`. It is a list, not a count.
 - `failures` is an array of objects with `source` (the input file name) and `error` (a message). `timestamp` is on failures of a frame: seconds into a video, or `null` for a still image. An input that was skipped or could not be read has only `source` and `error`.
@@ -115,6 +120,6 @@ Read `report.json` before you train. Check `failures` and `images_without_detect
 
 ## Re-run a job
 
-Running the same `annotate` command again resumes the same job. The job is not charged twice. `--output` must be empty or missing. If the results were already deleted, the CLI starts a new job, and that job uses credits again.
+Running the same `annotate` command again resumes the same job. The job is not charged twice. `--output` must be empty or missing. If the results were already deleted, the CLI starts a new job, and that job is charged again.
 
 See [Known limitations](/docs/known-limitations) for the `data.yaml` split.

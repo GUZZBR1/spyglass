@@ -9,8 +9,8 @@ spyglass works with a small set of terms. The rest of the documentation uses the
 | Input | An image, a video, a folder of media, or a direct link to a media file. |
 | Object | A thing to find, named in plain words, such as `hand` or `screwdriver`. |
 | Frame | One image taken from a video. Each frame is labeled on its own. |
-| Job | One run: the inputs, the objects, the format and a credit limit. |
-| Credit | The unit of billing. 1 credit = 1 image produced. |
+| Job | One run: the inputs, the objects, the format and a cost ceiling. |
+| Balance | Dollars of processing. Video is $0.10/min at 1 FPS; images are $2 per 1,000. You pay only for processed frames. |
 | Dataset | The output folder: images, labels and two report files. |
 | Format | The label format of the dataset: `coco`, `yolo` or `yolo-seg`. |
 

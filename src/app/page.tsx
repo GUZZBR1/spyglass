@@ -89,14 +89,14 @@ export default function Home() {
 
         <section className="wrap cli" id="cli">
           <h2>Let your agent do the labeling</h2>
-          <p>Give it this one line. It reads the instructions, sets up the command and asks before spending credits.</p>
+          <p>Give it this one line. It reads the instructions, sets up the command and asks before spending your balance.</p>
           <p className="agent">
             <code>{AGENT_PROMPT}</code>
             <CopyButton text={AGENT_PROMPT} />
           </p>
           <pre>
             <code>{`$ spyglass annotate ./video.mp4 --objects auto \\
-    --frames 200 --format yolo-seg --max-credits 400`}</code>
+    --frames 200 --format yolo-seg --max-cost 1.00`}</code>
           </pre>
           <p>
             <Link href="/docs/cli-reference">CLI reference</Link> ·{" "}
@@ -106,7 +106,7 @@ export default function Home() {
 
         <section className="wrap curate">
           <h2>Less footage, better labels</h2>
-          <p>Video repeats itself. Sample it, drop near duplicates, and spend credits on frames that differ.</p>
+          <p>Video repeats itself. Sample it, drop near duplicates, and spend only on frames that differ.</p>
           <FrameDemo />
         </section>
 
@@ -121,7 +121,7 @@ export default function Home() {
         <section className="demo" id="demo">
           <div className="wrap">
             <h2>Join the private beta</h2>
-            <p>Access is by invitation. Tell us what you record and what you need labeled, and we will reply with a link and credits.</p>
+            <p>Access is by invitation. Tell us what you record and what you need labeled, and we will reply with a link and $20 of free processing balance.</p>
             {CONTACT ? (
               <a className="mail" href={MAILTO}>
                 Email us for access →

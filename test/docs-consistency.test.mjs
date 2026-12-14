@@ -54,3 +54,30 @@ test("every redirect destination is a real docs page", () => {
 test("public skill copy matches the CLI skill", () => {
   assert.equal(read("public/skill.md"), read("cli/SKILL.md"));
 });
+
+test("public surfaces price in dollars, never credits", () => {
+  const surfaces = [
+    ...docsFiles().map((slug) => `public/docs/${slug}.md`),
+    "public/llms.txt",
+    "public/index.md",
+    "src/app/page.tsx",
+    "src/components/cost-estimator.tsx",
+    "src/components/site-footer.tsx",
+  ];
+  for (const surface of surfaces) {
+    assert.doesNotMatch(read(surface), /credit/i, `${surface} still presents credits as the commercial unit`);
+  }
+  const pricing = read("public/docs/pricing.md");
+  for (const expected of ["$0.10 per minute", "$6.00 per hour", "$2.00 per 1,000", "$20.00", "$0.25", "pay only for processed frames"]) {
+    assert.ok(pricing.includes(expected), `pricing page is missing ${expected}`);
+  }
+});
+
+test("the curl example authorizes enough for the frames it asks for", () => {
+  const [, frames, max] = read("public/docs/integration-guides.md").match(/"frames":(\d+),"max_cost_micro":(\d+)/);
+  assert.ok(Number(max) >= Math.ceil((Number(frames) * 5000) / 3), `${max} microdollars cannot cover ${frames} frames`);
+});
+
+test("the estimator command samples at the 1 FPS it prices", () => {
+  assert.match(read("src/components/cost-estimator.tsx"), /--interval 1 --frames/);
+});

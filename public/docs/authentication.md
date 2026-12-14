@@ -9,7 +9,7 @@ spyglass join "<your invite link>"
 ```
 
 ```text
-Logged in as you@example.com. Try: spyglass credits
+Logged in as you@example.com. Try: spyglass balance
 ```
 
 An invite link has the form `https://<host>/join#inv_...`. The part after `#` is the invite. `join` reads the host as the API address and saves the token.
@@ -45,7 +45,7 @@ Set two environment variables. No browser is needed.
 ```bash
 export SPYGLASS_API="https://api.spyglass-ai.workers.dev"
 export SPYGLASS_TOKEN="<token>"
-spyglass credits
+spyglass balance
 ```
 
 `SPYGLASS_TOKEN` takes precedence over the saved token. Keep it out of source control. A token is an account credential.

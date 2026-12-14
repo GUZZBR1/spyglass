@@ -3,7 +3,7 @@
 Choose the format with `--format`. The default is `coco`.
 
 ```bash
-spyglass annotate ./video.mp4 --objects "hand" --format yolo-seg --max-credits 200
+spyglass annotate ./video.mp4 --objects "hand" --format yolo-seg --max-cost 0.50
 ```
 
 | Format | Use it for | Label files |

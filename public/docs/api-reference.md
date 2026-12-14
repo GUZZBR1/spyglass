@@ -21,7 +21,7 @@ Get a token with `spyglass join` or `spyglass login`, then read it from `~/.conf
 Every error has this shape:
 
 ```json
-{"error": {"code": "over_max_cost", "message": "This job can use 300 credits, above the authorized maximum."}}
+{"error": {"code": "over_max_cost", "message": "This job can cost $0.50, above the authorized maximum."}}
 ```
 
 See [Limits and errors](/docs/limits-and-errors) for the codes.
@@ -31,12 +31,12 @@ See [Limits and errors](/docs/limits-and-errors) for the codes.
 :::tabs
 ::tab[curl]
 ```bash
-curl -s "$SPYGLASS_API/v1/credits" \
+curl -s "$SPYGLASS_API/v1/balance" \
   -H "authorization: Bearer $SPYGLASS_TOKEN"
 ```
 ::tab[CLI]
 ```bash
-spyglass credits
+spyglass balance
 ```
 :::
 
@@ -51,13 +51,13 @@ spyglass credits
 | `POST /v1/auth/token` | Body `{"device_code": "..."}`. Returns a token once the login is confirmed. |
 | `POST /v1/auth/logout` | Revokes the current token. |
 | `GET /v1/me` | The account email. |
-| `GET /v1/credits` | The balance, its unit and recent ledger entries. |
+| `GET /v1/balance` | The balance, its unit and recent ledger entries. |
 
 ### Estimates
 
 | Method and path | Does |
 |---|---|
-| `POST /v1/estimates` | Body: `files`, `objects`, `format`, `frames`, and optionally `interval` and `dedup`. Returns `max_credits`, `balance` and `affordable`. Uploads nothing. |
+| `POST /v1/estimates` | Body: `files`, `objects`, `format`, `frames`, and optionally `interval` and `dedup`. Returns `max_cost_micro`, `max_cost_usd`, `balance_micro`, `balance_usd` and `affordable`. Uploads nothing. |
 
 Example body:
 
@@ -69,7 +69,7 @@ Example body:
 
 | Method and path | Does |
 |---|---|
-| `POST /v1/jobs` | Creates a job. Same body as an estimate, plus `max_credits`. Send an `idempotency-key` header; keys match exactly. Retry-sequence clients may add `x-spyglass-resume-sequence: 1` (see [Integration guides](/docs/integration-guides#idempotency-keys)). |
+| `POST /v1/jobs` | Creates a job. Same body as an estimate, plus `max_cost_micro` (integer microdollars; 1 USD = 1,000,000). Send an `idempotency-key` header; keys match exactly. Retry-sequence clients may add `x-spyglass-resume-sequence: 1` (see [Integration guides](/docs/integration-guides#idempotency-keys)). |
 | `GET /v1/jobs` | The 20 most recent jobs. With `?active=1`, the jobs that are still active. With `?request_key=`, the job for that idempotency key, or `null`. |
 | `GET /v1/jobs/:id` | The state of a job, its report and its error. |
 | `PUT /v1/jobs/:id/files/:name` | Uploads a file. The body is the raw file. |

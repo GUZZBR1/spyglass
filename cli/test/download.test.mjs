@@ -17,7 +17,7 @@ before(async () => {
   server = createServer((req, res) => {
     if (req.headers.authorization !== "Bearer test-token") return res.writeHead(401).end();
     if (req.url === "/v1/jobs/job_test") return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
-      id: "job_test", state: "completed", reserved: 1, used: 1, error: null,
+      id: "job_test", state: "completed", reserved_micro: 2_000, used_micro: 2_000, reserved_usd: 0.002, used_usd: 0.002, error: null,
       report: { images: 1, objects: 1, failures: [] },
     }));
     if (req.url === "/v1/jobs/job_test/result") return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ files: ["images/000000.jpg"] }));

@@ -6,15 +6,15 @@ Annotate images and videos by naming what to find. Your files are uploaded to sp
 ```bash
 spyglass join "<your invite link>"
 spyglass estimate ./video.mp4 --objects "hand,screwdriver" --frames 200
-spyglass annotate ./video.mp4 --objects "hand,screwdriver" --frames 200 --format yolo-seg --max-credits 200 --output ./dataset
-spyglass discover ./video.mp4 --max-credits 200   # name the objects first (10 credits per sampled frame)
-spyglass annotate ./video.mp4 --objects auto --frames 200 --max-credits 400 --output ./dataset
+spyglass annotate ./video.mp4 --objects "hand,screwdriver" --frames 200 --format yolo-seg --max-cost 0.50 --output ./dataset
+spyglass discover ./video.mp4 --max-cost 0.25   # name the objects first (flat $0.25 standalone)
+spyglass annotate ./video.mp4 --objects auto --frames 200 --max-cost 1.00 --output ./dataset
 ```
 
-`--max-credits` is required: a job never uses more. 1 credit = 1 image. Output is JSON automatically when piped (`--json` forces it, `--no-json` forces text); progress is JSON Lines on stderr, and errors include a `hint` and the `next` command. `spyglass limits` and `spyglass doctor` orient an agent in one call.
+`--max-cost` is required, in dollars: a job never costs more. Video is $0.10 per minute at 1 frame per second, images are $2 per 1,000, discovery is included with `--objects auto` (standalone discovery is a flat $0.25), and you pay only for processed frames. Output is JSON automatically when piped (`--json` forces it, `--no-json` forces text); progress is JSON Lines on stderr, and errors include a `hint` and the `next` command. `spyglass limits` and `spyglass doctor` orient an agent in one call.
 Without a browser (CI), set `SPYGLASS_TOKEN` and `SPYGLASS_API`.
 
-Exit codes: 0 ok, 1 failed, 2 bad usage, 3 not logged in, 4 over budget or no credits, 5 still running.
+Exit codes: 0 ok, 1 failed, 2 bad usage, 3 not logged in, 4 over budget or insufficient balance, 5 still running.
 
 A direct link to a video or image works as input; your machine downloads it and then uploads it. Web pages such as
 YouTube are not supported. Links and redirects must resolve to public hosts; local/private network addresses and

@@ -12,15 +12,15 @@ in COCO, YOLO detection or YOLO segmentation format.
 ## Access
 
 Private beta, by invitation. No payments. To ask for access, use the "Email us for access" button on https://spyglass-roan.vercel.app/ and say
-what you want to annotate. You receive an invite link with credits (1 credit = 1 image).
+what you want to annotate. You receive an invite link with $20 of free processing balance. Video is $0.10/min at 1 FPS, images $2 per 1,000.
 
-Estimate first: it uploads nothing and prints the most credits the job can use. Approve that total, then label with it as the cap.
+Estimate first: it uploads nothing and prints the most dollars the job can cost. Approve that total, then label with it as the cap.
 
 ```
 npm install -g @spyglass-ai/cli
 spyglass join "<your invite link>"
 spyglass estimate ./video.mp4 --objects auto --frames 200 --format yolo-seg
-spyglass annotate ./video.mp4 --objects auto --frames 200 --format yolo-seg --max-credits <approved-max>
+spyglass annotate ./video.mp4 --objects auto --frames 200 --format yolo-seg --max-cost <approved-max>
 ```
 
 More: https://spyglass-roan.vercel.app/docs.md and https://spyglass-roan.vercel.app/skill.md

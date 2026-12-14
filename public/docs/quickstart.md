@@ -22,7 +22,7 @@ With `--format coco`, annotations.json (boxes and masks) replaces data.yaml and 
 
 ## Two ways to start
 
-- **With a coding agent.** Click **Copy for your agent** on this page and give it to your agent, or read [Documentation for AI agents](/docs/agents). Or use **View as Markdown** at the top of this page. The agent estimates the cost and asks you before it uploads a file or spends credits.
+- **With a coding agent.** Click **Copy for your agent** on this page and give it to your agent, or read [Documentation for AI agents](/docs/agents). Or use **View as Markdown** at the top of this page. The agent estimates the cost and asks you before it uploads a file or spends balance. Agents: follow https://spyglass-roan.vercel.app/skill.md, and do not upload or spend before the user approves.
 - **By hand.** Follow the five steps below.
 
 ## 1. Install
@@ -41,7 +41,7 @@ spyglass join "<your invite link>"
 ```
 
 ```text
-Logged in as you@example.com. Try: spyglass credits
+Logged in as you@example.com. Try: spyglass balance
 ```
 
 ## 3. Estimate
@@ -49,42 +49,42 @@ Logged in as you@example.com. Try: spyglass credits
 Check your balance:
 
 ```bash
-spyglass credits
+spyglass balance
 ```
 
 ```text
-500 credits (1 credit = 1 image)
+$20.00 balance (video $0.10/min at 1 FPS, images $2 per 1,000)
 ```
 
-`estimate` uploads nothing. It prints the most credits the job can use.
+`estimate` uploads nothing. It prints the most dollars the job can cost.
 
 ```bash
 spyglass estimate ./video.mp4 --objects "hand,screwdriver" --frames 200
 ```
 
 ```text
-Up to 200 credits. Balance: 500.
+Up to $0.333334. Balance: $20.00. You pay only for processed frames.
 ```
 
-The `--max-credits` in the next step is a cap: the job never uses more than that number. The 500 credits in these examples are only an example, not a starting balance.
+The `--max-cost` in the next step is a cap in dollars: the job never costs more than that.
 
 ## 4. Annotate
 
-`annotate` uploads the file, runs the job, and downloads the dataset to `./dataset`. `--max-credits` is required.
+`annotate` uploads the file, runs the job, and downloads the dataset to `./dataset`. `--max-cost` is required.
 
 ```bash
 spyglass annotate ./video.mp4 \
   --objects "hand,screwdriver" \
   --frames 200 \
   --format yolo-seg \
-  --max-credits 200 \
+  --max-cost 0.50 \
   --output ./dataset
 ```
 
 Progress goes to stderr:
 
 ```text
-job job_4f1c9a: up to 200 credits reserved
+job job_4f1c9a: up to $0.333334 reserved
 uploaded 1/1
 job_4f1c9a: queued
 job_4f1c9a: processing
@@ -95,12 +95,12 @@ downloaded 377/377
 The final line goes to stdout:
 
 ```text
-187 images, 412 objects in ./dataset. Used 187 credits in 94s.
+187 images, 412 objects in ./dataset. Used $0.311667 in 94s.
 ```
 
 The numbers on this page are examples. Your job prints its own.
 
-To have the objects found for you, use `--objects auto` instead of a list. Discovery runs first, inside the same `--max-credits`. See [Object discovery](/docs/object-discovery).
+To have the objects found for you, use `--objects auto` instead of a list. Discovery runs first and is included, but its $0.25 is held until the annotation completes, so `--max-cost` must cover both. For the example above, raise it to `0.60`, or run `spyglass estimate ./video.mp4 --objects auto --frames 200` and use the total. See [Object discovery](/docs/object-discovery).
 
 ## 5. Read the output
 
@@ -116,7 +116,7 @@ See [Dataset generation](/docs/dataset-generation) for every file.
 `--json` prints JSON. From CLI 0.2.1, JSON is also automatic when stdout is not a terminal. The result is one JSON object on stdout; progress is JSON Lines on stderr.
 
 ```bash
-spyglass annotate ./video.mp4 --objects "hand" --max-credits 200 --json > result.json
+spyglass annotate ./video.mp4 --objects "hand" --max-cost 0.50 --json > result.json
 ```
 
 ## Next steps

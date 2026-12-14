@@ -3,7 +3,7 @@
 spyglass labels a dataset in four steps. You give it the inputs and the object names. It returns the labels.
 
 ```bash
-spyglass annotate ./clips --objects "hand" --frames 300 --max-credits 300
+spyglass annotate ./clips --objects "hand" --frames 300 --max-cost 1.00
 ```
 
 ## The four steps

@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 
 const CLI = process.env.SPYGLASS_RECORD ?? fileURLToPath(new URL("../dist/index.js", import.meta.url));
 const FIXTURE = new URL("fixtures/contract.json", import.meta.url);
-const job = { id: "job_1", state: "completed", reserved: 1, used: 1, error: null,
+const job = { id: "job_1", state: "completed", reserved_micro: 2_000, used_micro: 2_000, reserved_usd: 0.002, used_usd: 0.002, error: null,
   report: { images: 1, objects: 2, failures: [] } };
 const concepts = [{ name: "cat", categories: { animal: 1 }, frames_seen: 1, example_phrases: [], verified: null }];
 let server, api, home, found = concepts;
@@ -29,11 +29,14 @@ before(async () => {
       const body = req.headers["content-type"] === "application/json" ? JSON.parse(data) : {};
       const path = req.url.split("?")[0];
       if (path === "/v1/estimates") {
-        const max = body.kind === "discover" ? body.frames * 10 : body.frames > 500 ? 5000 : 1;
-        return json({ max_credits: max, balance: 1000, affordable: max <= 1000 });
+        const max = body.kind === "discover" ? (body.included ? 0 : 250_000) : body.frames > 500 ? 10_000_000 : 2_000;
+        return json({ max_cost_micro: max, max_cost_usd: max / 1_000_000, balance_micro: 20_000_000,
+          balance_usd: 20, affordable: max <= 20_000_000,
+          breakdown: { video_frames: 0, images: body.kind === "discover" ? 0 : 1,
+            sampled_frames: body.kind === "discover" ? body.frames : 0, discovery_micro: 0 } });
       }
       if (path === "/v1/jobs" && req.method === "POST") {
-        if (body.max_credits < 1) return json({ error: { code: "over_max_cost", message: "Too costly." } }, 402);
+        if (body.max_cost_micro < 1) return json({ error: { code: "over_max_cost", message: "Too costly." } }, 402);
         const report = body.kind === "discover" ? { ...job.report, kind: "discover", concepts: found } : job.report;
         return json({ ...job, report });
       }
@@ -41,7 +44,7 @@ before(async () => {
       if (path === "/v1/jobs/job_1/result") return json({ files: ["report.json"] });
       if (path === "/v1/jobs/job_1/result/report.json") return res.writeHead(200).end("{}");
       if (path === "/v1/jobs/job_1") return json({ ...job, report: { ...job.report, kind: "discover", concepts: found } });
-      if (path === "/v1/jobs/job_1/cancel") return json({ ...job, state: "cancelled", used: 0 });
+      if (path === "/v1/jobs/job_1/cancel") return json({ ...job, state: "cancelled", used_micro: 0, used_usd: 0 });
       return json({ error: { code: "not_found", message: "Unknown job." } }, 404);
     });
   });
@@ -65,12 +68,12 @@ test("work commands without a TTY answer exactly as on main", async () => {
   const cases = {
     estimate: ["estimate", "a.jpg", "--objects", "cat"],
     estimateAuto: ["estimate", ...auto],
-    discover: ["discover", "a.jpg", "--max-credits", "200"],
-    annotate: ["annotate", "a.jpg", "--objects", "cat", "--max-credits", "5", "--output", "one"],
-    annotateAuto: ["annotate", ...auto, "--max-credits", "400", "--output", "two"],
-    annotateNoWait: ["annotate", "a.jpg", "--objects", "cat", "--max-credits", "5", "--no-wait"],
-    overCap: ["annotate", ...auto, "--frames", "900", "--max-credits", "5"],
-    noMaxCredits: ["annotate", "a.jpg", "--objects", "cat"],
+    discover: ["discover", "a.jpg", "--max-cost", "0.25"],
+    annotate: ["annotate", "a.jpg", "--objects", "cat", "--max-cost", "0.01", "--output", "one"],
+    annotateAuto: ["annotate", ...auto, "--max-cost", "0.01", "--output", "two"],
+    annotateNoWait: ["annotate", "a.jpg", "--objects", "cat", "--max-cost", "0.01", "--no-wait"],
+    overCap: ["annotate", ...auto, "--frames", "900", "--max-cost", "0.01"],
+    noMaxCost: ["annotate", "a.jpg", "--objects", "cat"],
     badNumber: ["estimate", "a.jpg", "--objects", "cat", "--frames", "no"],
     missingInput: ["estimate", "nothing.mp4", "--objects", "cat"],
     jobs: ["jobs"],
@@ -82,7 +85,7 @@ test("work commands without a TTY answer exactly as on main", async () => {
   const results = {};
   for (const [name, args] of Object.entries(cases)) results[name] = await run(args);
   found = [];
-  results.nothingFound = await run(["annotate", ...auto, "--max-credits", "400", "--output", "four"]);
+  results.nothingFound = await run(["annotate", ...auto, "--max-cost", "0.01", "--output", "four"]);
   if (process.env.SPYGLASS_RECORD) return writeFileSync(FIXTURE, JSON.stringify(results, null, 2) + "\n");
   assert.deepEqual(results, JSON.parse(readFileSync(FIXTURE, "utf8")));
 });

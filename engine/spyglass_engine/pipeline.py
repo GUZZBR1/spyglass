@@ -251,8 +251,13 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
         "classes": concepts, "format": fmt, "model": info, **strategy_field,
         "settings": {"max_frames": max_frames, "interval": interval, "dedup_threshold": dedup},
         "annotation_origin": "model, not human reviewed", "images": entries})
+    # Produced split by source type: the API prices video frames and still
+    # images at different rates, so settlement needs both counts.
+    video_exts = (".mp4", ".mov", ".mkv", ".webm", ".avi")
+    produced_video = sum(1 for e in entries if e["source"].lower().endswith(video_exts))
     report = {
         **strategy_field,
+        "produced": {"video_frames": produced_video, "images": len(records) - produced_video},
         "images": len(records), "objects": sum(counts.values()), "objects_per_class": counts,
         "images_without_detections": empty, "failures": failures, "near_duplicates_removed": duplicates,
         "seconds_total": round(time.monotonic() - started, 2), "seconds_inference": round(inference_seconds, 2),

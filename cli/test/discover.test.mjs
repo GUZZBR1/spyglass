@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -8,7 +8,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-let server, api, input, jobs, keys, balance, resumeHeaders;
+let server, api, input, jobs, keys, balance, resumeHeaders, expired;
 
 const concepts = [
   { name: "cat", categories: { animal: 2 }, frames_seen: 2, example_phrases: ["two cats"], verified: null },
@@ -17,7 +17,7 @@ const concepts = [
 ];
 
 before(async () => {
-  jobs = new Map(); keys = new Map(); balance = 1000; resumeHeaders = [];
+  jobs = new Map(); keys = new Map(); balance = 20_000_000; resumeHeaders = []; expired = new Set();
   server = createServer((req, res) => {
     const json = (body, status = 200) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
     let data = "";
@@ -25,8 +25,11 @@ before(async () => {
     req.on("end", () => {
       let body = {}; try { body = data ? JSON.parse(data) : {}; } catch {}
       if (req.url === "/v1/estimates") {
-        const max = body.kind === "discover" ? body.frames * 10 : body.frames;
-        return json({ max_credits: max, balance, affordable: balance >= max, config: body });
+        const max = body.kind === "discover" ? 250_000 : body.frames * 2_000;
+        return json({ max_cost_micro: max, max_cost_usd: max / 1_000_000, balance_micro: balance,
+          balance_usd: balance / 1_000_000, affordable: balance >= max, config: body,
+          breakdown: { video_frames: 0, images: body.kind === "discover" ? 0 : body.frames,
+            sampled_frames: body.kind === "discover" ? body.frames : 0, discovery_micro: max && body.kind === "discover" ? max : 0 } });
       }
       if (req.url.startsWith("/v1/jobs?request_key=")) {
         resumeHeaders.push(req.headers["x-spyglass-resume-sequence"]);
@@ -38,8 +41,9 @@ before(async () => {
         const key = req.headers["idempotency-key"];
         if (keys.has(key)) return json(jobs.get(keys.get(key)));
         const id = `job_${jobs.size + 1}`;
-        const job = { id, state: "uploading", reserved: body.kind === "discover" ? body.frames * 10 : body.frames,
-          used: null, error: null, report: null, config: body };
+        const reserved = body.kind === "discover" ? 250_000 : body.frames * 2_000;
+        const job = { id, state: "uploading", reserved_micro: reserved, used_micro: null,
+          reserved_usd: reserved / 1_000_000, used_usd: null, error: null, report: null, config: body };
         jobs.set(id, job); keys.set(key, id);
         return json(job, 201);
       }
@@ -50,14 +54,15 @@ before(async () => {
         if (match[2] === "/start") {
           job.state = "completed";
           if (job.config.kind === "discover") {
-            job.used = 20;
-            job.report = { kind: "discover", sampled_frames: 2, credits: 20, images: 20, concepts, failures: [] };
+            job.used_micro = job.reserved_micro; job.used_usd = job.reserved_usd;
+            job.report = { kind: "discover", sampled_frames: 2, images: 2, concepts, failures: [] };
           } else {
-            job.used = job.reserved;
-            job.report = { images: job.reserved, objects: job.config.objects.length, failures: [] };
+            job.used_micro = job.reserved_micro; job.used_usd = job.reserved_usd;
+            job.report = { images: job.config.frames, objects: job.config.objects.length, failures: [] };
           }
           return json(job);
         }
+        if (match[2] === "/result" && expired.has(job.id)) return json({ error: { code: "expired", message: "expired" } }, 410);
         if (match[2] === "/result") return json({ files: ["report.json"] });
         if (match[2]?.startsWith("/result/")) return res.writeHead(200).end("{}");
         return json(job);
@@ -88,12 +93,13 @@ function run(args) {
 }
 
 test("discover prints concepts with categories and verified state", async () => {
-  const result = await run(["discover", input, "--frames", "5", "--max-credits", "50"]);
+  const result = await run(["discover", input, "--frames", "5", "--max-cost", "0.25"]);
   assert.equal(result.code, 0, result.stderr);
   const data = JSON.parse(result.stdout);
   assert.deepEqual(data.concepts.map((c) => c.name), ["cat", "chicken wing", "couch"]);
-  assert.equal(data.credits_used, 20);
-  const again = await run(["discover", input, "--frames", "5", "--max-credits", "50"]);
+  assert.equal(data.cost_used_micro, 250_000);
+  assert.equal(data.cost_used_usd, 0.25);
+  const again = await run(["discover", input, "--frames", "5", "--max-cost", "0.25"]);
   assert.equal(JSON.parse(again.stdout).id, data.id, "same command resumes, never double-bills");
   assert.ok(resumeHeaders.length > 0 && resumeHeaders.every((h) => h === "1"), "CLI opts into sequence resolution on create and lookup");
 });
@@ -102,49 +108,133 @@ test("estimate --objects auto shows discover + annotate + total", async () => {
   const result = await run(["estimate", input, "--objects", "auto", "--frames", "30", "--discover-frames", "5"]);
   assert.equal(result.code, 0, result.stderr);
   const data = JSON.parse(result.stdout);
-  assert.equal(data.discover_max_credits, 50);
-  assert.equal(data.annotate_max_credits, 30);
-  assert.equal(data.max_credits, 80);
+  assert.equal(data.discover_max_cost_micro, 250_000, "discovery hold, refunded on annotation");
+  assert.equal(data.net_max_cost_micro, data.annotate_max_cost_micro);
+  assert.equal(data.annotate_max_cost_micro, 60_000);
+  assert.equal(data.max_cost_micro, 310_000, "authorized total includes the hold");
+  assert.equal(data.max_cost_usd, 0.31);
 });
 
 test("annotate --objects auto discovers, skips verified-absent, annotates within budget", async () => {
   const dir = await mkdtemp(join(tmpdir(), "spyglass-cli-out-"));
   const output = join(dir, "dataset");
   const result = await run(["annotate", input, "--objects", "auto", "--frames", "30",
-    "--discover-frames", "5", "--max-credits", "80", "--output", output]);
+    "--discover-frames", "5", "--max-cost", "0.31", "--output", output]);
   assert.equal(result.code, 0, result.stderr + result.stdout);
   const data = JSON.parse(result.stdout);
   assert.deepEqual(data.discovered_objects, ["cat", "couch"]);
   const annotateJob = [...jobs.values()].find((j) => j.config.objects?.includes("cat"));
   assert.deepEqual(annotateJob.config.objects, ["cat", "couch"]);
+  assert.ok(annotateJob.config.included_discovery_job, "annotate links the discovery for its refund");
 });
 
-test("annotate --objects auto refuses when the total exceeds --max-credits", async () => {
+test("annotate --objects auto keeps the paid annotation when only the discovery expired", async () => {
+  const output = join(await mkdtemp(join(tmpdir(), "spyglass-cli-out-")), "dataset");
+  const args = ["annotate", input, "--objects", "auto", "--frames", "31",
+    "--discover-frames", "3", "--max-cost", "0.312", "--output", output, "--no-wait"];
+  const first = await run(args);
+  assert.equal(first.code, 0, first.stdout + first.stderr);
+  const annotation = JSON.parse(first.stdout);
+  const discovery = annotation.config.included_discovery_job;
+  expired.add(discovery);
+  const before = jobs.size;
+  const again = await run(args);
+  assert.equal(again.code, 0, again.stdout + again.stderr);
+  assert.equal(JSON.parse(again.stdout).id, annotation.id);
+  assert.equal(jobs.size, before, "discovery is not redone at all");
+});
+
+test("annotate --objects auto refuses when the total exceeds --max-cost", async () => {
   const before = jobs.size;
   const result = await run(["annotate", input, "--objects", "auto", "--frames", "30",
-    "--discover-frames", "5", "--max-credits", "79", "--output", join(tmpdir(), "spyglass-never")]);
+    "--discover-frames", "5", "--max-cost", "0.30", "--output", join(tmpdir(), "spyglass-never")]);
   assert.equal(result.code, 4);
   assert.equal(JSON.parse(result.stdout).error.code, "over_max_cost");
   assert.equal(jobs.size, before, "nothing was created or charged");
 });
 
-test("annotate --objects auto refuses upfront when balance covers discovery but not both legs", async () => {
-  balance = 60; // discovery up to 40 + annotation up to 30 = 70 > 60, cap 80 allows it
+test("annotate --objects auto refuses upfront when balance cannot cover annotation", async () => {
+  balance = 300_000; // hold + annotation need $0.31; the cap allows it, the balance does not
   const before = jobs.size;
   const result = await run(["annotate", input, "--objects", "auto", "--frames", "30",
-    "--discover-frames", "4", "--max-credits", "80", "--output", join(tmpdir(), "spyglass-never-2")]);
+    "--discover-frames", "4", "--max-cost", "0.31", "--output", join(tmpdir(), "spyglass-never-2")]);
   assert.equal(result.code, 4, result.stdout + result.stderr);
-  assert.equal(JSON.parse(result.stdout).error.code, "insufficient_credits");
+  assert.equal(JSON.parse(result.stdout).error.code, "insufficient_balance");
   assert.equal(jobs.size, before, "nothing was created or charged");
-  balance = 1000;
+  balance = 20_000_000;
 });
 
 test("annotate --objects auto resumes a paid discovery without demanding its balance again", async () => {
-  balance = 30; // only the annotation leg; discovery from the earlier test is already paid
+  balance = 60_000; // annotation leg only; the discovery hold makes it unaffordable
   const dir = await mkdtemp(join(tmpdir(), "spyglass-cli-out-"));
   const result = await run(["annotate", input, "--objects", "auto", "--frames", "30",
-    "--discover-frames", "5", "--max-credits", "80", "--output", join(dir, "dataset")]);
+    "--discover-frames", "5", "--max-cost", "0.31", "--output", join(dir, "dataset")]);
   assert.equal(result.code, 0, result.stdout + result.stderr);
   assert.deepEqual(JSON.parse(result.stdout).discovered_objects, ["cat", "couch"]);
-  balance = 1000;
+  balance = 20_000_000;
+});
+
+test("the printed estimate is a cap that --max-cost accepts", async () => {
+  const estimate = await run(["--no-json", "estimate", input, "--objects", "cat", "--frames", "6"]);
+  assert.equal(estimate.code, 0, estimate.stderr);
+  const [, cap] = estimate.stdout.match(/Up to \$([\d.]+)/);
+  assert.equal(cap, "0.012");
+  const result = await run(["annotate", input, "--objects", "cat", "--frames", "6", "--max-cost", cap, "--no-wait"]);
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).config.max_cost_micro, 12_000);
+});
+
+test("--max-cost parses dollars exactly and rejects unrepresentable amounts", async () => {
+  for (const bad of ["0", "-1", "1.1234567", "abc", "1,00"]) {
+    const result = await run(["discover", input, "--max-cost", bad]);
+    assert.equal(result.code, 2, bad);
+    assert.equal(JSON.parse(result.stdout).error.code, "usage", bad);
+  }
+  const ok = await run(["discover", input, "--frames", "5", "--max-cost", "0.250000"]);
+  assert.equal(ok.code, 0, ok.stdout + ok.stderr);
+});
+
+test("repeating auto after discovery expiry finds the annotation, never re-discovers", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "spyglass-cli-out-"));
+  const args = ["annotate", input, "--objects", "auto", "--frames", "25",
+    "--discover-frames", "3", "--max-cost", "0.31"];
+  const first = await run([...args, "--output", join(dir, "dataset")]);
+  assert.equal(first.code, 0, first.stdout + first.stderr);
+  const firstData = JSON.parse(first.stdout);
+  const jobsAfterFirst = jobs.size;
+  // Expire the discovery job: its key now resolves to a purged attempt, and
+  // the balance no longer covers a fresh hold plus annotation.
+  for (const [key, id] of keys) if (jobs.get(id).config.kind === "discover" && jobs.get(id).config.frames === 3) keys.delete(key);
+  balance = 0;
+  await rm(join(dir, "dataset"), { recursive: true });
+  const repeat = await run([...args, "--output", join(dir, "dataset")]);
+  balance = 20_000_000;
+  assert.equal(repeat.code, 0, repeat.stdout + repeat.stderr);
+  assert.equal(JSON.parse(repeat.stdout).id, firstData.id, "same annotation resumed");
+  assert.equal(jobs.size, jobsAfterFirst, "no new discovery, no second annotation");
+});
+
+test("auto key distinguishes replaced media at the same source", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "spyglass-cli-out-"));
+  const media = join(dir, "clip.jpg");
+  await writeFile(media, "abc");
+  const args = ["annotate", media, "--objects", "auto", "--frames", "24",
+    "--discover-frames", "2", "--max-cost", "0.31", "--output", join(dir, "dataset"), "--no-wait"];
+  const first = await run(args);
+  assert.equal(first.code, 0, first.stdout + first.stderr);
+  const firstData = JSON.parse(first.stdout);
+  assert.deepEqual(firstData.discovered_objects, ["cat", "couch"]);
+  const repeat = await run(args);
+  assert.equal(JSON.parse(repeat.stdout).id, firstData.id, "unchanged media resumes");
+  assert.deepEqual(JSON.parse(repeat.stdout).discovered_objects, ["cat", "couch"],
+    "resumed --no-wait still reports discovered objects");
+  // Replace the media with different bytes at the same path, same mtime:
+  // size is part of the identity, so this is a new run, not a resume.
+  const { stat, utimes } = await import("node:fs/promises");
+  const before = await stat(media);
+  await writeFile(media, "abcdef");
+  await utimes(media, before.atime, before.mtime);
+  const swapped = await run(args);
+  assert.equal(swapped.code, 0, swapped.stdout + swapped.stderr);
+  assert.notEqual(JSON.parse(swapped.stdout).id, firstData.id, "replaced media creates a new annotation");
 });

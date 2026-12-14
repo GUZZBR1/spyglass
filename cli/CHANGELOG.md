@@ -2,8 +2,12 @@
 
 ## 0.4.0
 
-If a script or agent reads help text, re-read it: the wording and layout changed. Command names,
-flags, JSON output, progress lines, error codes and the exit codes of work commands did not.
+Pricing moved from credits to dollars. `--max-cost <usd>` replaces `--max-credits`,
+`spyglass balance` replaces `spyglass credits`, and JSON cost fields are `*_usd` / `*_micro`
+(microdollars). There is no compatibility alias: an old CLI gets an upgrade hint. Video is
+$0.10 per minute at 1 frame per second, images $2 per 1,000, discovery is included with
+`annotate --objects auto`, standalone discovery is a flat $0.25, and you pay only for
+processed frames. Exit code 4 still means budget or balance.
 
 - **Mark.** The logo's four squares in lilac (`#AFA6FC`, or color 147 without truecolor) with the
   name and tagline, on the start screen, at the top of `--help` and at the end of the install
@@ -17,8 +21,8 @@ flags, JSON output, progress lines, error codes and the exit codes of work comma
 - `spyglass login` with no API address points to `spyglass join`. The error `message` changed; the
   code `no_api` and exit `2` did not.
 - `discover` wording. Its help now reads "list the objects in your media" (was "name the objects in
-  images or video, without labeling"), and `--frames` "frames to look at, 1 to 20, at 10 credits
-  each". In human-readable output each object is listed as `name  (group, seen in N frame(s))`:
+  images or video, without labeling"), and `--frames` "frames to look at, 1 to 20; standalone
+  discovery is a flat $0.25". In human-readable output each object is listed as `name  (group, seen in N frame(s))`:
   several groups are separated by commas instead of `/`, and `uncategorized` is no longer printed.
   With nothing found it says "No objects discovered" (was "No concepts discovered"). JSON output,
   including the `concepts` and `categories` fields, did not change.
