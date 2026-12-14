@@ -70,6 +70,28 @@ def resolve_concept_chunk(setting, n_concepts):
     return setting or n_concepts
 
 
+def describe_concept_strategy(setting, n_concepts):
+    """JSON-safe record of the grounding path one job actually takes.
+
+    The configured setting alone cannot answer "serial or batched?" after
+    the fact — under the adaptive default the answer depends on the
+    concept count, and a chunk cap changes the pass layout again. This
+    resolves all three into the record the pipeline stamps into the job
+    report and manifest, so the path is confirmable per job instead of
+    inferred from the deployment. `setting` is the raw
+    concept_batch_size() value ("adaptive", 1 for the kill switch, None
+    for forced batched, or an int chunk cap).
+    """
+    chunk = min(resolve_concept_chunk(setting, n_concepts), n_concepts)
+    return {
+        "mode": "batched" if chunk > 1 else "serial",
+        "setting": setting,
+        "concepts": n_concepts,
+        "chunk_size": chunk,
+        "passes_per_frame": -(-n_concepts // chunk),
+    }
+
+
 def compile_enabled(env=None):
     """SPYGLASS_COMPILE=1 opts in. Default off: compile is measured, not assumed."""
     return (os.environ if env is None else env).get("SPYGLASS_COMPILE", "").strip().lower() in ("1", "true", "yes")
@@ -170,6 +192,7 @@ class Sam3:
         self._dummy_prompt = None
         self._find_stages = {}  # concepts-per-pass -> (FindStage, dummy prompt)
         self.concept_batch = concept_batch_size()
+        self.last_concept_strategy = None  # set per call; see describe_concept_strategy
         self.info = {"model": "SAM 3", "code_commit": SAM3_COMMIT, "checkpoint": f"{CHECKPOINT_REPO}/{CHECKPOINT_FILE}",
                      "checkpoint_revision": CHECKPOINT_REVISION, "device": self.device, "precision": "bfloat16",
                      "score_threshold": threshold, "concept_batch": self.concept_batch,
@@ -309,6 +332,10 @@ class Sam3:
                 width, height = image.size
             backbone_out = self._encode_image(self._pixels(image))
             chunk = resolve_concept_chunk(
+                getattr(self, "concept_batch", 1), len(concepts))
+            # Stamped before branching so the record describes the path
+            # this call takes, even if a later frame fails.
+            self.last_concept_strategy = describe_concept_strategy(
                 getattr(self, "concept_batch", 1), len(concepts))
             if chunk > 1 and len(concepts) > 1:
                 # All concepts (or chunks of them) in one grounding pass each:

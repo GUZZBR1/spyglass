@@ -17,7 +17,7 @@ import pytest
 from PIL import Image
 
 from spyglass_engine.model import (
-    Sam3, concept_batch_size, resolve_concept_chunk)
+    Sam3, concept_batch_size, describe_concept_strategy, resolve_concept_chunk)
 
 
 class FakeTensor:
@@ -223,3 +223,38 @@ def test_adaptive_selection(monkeypatch):
     assert resolve_concept_chunk(1, 10) == 1  # kill switch path
     monkeypatch.setenv("SPYGLASS_CONCEPT_BATCH_SIZE", "4")
     assert resolve_concept_chunk("adaptive", 10) == 4
+
+
+def test_strategy_record_resolves_the_path_taken(monkeypatch):
+    monkeypatch.delenv("SPYGLASS_CONCEPT_BATCH_SIZE", raising=False)
+    # Adaptive default: the record, not the setting, says serial vs batched.
+    assert describe_concept_strategy("adaptive", 2) == {
+        "mode": "serial", "setting": "adaptive", "concepts": 2,
+        "chunk_size": 1, "passes_per_frame": 2}
+    assert describe_concept_strategy("adaptive", 5) == {
+        "mode": "batched", "setting": "adaptive", "concepts": 5,
+        "chunk_size": 5, "passes_per_frame": 1}
+    # Kill switch and forced batched, including the 1-concept corner.
+    assert describe_concept_strategy(1, 5)["mode"] == "serial"
+    assert describe_concept_strategy(1, 5)["passes_per_frame"] == 5
+    assert describe_concept_strategy(None, 1) == {
+        "mode": "serial", "setting": None, "concepts": 1,
+        "chunk_size": 1, "passes_per_frame": 1}
+    # Chunking is part of the record: cap 2 over 5 concepts = 3 passes.
+    assert describe_concept_strategy(2, 5) == {
+        "mode": "batched", "setting": 2, "concepts": 5,
+        "chunk_size": 2, "passes_per_frame": 3}
+    monkeypatch.setenv("SPYGLASS_CONCEPT_BATCH_SIZE", "4")
+    capped = describe_concept_strategy("adaptive", 10)
+    assert (capped["chunk_size"], capped["passes_per_frame"]) == (4, 3)
+
+
+def test_call_stamps_last_concept_strategy(monkeypatch):
+    monkeypatch.delenv("SPYGLASS_CONCEPT_BATCH_SIZE", raising=False)
+    model, _ = make_model(chunk="adaptive")
+    model(Image.new("RGB", (8, 6)), CONCEPTS[:2])
+    assert model.last_concept_strategy["mode"] == "serial"
+    model(Image.new("RGB", (8, 6)), CONCEPTS)
+    assert model.last_concept_strategy == {
+        "mode": "batched", "setting": "adaptive", "concepts": 5,
+        "chunk_size": 5, "passes_per_frame": 1}
