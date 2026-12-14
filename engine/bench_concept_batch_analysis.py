@@ -12,6 +12,26 @@ GPU_USD_PER_SECOND = 0.000206  # L4
 CPU_USD_PER_CORE_SECOND = 0.0000131
 CPU_CORES = 8
 RATE_USD_PER_SECOND = GPU_USD_PER_SECOND + CPU_CORES * CPU_USD_PER_CORE_SECOND
+# Memory bills at the higher of requested/used (Modal list Dec 2026:
+# US$ 0.00000222/GiB-second). The GT bench requests 8 GiB with a hard
+# 16 GiB limit, so the worst-case session rate is bounded and a rigid
+# dollar cap converts to a hard billed-seconds deadline.
+MEMORY_USD_PER_GIB_SECOND = 0.00000222
+MEMORY_REQUEST_GIB = 8
+MEMORY_LIMIT_GIB = 16
+WORST_RATE_USD_PER_SECOND = RATE_USD_PER_SECOND + \
+    MEMORY_LIMIT_GIB * MEMORY_USD_PER_GIB_SECOND
+
+
+def https_url(url):
+    """COCO publishes http:// URLs; never fetch benchmark inputs in clear."""
+    return "https://" + url[len("http://"):] if url.startswith("http://") else url
+
+
+def cap_deadline_seconds(cap_usd, scaledown_seconds):
+    """Seconds the remote call may run so load+compute+scaledown, billed
+    at the worst-case rate, stays inside the rigid cap."""
+    return cap_usd / WORST_RATE_USD_PER_SECOND - scaledown_seconds
 
 GATE = {"counts_equal": True, "max_score_diff": 0.01, "min_mask_iou": 0.99}
 
@@ -315,12 +335,12 @@ def score_image(gt, preds, iou_floor=None):
         used_g.add(gi)
         used_p.add(pi)
         matches.append({"gt_index": gi, "pred_index": pi,
-                        "category": gt[gi][0], "iou": round(iou, 4),
+                        "category": gt[gi][0], "iou": iou,
                         "score": preds[pi][2]})
     return {
         "gt": len(gt), "pred": len(preds), "tp": len(matches),
         "fp": len(preds) - len(used_p), "fn": len(gt) - len(used_g),
-        "iou_sum": round(sum(m["iou"] for m in matches), 4),
+        "iou_sum": sum(m["iou"] for m in matches),
         "matches": matches,
         "unmatched_gt": [gi for gi in range(len(gt)) if gi not in used_g],
         "unmatched_pred": [pi for pi in range(len(preds))
@@ -340,28 +360,31 @@ def _arm_metrics(per_image):
     return {
         "images": images, "gt_instances": gt, "predictions": pred,
         "tp": tp, "fp": fp, "fn": fn,
-        "precision": round(tp / pred, 4) if pred else None,
-        "recall": round(tp / gt, 4) if gt else None,
-        "mean_iou_matched": round(iou_sum / tp, 4) if tp else None,
-        "review_minutes_per_1000_images": round(
-            review_seconds / images * 1000 / 60, 2) if images else None,
+        # Full precision: margins and bootstrap consume these values;
+        # rounding here once approved a 0.5057 pp precision drop as
+        # exactly -0.500. Round only when presenting.
+        "precision": tp / pred if pred else None,
+        "recall": tp / gt if gt else None,
+        "mean_iou_matched": iou_sum / tp if tp else None,
+        "review_minutes_per_1000_images":
+            review_seconds / images * 1000 / 60 if images else None,
     }
 
 
 def _diff_metrics(serial, batched):
     def pp(a, b):
-        return round((b - a) * 100, 3) if a is not None and b is not None else None
+        return (b - a) * 100 if a is not None and b is not None else None
     review_delta_pct = 0.0 if not serial["review_minutes_per_1000_images"] \
         and not batched["review_minutes_per_1000_images"] else None
     if serial["review_minutes_per_1000_images"]:
-        review_delta_pct = round(
-            (batched["review_minutes_per_1000_images"]
-             / serial["review_minutes_per_1000_images"] - 1) * 100, 3)
+        review_delta_pct = (
+            batched["review_minutes_per_1000_images"]
+            / serial["review_minutes_per_1000_images"] - 1) * 100
     return {
         "precision_delta_pp": pp(serial["precision"], batched["precision"]),
         "recall_delta_pp": pp(serial["recall"], batched["recall"]),
-        "mean_iou_delta": round(
-            batched["mean_iou_matched"] - serial["mean_iou_matched"], 4)
+        "mean_iou_delta":
+            batched["mean_iou_matched"] - serial["mean_iou_matched"]
         if serial["mean_iou_matched"] is not None
         and batched["mean_iou_matched"] is not None else None,
         "review_minutes_delta_pct": review_delta_pct,
@@ -394,10 +417,8 @@ def paired_bootstrap(serial_per_image, batched_per_image, rounds=10000,
         for key in samples:
             if diff[key] is not None:
                 samples[key].append(diff[key])
-    return {key: {"ci95_low": round(percentile(values, 2.5), 3)
-                  if values else None,
-                  "ci95_high": round(percentile(values, 97.5), 3)
-                  if values else None,
+    return {key: {"ci95_low": percentile(values, 2.5) if values else None,
+                  "ci95_high": percentile(values, 97.5) if values else None,
                   "bootstrap_rounds": len(values)}
             for key, values in samples.items()}
 

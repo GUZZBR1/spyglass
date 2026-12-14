@@ -367,6 +367,16 @@ def load_dense():
 def main(out: str = ""):
     if not out:
         raise SystemExit("--out is required: results land in benchmarks/results/, never just stdout")
+    target = Path(out)
+    if target.exists():
+        raise SystemExit(f"result already exists: {target}; choose a new --out path")
     record = Bench().run.remote()
-    Path(out).write_text(json.dumps(record, indent=2) + "\n")
+    try:
+        with target.open("x", encoding="utf-8") as output:
+            output.write(json.dumps(record, indent=2) + "\n")
+    except FileExistsError:
+        print(json.dumps(record, indent=2), flush=True)
+        raise SystemExit(
+            f"{target} appeared during the run; refusing to overwrite it — "
+            "the record was printed to stdout, save it under a unique name")
     print(json.dumps(record, indent=2))

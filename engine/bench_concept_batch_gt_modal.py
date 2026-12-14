@@ -9,11 +9,15 @@ Run from engine/ on a machine with Modal auth:
 Then score locally (no GPU, no billing) with
 bench_concept_batch_gt_score.py against instances_val2017.json.
 
-Lucas approved US$ 0.04 with a RIGID cap (2026-12-14): at the recorded
-rate US$ 0.0003108/s that is ~128 billed seconds total, load and 30 s
-scaledown included. One L4 session, two arms. If load+fetch already
-ate the budget the session aborts before the arms; a failure mid-run
-is recorded, never re-run.
+Lucas approved US$ 0.04 with a RIGID cap (2026-12-14). The cap is
+enforced, not estimated: images are downloaded locally over HTTPS
+before any GPU is provisioned; the session rate is bounded worst-case
+(L4 + 8 cores + 16 GiB memory limit, Modal list Dec 2026); preflight
+refuses to spawn when planned compute + load budget + 30 s scaledown
+cannot fit; the local entrypoint cancels the remote call at the
+deadline derived from the cap, and an in-container watchdog aborts
+the arms before the deadline so a partial record survives. One L4
+session, two arms; a failure mid-run is recorded, never re-run.
 
 Why: rounds 1-3 proved the speedup (1.46x at 10 concepts) and failed
 the equivalence gate narrowly; selective fp32 scoring did not resolve
@@ -54,7 +58,8 @@ from pathlib import Path
 import modal
 
 from bench_concept_batch_analysis import (
-    GATE_GT, GATE_GT_VALIDATION, RATE_USD_PER_SECOND)
+    GATE_GT, GATE_GT_VALIDATION, MEMORY_LIMIT_GIB, MEMORY_REQUEST_GIB,
+    WORST_RATE_USD_PER_SECOND, cap_deadline_seconds, https_url)
 from modal_app import GPU, weights
 from modal_app import image as _image
 
@@ -65,6 +70,7 @@ app = modal.App("spyglass-concept-batch-benchmark", image=image)
 
 CAP_USD = GATE_GT["rigid_cap_usd"]  # default; --cap-usd overrides
 SCALEDOWN_SECONDS = 30
+LOAD_BUDGET_SECONDS = 30  # measured load ~21 s; preflight reserve
 ADAPTIVE_MIN_CONCEPTS = 3  # serial 1-2, batched >= 3 (rounds 1-2 curve)
 
 
@@ -74,7 +80,9 @@ def planned_compute_seconds(items):
     return round(2 * serial + 2.0, 1)
 
 
-@app.cls(gpu=GPU, cpu=8, volumes={"/weights": weights},
+@app.cls(gpu=GPU, cpu=8,
+         memory=(MEMORY_REQUEST_GIB * 1024, MEMORY_LIMIT_GIB * 1024),
+         volumes={"/weights": weights},
          secrets=[modal.Secret.from_name("huggingface-secret")],
          min_containers=0, max_containers=1, scaledown_window=30,
          timeout=10 * 60, retries=0)
@@ -83,22 +91,31 @@ class Bench:
     def load(self):
         from spyglass_engine.model import Sam3
 
+        self.container_started = time.monotonic()
         started = time.monotonic()
         self.model = Sam3()
         self.load_seconds = round(time.monotonic() - started, 2)
         weights.commit()
 
     @modal.method()
-    def run(self, items, cap_usd=CAP_USD):
+    def run(self, items, image_bytes, cap_usd=CAP_USD):
+        import io
+
         import torch
+        from PIL import Image
 
         self.torch = torch
-        started = time.monotonic()
-        images = fetch_images(items)
-        fetch_seconds = round(time.monotonic() - started, 2)
-        fixed = self.load_seconds + fetch_seconds + SCALEDOWN_SECONDS
+        # Watchdog deadline inside the container: abort the arms while
+        # there is still time to return a record inside the cap. The
+        # entrypoint's external cancel at the same deadline is the
+        # hard bound if anything here hangs.
+        self.deadline = self.container_started + cap_deadline_seconds(
+            cap_usd, SCALEDOWN_SECONDS)
+        images = [Image.open(io.BytesIO(data)).convert("RGB")
+                  for data in image_bytes]
+        fixed = self.load_seconds + SCALEDOWN_SECONDS
         planned = planned_compute_seconds(items)
-        cap_seconds = cap_usd / RATE_USD_PER_SECOND
+        cap_seconds = cap_usd / WORST_RATE_USD_PER_SECOND
         gate = GATE_GT_VALIDATION if cap_usd > GATE_GT["rigid_cap_usd"] \
             else GATE_GT
         record = {
@@ -117,7 +134,7 @@ class Bench:
                         "pass >=3); scored locally vs GT",
             "metrics": {
                 "load_seconds": self.load_seconds,
-                "fetch_seconds": fetch_seconds,
+                "fetch_seconds": 0.0,  # images prepared locally, pre-GPU
                 "images": len(items),
                 "prompts_total": sum(len(i["concepts"]) for i in items),
                 "rigid_cap_usd": cap_usd,
@@ -134,12 +151,12 @@ class Bench:
         }
         if fixed + planned > cap_seconds:
             record["metrics"]["aborted_before_arms"] = (
-                f"load+fetch+scaledown {fixed:.1f} s + planned compute "
+                f"load+scaledown {fixed:.1f} s + planned compute "
                 f"{planned} s would exceed the rigid cap of "
                 f"{cap_seconds:.1f} billed seconds (US$ {cap_usd})")
             record["metrics"]["billed_seconds_estimate"] = round(fixed, 1)
             record["metrics"]["cost_usd_estimate"] = round(
-                fixed * RATE_USD_PER_SECOND, 4)
+                fixed * WORST_RATE_USD_PER_SECOND, 4)
             record["arms"] = {}
             return record
 
@@ -154,7 +171,7 @@ class Bench:
             billed = fixed + (time.monotonic() - compute_started)
             record["metrics"]["billed_seconds_estimate"] = round(billed, 1)
             record["metrics"]["cost_usd_estimate"] = round(
-                billed * RATE_USD_PER_SECOND, 4)
+                billed * WORST_RATE_USD_PER_SECOND, 4)
             record["metrics"]["within_rigid_cap"] = billed <= cap_seconds
             record["arms"] = {}
             return record
@@ -163,11 +180,12 @@ class Bench:
         record["metrics"].update({
             "compute_seconds": round(compute_seconds, 2),
             "billed_seconds_estimate": round(billed, 1),
-            "cost_usd_estimate": round(billed * RATE_USD_PER_SECOND, 4),
-            "cost_basis": "Modal list prices Dec 2026 (benchmarks/latest.json): "
-                          f"{billed:.1f} billed seconds (load + fetch + compute "
-                          "+ 30 s scaledown) x US$ "
-                          f"{RATE_USD_PER_SECOND:.7f}/s; memory not included; "
+            "cost_usd_estimate": round(billed * WORST_RATE_USD_PER_SECOND, 4),
+            "cost_basis": "Modal list prices Dec 2026: "
+                          f"{billed:.1f} billed seconds (load + compute "
+                          "+ 30 s scaledown; images prepared locally) x US$ "
+                          f"{WORST_RATE_USD_PER_SECOND:.7f}/s worst case "
+                          "(L4 + 8 cores + 16 GiB memory limit); "
                           "estimate, not an invoice",
             "within_rigid_cap": billed <= cap_seconds,
         })
@@ -188,6 +206,10 @@ class Bench:
         for name in ("serial", "batched_adaptive"):
             per_item = []
             for item, img in zip(items, images):
+                if time.monotonic() > self.deadline:
+                    raise TimeoutError(
+                        "rigid-cap watchdog: aborting arms at the "
+                        "deadline so the session stays inside the cap")
                 concepts = item["concepts"]
                 if name == "serial" or len(concepts) < ADAPTIVE_MIN_CONCEPTS:
                     self.model.concept_batch = 1
@@ -208,15 +230,13 @@ class Bench:
         return arms
 
 
-def fetch_images(items):
-    import io
+def fetch_image_bytes(items):
+    """Local entrypoint only: prepare inputs before provisioning GPU."""
     import urllib.request
 
-    from PIL import Image
-
     def fetch(item):
-        data = urllib.request.urlopen(item["url"], timeout=60).read()
-        return Image.open(io.BytesIO(data)).convert("RGB")
+        return urllib.request.urlopen(
+            https_url(item["url"]), timeout=60).read()
 
     with ThreadPoolExecutor(max_workers=32) as pool:
         return list(pool.map(fetch, items))
@@ -226,9 +246,37 @@ def fetch_images(items):
 def main(workload: str = "", out: str = "", cap_usd: float = CAP_USD):
     if not workload or not out:
         raise SystemExit("--workload and --out are required")
+    target = Path(out)
+    if target.exists():
+        raise SystemExit(f"result already exists: {target}; choose a new --out path")
     items = json.loads(Path(workload).read_text())["items"]
-    record = Bench().run.remote(items, cap_usd)
-    Path(out).write_text(json.dumps(record) + "\n")
+    planned = planned_compute_seconds(items)
+    deadline = cap_deadline_seconds(cap_usd, SCALEDOWN_SECONDS)
+    if LOAD_BUDGET_SECONDS + planned > deadline:
+        raise SystemExit(
+            f"preflight: load budget {LOAD_BUDGET_SECONDS} s + planned "
+            f"compute {planned} s cannot fit the rigid cap US$ {cap_usd} "
+            f"({deadline:.1f} s before scaledown at the worst-case rate); "
+            "not spawning, no spend")
+    image_bytes = fetch_image_bytes(items)
+    call = Bench().run.spawn(items, image_bytes, cap_usd)
+    try:
+        record = call.get(timeout=deadline)
+    except TimeoutError:
+        call.cancel()
+        raise SystemExit(
+            f"rigid cap US$ {cap_usd}: remote call cancelled at the "
+            f"{deadline:.1f} s deadline (scaledown reserve "
+            f"{SCALEDOWN_SECONDS} s); session billed at most the cap "
+            "at the worst-case rate; recorded as aborted, never re-run")
+    try:
+        with target.open("x", encoding="utf-8") as output:
+            output.write(json.dumps(record) + "\n")
+    except FileExistsError:
+        print(json.dumps(record), flush=True)
+        raise SystemExit(
+            f"{target} appeared during the run; refusing to overwrite it — "
+            "the record was printed to stdout, save it under a unique name")
     summary = {key: record[key] for key in ("operation", "measured", "metrics")}
     summary["arms"] = {name: len(per_item)
                        for name, per_item in record["arms"].items()}

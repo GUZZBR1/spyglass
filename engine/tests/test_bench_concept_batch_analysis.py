@@ -109,8 +109,9 @@ def test_selective_verdict_criterion_declared():
 
 
 from bench_concept_batch_analysis import (  # noqa: E402
-    _arm_metrics, divergence_examples, gt_gate_verdict, paired_bootstrap,
-    score_image)
+    RATE_USD_PER_SECOND, WORST_RATE_USD_PER_SECOND, _arm_metrics,
+    cap_deadline_seconds, divergence_examples, gt_gate_verdict, https_url,
+    paired_bootstrap, score_image)
 
 
 def _mask(x0, x1):
@@ -126,10 +127,11 @@ def test_score_image_counts_and_review_model():
     scored = score_image(gt, preds)
     assert (scored["tp"], scored["fp"], scored["fn"]) == (1, 2, 1)
     metrics = _arm_metrics([scored])
-    assert metrics["precision"] == round(1 / 3, 4)
+    assert metrics["precision"] == 1 / 3
     assert metrics["recall"] == 0.5
-    # 2 FP x 5 s + 1 FN x 30 s = 40 s/image -> 666.67 min per 1000.
-    assert metrics["review_minutes_per_1000_images"] == 666.67
+    # 2 FP x 5 s + 1 FN x 30 s = 40 s/image -> 666.67 min per 1000,
+    # full precision (rounding is presentation-only).
+    assert metrics["review_minutes_per_1000_images"] == 2000 / 3
 
 
 def test_gt_gate_verdict_margins():
@@ -174,3 +176,33 @@ def test_divergence_examples_kinds():
     assert result["by_kind"]["recall_lost_by_batched"] == 1
     assert result["by_kind"]["recall_gained_by_batched"] == 1
     assert result["by_kind"]["fp_added_by_batched"] == 1
+
+
+def test_gt_gate_boundary_precision_drop_not_rounded_into_margin():
+    # Review example: 342 GT; serial 251 TP / 407 pred, batched
+    # 252 TP / 412 pred -> precision drop 0.5057 pp, above the 0.5 pp
+    # margin. Rounded metrics once computed exactly -0.500 and passed.
+    def stats(tp, fp, fn):
+        return {"gt": tp + fn, "pred": tp + fp, "tp": tp, "fp": fp,
+                "fn": fn, "iou_sum": tp * 0.82}
+    serial = _arm_metrics([stats(251, 156, 91)])
+    batched = _arm_metrics([stats(252, 160, 90)])
+    verdict = gt_gate_verdict(serial, batched, serial, serial)
+    drop = verdict["diff_batched_minus_serial"]["precision_delta_pp"]
+    assert drop < -0.5
+    assert verdict["checks"]["precision"] is False
+    assert verdict["passed"] is False
+
+
+def test_https_url_upgrades_coco_http():
+    assert https_url("http://images.cocodataset.org/val2017/x.jpg") == \
+        "https://images.cocodataset.org/val2017/x.jpg"
+    assert https_url("https://example.com/x.jpg") == "https://example.com/x.jpg"
+
+
+def test_cap_deadline_bounds_worst_case_billing():
+    # US$ 0.04 cap: deadline + scaledown, billed at the worst-case
+    # rate (GPU + 8 cores + 16 GiB memory), never exceeds the cap.
+    deadline = cap_deadline_seconds(0.04, scaledown_seconds=30)
+    assert (deadline + 30) * WORST_RATE_USD_PER_SECOND <= 0.04 + 1e-12
+    assert WORST_RATE_USD_PER_SECOND > RATE_USD_PER_SECOND

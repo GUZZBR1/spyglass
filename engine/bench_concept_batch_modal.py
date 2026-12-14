@@ -53,7 +53,7 @@ from pathlib import Path
 
 import modal
 
-from bench_concept_batch_analysis import (GATE, RATE_USD_PER_SECOND, band_analysis,
+from bench_concept_batch_analysis import (GATE, RATE_USD_PER_SECOND, band_analysis, https_url,
                                           compare_detections, cost_per_1000_frames,
                                           gate_passed, summarize_latencies)
 from modal_app import GPU, weights
@@ -64,7 +64,7 @@ image = _image.add_local_python_source(
 app = modal.App("spyglass-concept-batch-benchmark", image=image)
 
 IMAGE_URL = "https://s3.amazonaws.com/images.cocodataset.org/val2017/000000039769.jpg"
-ANNOTATIONS_URL = "http://images.cocodataset.org/annotations/annotations_trainval2017.zip"
+ANNOTATIONS_URL = "https://images.cocodataset.org/annotations/annotations_trainval2017.zip"
 CONCEPTS = ["cat", "remote", "couch", "dog", "person",
             "chair", "table", "book", "bottle", "cup"]
 COUNTS = (2, 5, 10)
@@ -309,6 +309,16 @@ def load_pool(variants):
 def main(out: str = "", variants: int = 24):
     if not out:
         raise SystemExit("--out is required: results land in benchmarks/results/, never just stdout")
+    target = Path(out)
+    if target.exists():
+        raise SystemExit(f"result already exists: {target}; choose a new --out path")
     record = Bench().run.remote(variants)
-    Path(out).write_text(json.dumps(record, indent=2) + "\n")
+    try:
+        with target.open("x", encoding="utf-8") as output:
+            output.write(json.dumps(record, indent=2) + "\n")
+    except FileExistsError:
+        print(json.dumps(record, indent=2), flush=True)
+        raise SystemExit(
+            f"{target} appeared during the run; refusing to overwrite it — "
+            "the record was printed to stdout, save it under a unique name")
     print(json.dumps(record, indent=2))
