@@ -300,10 +300,10 @@ async function adminPage(env: Env, notice = "") {
 const PACKAGE = "@spyglass-ai/cli";
 
 // The same symbol and radius tokens as the site.
-const HEAD = `<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48"><link rel="icon" href="/icon.svg" type="image/svg+xml"><style>${radii}input{border-radius:var(--radius-field)}button{border-radius:var(--radius-button)}pre{border-radius:var(--radius-code)}</style>`;
+const HEAD = `<title>spyglass</title><link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48"><link rel="icon" href="/icon.svg" type="image/svg+xml"><style>${radii}input{border-radius:var(--radius-field)}button{border-radius:var(--radius-button)}pre{border-radius:var(--radius-code)}</style>`;
 
 function html(content: string, status = 200, heading = "<h1>Spyglass</h1>") {
-  return new Response(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Spyglass</title><style>body{font:17px system-ui;max-width:640px;margin:10vh auto;padding:0 24px}input,button{font:inherit;padding:12px;width:100%;box-sizing:border-box;margin-top:8px}button{background:#263fa9;color:#fff;border:0;cursor:pointer}article{border-top:1px solid #ddd;padding:12px 0;overflow-wrap:anywhere}pre{background:#111;color:#fff;padding:16px;white-space:pre-wrap;word-break:break-all;font-size:14px}</style>${HEAD}${heading}${content}`,
+  return new Response(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>body{font:17px system-ui;max-width:640px;margin:10vh auto;padding:0 24px}input,button{font:inherit;padding:12px;width:100%;box-sizing:border-box;margin-top:8px}button{background:#263fa9;color:#fff;border:0;cursor:pointer}article{border-top:1px solid #ddd;padding:12px 0;overflow-wrap:anywhere}pre{background:#111;color:#fff;padding:16px;white-space:pre-wrap;word-break:break-all;font-size:14px}</style>${HEAD}${heading}${content}`,
     { status, headers: { "content-type": "text/html; charset=utf-8", "referrer-policy": "no-referrer", "cache-control": "no-store",
       "content-security-policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'" } });
 }
@@ -435,7 +435,7 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
   }
   if (path === "/activate") {
     const page = (message: string, status = 200) =>
-      new Response(`<!doctype html><meta charset="utf-8"><title>Spyglass login</title><style>body{font:18px system-ui;max-width:420px;margin:15vh auto;padding:0 24px}input,button{font:inherit;padding:12px;width:100%;box-sizing:border-box;margin-top:8px}button{background:#263fa9;color:#fff;border:0}</style>${HEAD}<h1>Spyglass</h1>${message}`,
+      new Response(`<!doctype html><meta charset="utf-8"><style>body{font:18px system-ui;max-width:420px;margin:15vh auto;padding:0 24px}input,button{font:inherit;padding:12px;width:100%;box-sizing:border-box;margin-top:8px}button{background:#263fa9;color:#fff;border:0}</style>${HEAD}<h1>Spyglass</h1>${message}`,
         { status, headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'" } });
     const code = (url.searchParams.get("code") ?? "").replace(/[^A-Z0-9]/g, "");
     if (method === "GET") return page(`<p>Check that this matches your terminal: <b>${code}</b></p><form method="post"><input type="hidden" name="code" value="${code}"><input name="invite" type="password" placeholder="Invite code" required><button>Authorize this device</button></form>`);

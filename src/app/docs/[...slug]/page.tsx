@@ -15,7 +15,6 @@ export async function generateMetadata({ params }: PageProps<"/docs/[...slug]">)
   const page = pageBySlug(key);
   if (!page) notFound();
   return {
-    title: `${page.title}: Spyglass docs`,
     description: page.description,
     alternates: { canonical: `/docs/${key}`, types: { "text/markdown": `/docs/${key}.md` } },
   };
