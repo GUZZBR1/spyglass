@@ -43,6 +43,15 @@ def test_api_payloads_pass():
     assert validate_job(copy.deepcopy(DISCOVER), "discover") == DISCOVER
 
 
+def test_unicode_space_in_file_name_passes_both_kinds():
+    # U+202F narrow no-break space, as in macOS screenshot names. The API
+    # accepts and uploads it; str.isprintable() would refuse the whole batch.
+    name = "Screenshot at 7.44.57\u202fPM.jpg"
+    validate_job(mutated(ANNOTATE, ["files"], ["foto.jpg", name]), "annotate")
+    validate_job(mutated(DISCOVER, ["files"], [name]), "discover")
+    validate_job(mutated(ANNOTATE, ["config", "objects"], ["red\u202fcar"]), "annotate")
+
+
 def test_unknown_keys_are_forward_compatible():
     job = mutated(ANNOTATE, ["config", "future_field"], {"anything": True})
     job["future_top_level"] = 1
@@ -63,6 +72,7 @@ def test_unknown_keys_are_forward_compatible():
     (mutated(ANNOTATE, ["files"], ["a.jpg"] * 201), "annotate"),
     (mutated(ANNOTATE, ["files"], ["../escape.jpg"]), "annotate"),
     (mutated(ANNOTATE, ["files"], ["notes.txt"]), "annotate"),
+    (mutated(ANNOTATE, ["files"], ["bad\x01name.jpg"]), "annotate"),
     (mutated(ANNOTATE, ["files"], ["a.jpg", "a.jpg"]), "annotate"),
     (mutated(ANNOTATE, ["config"], None), "annotate"),
     (mutated(ANNOTATE, ["config", "kind"], "discover"), "annotate"),

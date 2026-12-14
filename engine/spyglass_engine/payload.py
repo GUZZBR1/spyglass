@@ -23,6 +23,10 @@ MAX_ANNOTATE_FRAMES = 2000
 MAX_DISCOVER_FRAMES = 20
 FORMATS = ("coco", "yolo", "yolo-seg")
 MEDIA = re.compile(r"\.(jpe?g|png|webp|bmp|mp4|mov|mkv|webm|avi)$", re.IGNORECASE)
+# Same control range the API forbids. Deliberately not str.isprintable():
+# that also rejects Unicode spaces such as U+202F (narrow no-break space,
+# common in screenshot names), which the API accepts and uploads fine.
+CONTROL = re.compile(r"[\x00-\x1f]")
 JOB_ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 
 
@@ -71,7 +75,7 @@ def validate_job(job, kind):
     for name in files:
         if (not isinstance(name, str) or not 1 <= len(name) <= 200
                 or name.startswith(".") or "/" in name or "\\" in name
-                or not name.isprintable() or not MEDIA.search(name)):
+                or CONTROL.search(name) or not MEDIA.search(name)):
             raise PayloadError(f"unsupported file name: {name!r}")
     if len(set(files)) != len(files):
         raise PayloadError("file names must be unique")
@@ -95,7 +99,7 @@ def validate_job(job, kind):
         raise PayloadError(f"config.objects must list 1 to {MAX_CONCEPTS} concepts")
     for concept in objects:
         if (not isinstance(concept, str) or not concept.strip()
-                or len(concept) > 100 or not concept.isprintable()):
+                or len(concept) > 100 or CONTROL.search(concept)):
             raise PayloadError(f"unsupported concept: {concept!r}")
     if len({concept.strip() for concept in objects}) != len(objects):
         raise PayloadError("concepts must be distinct")
