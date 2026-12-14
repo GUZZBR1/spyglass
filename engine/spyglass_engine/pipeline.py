@@ -161,6 +161,51 @@ def _prefetch(selected, depth, with_model_input, byte_budget=None):
             work.put(done)
 
 
+def _preview(output, records, concepts, count=6):
+    """Contact sheet of evenly spaced frames with exported annotations
+    drawn on: representative, not best-of, so quality problems show.
+    Reuses detections already computed; no extra inference."""
+    import colorsys
+
+    import numpy as np
+    from PIL import Image, ImageDraw
+
+    if not records:
+        return None
+    picks = sorted({round(i * (len(records) - 1) / max(1, min(count, len(records)) - 1))
+                    for i in range(min(count, len(records)))}) if len(records) > 1 else [0]
+    thumb_w, thumb_h, cols = 480, 300, 3
+    rows = (len(picks) + cols - 1) // cols
+    sheet = Image.new("RGB", (cols * thumb_w, rows * thumb_h), (24, 24, 24))
+    palette = [tuple(int(c * 255) for c in colorsys.hsv_to_rgb(i / max(1, len(concepts)), 0.75, 0.95))
+               for i in range(len(concepts))]
+    for slot, index in enumerate(picks):
+        path, width, height, detections = records[index]
+        with Image.open(output / path) as opened:
+            frame = opened.convert("RGB")
+        scale = min(thumb_w / width, thumb_h / height)
+        frame = frame.resize((max(1, round(width * scale)), max(1, round(height * scale))))
+        overlay = np.asarray(frame).astype(np.float32)
+        for d in detections:
+            mask = d.get("mask")
+            if mask is None:
+                continue
+            small = np.asarray(Image.fromarray((mask > 0).astype(np.uint8) * 255)
+                               .resize(frame.size)) > 127
+            color = np.array(palette[d["class_id"] % len(palette)], dtype=np.float32)
+            overlay[small] = overlay[small] * 0.55 + color * 0.45
+        frame = Image.fromarray(overlay.astype(np.uint8))
+        draw = ImageDraw.Draw(frame)
+        for d in detections:
+            x0, y0, x1, y1 = [v * scale for v in d["box"]]
+            color = palette[d["class_id"] % len(palette)]
+            draw.rectangle([x0, y0, x1, y1], outline=color, width=2)
+            draw.text((x0 + 2, max(0, y0 - 12)), concepts[d["class_id"]], fill=color)
+        sheet.paste(frame, ((slot % cols) * thumb_w, (slot // cols) * thumb_h))
+    sheet.save(output / "preview.jpg", quality=85)
+    return "preview.jpg"
+
+
 def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, interval=None, dedup=None, selection=None,
              prefetch=None):
     """predict(image, concepts) -> detections. Returns the report.
@@ -269,6 +314,11 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
             "data.yaml uses the same images for train and val; split by source before evaluating.",
         ] + ([f"{lossy} instances lost parts or were skipped in polygon export."] if lossy else []),
     }
+    preview_started = time.monotonic()
+    preview = _preview(output, records, concepts)
+    report["preview"] = preview
+    report["preview_seconds"] = round(time.monotonic() - preview_started, 3)
+    report["preview_bytes"] = (output / preview).stat().st_size if preview else 0
     export.write_json(output / "report.json", report)
     return report
 

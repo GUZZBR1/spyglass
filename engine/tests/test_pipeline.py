@@ -667,3 +667,12 @@ def test_strategy_field_absent_for_predictors_that_do_not_declare_it(images, tmp
     assert "concept_batching" not in report
     manifest = json.loads((tmp_path / "out" / "manifest.json").read_text())
     assert "concept_batching" not in manifest
+
+
+def test_preview_contact_sheet_is_delivered(images, tmp_path):
+    report = annotate([images], ["hand"], tmp_path / "out", fake, "coco")
+    preview = tmp_path / "out" / "preview.jpg"
+    assert report["preview"] == "preview.jpg"
+    assert preview.exists() and report["preview_bytes"] == preview.stat().st_size > 0
+    with Image.open(preview) as sheet:
+        assert sheet.size[0] == 1440
