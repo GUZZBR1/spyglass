@@ -1,16 +1,17 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { bitmap, glyphs } from "../dist/banner/geometry.js";
 import { layout, nextSteps, width } from "../dist/banner/layout.js";
-import { background, colorLevel } from "../dist/banner/terminal.js";
+import { colorLevel } from "../dist/banner/terminal.js";
 import { paint } from "../dist/banner/theme.js";
 
 const CLI = fileURLToPath(new URL("../dist/index.js", import.meta.url));
+const INSTALL = fileURLToPath(new URL("../../public/install", import.meta.url));
 const PLAIN = "      ███ ███\n      ▀▀▀ ▀▀▀  Spyglass\n  ███ ███      Label by naming what to find.\n  ▀▀▀ ▀▀▀\n";
 const START = `${PLAIN}\n  Get started   spyglass join "<invite link>"\n  All commands  spyglass --help\n`;
 const plain = (_role, text) => text;
@@ -33,23 +34,17 @@ test("layout: aligned text, one left margin, never wider than the terminal", () 
     for (const line of layout(columns, plain)) assert.ok(width(line) <= columns, `${columns}: ${line}`);
 });
 
-test("color levels and background come only from what the terminal announces", () => {
-  assert.deepEqual([1, 4, 8, 24].map((depth) => colorLevel(depth, {})), [0, 1, 2, 3]);
-  assert.equal(colorLevel(8, { WT_SESSION: "1" }), 3);
+test("color levels come from what the terminal announces", () => {
+  assert.deepEqual([1, 4, 8, 24].map((depth) => colorLevel(depth, {})), [0, 1, 1, 2]);
+  assert.equal(colorLevel(8, { WT_SESSION: "1" }), 2);
   for (const env of [{ NO_COLOR: "" }, { TERM: "dumb" }]) assert.equal(colorLevel(24, env), 0);
-  assert.deepEqual([undefined, "default;default", "15;0", "0;8", "0;15", "0;default;7"].map((COLORFGBG) => background({ COLORFGBG })),
-    ["unknown", "unknown", "dark", "dark", "light", "light"]);
 });
 
-test("the palette: brand blue on light, lifted on dark, nothing when monochrome", () => {
-  assert.match(paint("mark", "x", 3, "dark"), /38;2;129;140;248m/);
-  assert.match(paint("mark", "x", 3, "light"), /38;2;63;61;161m/);
-  assert.match(paint("mark", "x", 3, "unknown"), /38;2;99;102;241m/);
-  assert.equal(paint("tagline", "x", 3, "unknown"), "x");
-  assert.match(paint("mark", "x", 2, "dark"), /38;5;105m/);
-  assert.match(paint("mark", "x", 1, "light"), /\[34m/);
-  for (const role of ["mark", "name", "tagline"]) assert.equal(paint(role, "x", 0, "dark"), "x");
-  assert.equal(width(paint("mark", "██ ██", 3, "dark")), 5);
+test("the mark is the logo's lilac, never blue, and plain when monochrome", () => {
+  assert.equal(paint("mark", "x", 2), "\x1b[38;2;175;166;252mx\x1b[0m");
+  assert.equal(paint("mark", "x", 1), "\x1b[38;5;147mx\x1b[0m");
+  for (const role of ["mark", "name", "tagline"]) assert.equal(paint(role, "x", 0), "x");
+  assert.equal(width(paint("mark", "██ ██", 2)), 5);
 });
 
 const home = mkdtempSync(join(tmpdir(), "spyglass-banner-"));
@@ -70,10 +65,9 @@ describe("in a terminal", { skip: process.platform !== "linux" && "needs util-li
     assert.equal(run.status, 0);
   });
 
-  test("16, 256 and truecolor; no ANSI at all for NO_COLOR or TERM=dumb", () => {
-    assert.match(cli([]).out, /\x1b\[34m/);
-    assert.match(cli([], { TERM: "xterm-256color" }).out, /\x1b\[38;5;63m/);
-    assert.match(cli([], { COLORTERM: "truecolor" }).out, /\x1b\[38;2;99;102;241m/);
+  test("truecolor, the 256 fallback, and no ANSI at all for NO_COLOR or TERM=dumb", () => {
+    assert.match(cli([], { COLORTERM: "truecolor" }).out, /\x1b\[38;2;175;166;252m/);
+    for (const TERM of ["xterm", "xterm-256color"]) assert.match(cli([], { TERM }).out, /\x1b\[38;5;147m/);
     for (const env of [{ NO_COLOR: "" }, { TERM: "dumb" }]) assert.equal(cli([], env).out, START);
   });
 
@@ -107,5 +101,24 @@ describe("in a terminal", { skip: process.platform !== "linux" && "needs util-li
 
   test("work commands and errors stay clean", () => {
     for (const args of [["logout", "--no-such-flag"], ["estimate"], ["nonsense"]]) assert.doesNotMatch(cli(args).out, /██/);
+  });
+
+  test("the install script ends with the same banner as the CLI, only at a terminal", () => {
+    const bin = mkdtempSync(join(home, "bin-"));
+    for (const name of ["npm", "spyglass"]) writeFileSync(join(bin, name), "#!/bin/sh\n", { mode: 0o755 });
+    const PATH = `${bin}:${process.env.PATH}`;
+    // Piped into sh, as `curl ... | sh` does: stdin is not a terminal, stdout is.
+    const install = (env, columns) => spawnSync("script", ["-qec", `stty cols ${columns}; cat ${quote(INSTALL)} | sh`, "/dev/null"],
+      { env: environment({ PATH, ...env }), encoding: "utf8" }).stdout.replaceAll("\r\n", "\n");
+    for (const env of [{ NO_COLOR: "1" }, { TERM: "dumb" }, { COLORTERM: "truecolor" }, { TERM: "xterm-256color" }])
+      for (const columns of [80, 40]) {
+        const help = cli(["--help"], env, columns).out;
+        const banner = help.slice(0, help.indexOf("\nTurn a video"));
+        const out = install(env, columns);
+        assert.ok(out.endsWith(`to set Spyglass up.\n\n${banner}`), JSON.stringify({ env, columns, out, banner }));
+      }
+    const piped = spawnSync("sh", [INSTALL], { env: environment({ PATH, COLORTERM: "truecolor" }), encoding: "utf8" });
+    assert.equal(piped.status, 0);
+    assert.doesNotMatch(piped.stdout + piped.stderr, /[█▄▀]|\x1b/);
   });
 });
