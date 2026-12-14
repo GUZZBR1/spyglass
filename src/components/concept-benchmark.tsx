@@ -48,9 +48,11 @@ export function ConceptBenchmark() {
                 <dt>{band.concepts}</dt>
                 <dd>
                   <span className="concept-bench-bar serial" style={{ width: `${(band.serial / MAX) * 100}%` }}>
+                    <span className="sr-only">SAM 3 serial: </span>
                     <b>{band.serial.toFixed(2)}×</b>
                   </span>
                   <span className="concept-bench-bar ours" style={{ width: `${(band.spyglass / MAX) * 100}%` }}>
+                    <span className="sr-only">Spyglass: </span>
                     <b>{band.spyglass.toFixed(2)}×</b>
                   </span>
                 </dd>
