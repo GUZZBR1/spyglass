@@ -1,0 +1,101 @@
+/** Human help text: grouping, order, examples and flag wording. Presentation only; names, flags and
+ *  behaviour live in index.ts. Limits quoted here mirror LIMITS in api/src/index.ts. */
+import type { Command, Help } from "commander";
+
+export const JOIN = 'spyglass join "<invite link>"';
+
+export const DESCRIPTION = "Turn a video or folder of photos into a training-ready dataset by naming what to find. You set the credit cap before anything runs; you are never charged above it.";
+
+const examples = (lines: string[]) => `\nExamples:\n${lines.map((line) => `  ${line}`).join("\n")}`;
+
+/** Command groups in the order they are listed. */
+const GROUPS: [string, string[]][] = [
+  ["Start here:", ["join", "estimate", "discover", "annotate"]],
+  ["Check your work:", ["jobs", "status", "download", "cancel"]],
+  ["Account:", ["credits", "limits", "whoami", "login", "logout", "doctor"]],
+];
+
+/** `summary` is the line in the command list, `description` opens the command's own help. */
+const TEXT: Record<string, { summary: string; description?: string; after?: string }> = {
+  join: {
+    summary: "accept an invite link",
+    description: "Accept your invite and sign this device in. Joining costs nothing.",
+    after: examples([
+      'spyglass join "https://<api>/join#inv_<code>"',
+      'spyglass --json join "https://<api>/join#inv_<code>"',
+    ]),
+  },
+  estimate: {
+    summary: "see what a job will cost",
+    description: "See what a job will cost, before spending anything. Nothing is charged and nothing is uploaded.",
+    after: examples([
+      "spyglass estimate ./video.mp4 --objects auto --frames 200",
+      'spyglass estimate ./photos --objects "forklift,person" --format yolo',
+    ]),
+  },
+  discover: {
+    summary: "list the objects in your media",
+    description: "List the objects in your images or video, without labeling them. Costs 10 credits per frame, up to 20 frames (200 credits), never above your cap.",
+    after: examples([
+      "spyglass discover ./video.mp4 --max-credits 200",
+      "spyglass discover ./photos --frames 5 --max-credits 50",
+    ]),
+  },
+  annotate: {
+    summary: "build the dataset and download it",
+    description: "Build the dataset and download it. You set the credit cap; you are never charged above it. Labeling costs 1 credit per image, up to 2,000 images per job and 4 active jobs.",
+    after: examples([
+      "spyglass annotate ./video.mp4 --objects auto --frames 200 --max-credits 400 --output ./dataset",
+      'spyglass annotate ./photos --objects "forklift,person" --max-credits 200 --output ./dataset',
+    ]),
+  },
+  jobs: { summary: "your recent jobs" },
+  status: { summary: "see where one job is" },
+  download: { summary: "download a job's dataset, waiting if it is still running" },
+  cancel: { summary: "stop a job: free while uploading, charged once queued" },
+  credits: { summary: "your credit balance" },
+  limits: { summary: "your balance and active jobs" },
+  whoami: { summary: "show the account you are signed in to" },
+  login: { summary: "sign in again in the browser", after: `\nNew here? Start with: ${JOIN}` },
+  logout: { summary: "revoke this device's token" },
+  doctor: { summary: "check version, API reachability and login" },
+};
+
+const ROOT_EXAMPLES = [
+  JOIN,
+  "spyglass estimate ./video.mp4 --objects auto --frames 200",
+  "spyglass annotate ./video.mp4 --objects auto --frames 200 --max-credits 400 --output ./dataset",
+  'spyglass annotate ./photos --objects "forklift,person" --max-credits 200 --output ./dataset',
+];
+
+const OPTION_ORDER = ["--json", "--no-json", "--api", "--version", "--help"];
+
+function rootHelp(program: Command, helper: Help): string {
+  const width = helper.padWidth(program, helper);
+  const item = (term: string, text: string) => helper.formatItem(term, width, text, helper);
+  const groups = GROUPS.flatMap(([title, names]) => [
+    title,
+    ...names.map((name) => {
+      const command = program.commands.find((c) => c.name() === name)!;
+      return item(helper.subcommandTerm(command), helper.subcommandDescription(command));
+    }),
+    "",
+  ]);
+  const options = helper.visibleOptions(program)
+    .sort((a, b) => OPTION_ORDER.indexOf(a.long!) - OPTION_ORDER.indexOf(b.long!))
+    .map((o) => item(helper.optionTerm(o), helper.optionDescription(o)));
+  // Examples are written out unwrapped so each one can be copied as a single line.
+  return [helper.boxWrap(program.description(), helper.helpWidth ?? 80), examples(ROOT_EXAMPLES), "",
+    ...groups, "Options:", ...options, ""].join("\n");
+}
+
+/** Call once every command exists: subcommands copy the parent's help settings when created. */
+export function describe(program: Command): void {
+  for (const command of program.commands) {
+    const text = TEXT[command.name()];
+    if (!text) continue;
+    command.summary(text.summary).description(text.description ?? text.summary);
+    if (text.after) command.addHelpText("after", text.after);
+  }
+  program.configureHelp({ formatHelp: (command, helper) => rootHelp(command, helper) });
+}

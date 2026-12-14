@@ -12,8 +12,10 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { Command, InvalidArgumentError } from "commander";
+import { Command, InvalidArgumentError, Option } from "commander";
+import { banner, startScreen } from "./banner/index.js";
 import { CliError as BaseCliError } from "./errors.js";
+import { describe, DESCRIPTION, JOIN } from "./help.js";
 import { fetchPublic } from "./remote.js";
 
 const CONFIG = join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "spyglass", "config.json");
@@ -250,11 +252,16 @@ async function follow(jobId: string, minutes = 90) {
   throw new CliError(`Still running. Check later: spyglass status ${jobId}`, 5, "still_running", jobId);
 }
 
-program.name("spyglass").description("Annotate images and videos by naming what to find. Processing runs on Spyglass servers.")
-  .version(PACKAGE_VERSION).option("--api <url>", "API address (or SPYGLASS_API)").option("--json", "machine readable output (automatic when stdout is not a TTY)").option("--no-json", "human readable output even when piped").exitOverride();
+program.name("spyglass").description(DESCRIPTION)
+  .version(PACKAGE_VERSION).option("--api <url>", "advanced: API address (or SPYGLASS_API)").option("--json", "machine-readable output (for scripts and agents)").option("--no-json", "human-readable output even when piped").exitOverride();
 
-program.command("login").description("authorize this device in the browser").action(async () => {
-  const api = await apiUrl();
+program.addHelpText("before", banner);
+
+program.command("login").action(async () => {
+  const api = await apiUrl().catch((error) => {
+    if (error.code !== "no_api") throw error;
+    throw new CliError(`No API address. New here? Start with: ${JOIN}`, 2, "no_api");
+  });
   const device = await json<{ device_code: string; user_code: string; verification_url: string; interval: number; expires_in: number }>("/v1/auth/device", {}, {}, true);
   progress("login", { verification_url: device.verification_url, user_code: device.user_code }, `Open ${device.verification_url}\nCode: ${device.user_code}`);
   for (const end = Date.now() + device.expires_in * 1000; Date.now() < end; ) {
@@ -267,7 +274,7 @@ program.command("login").description("authorize this device in the browser").act
   throw new CliError("Login expired.", 3, "expired");
 });
 
-program.command("join").description("accept an invite link").argument("<link>").action(async (link: string) => {
+program.command("join").argument("<link>").action(async (link: string) => {
   const url = URL.canParse(link) ? new URL(link) : null;
   if (!url || !url.hash.startsWith("#inv_")) throw new CliError("That is not an invite link.", 2, "bad_input");
   program.setOptionValue("api", url.origin);
@@ -277,7 +284,7 @@ program.command("join").description("accept an invite link").argument("<link>").
   print({ ok: true, email: reply.email }, `Logged in as ${reply.email}. Try: spyglass credits`);
 });
 
-program.command("logout").description("revoke this device's token").action(async () => {
+program.command("logout").action(async () => {
   await request("/v1/auth/logout", { method: "POST" });
   await rm(CONFIG, { force: true });
   print({ ok: true }, "Logged out.");
@@ -286,17 +293,18 @@ program.command("whoami").action(async () => {
   const me = await json<{ email: string }>("/v1/me");
   print(me, me.email);
 });
-program.command("credits").description("balance and recent ledger entries").action(async () => {
+program.command("credits").action(async () => {
   const data = await json<{ balance: number; history: { kind: string; amount: number }[] }>("/v1/credits");
   print(data, `${data.balance} credits (1 credit = 1 image)`);
 });
 
+const INPUT = "image, video, folder (up to 200 files) or direct link to a file; 2 GB at most";
 const annotation = (command: Command) => command
-  .argument("<input>", "image, video, directory, or direct link to a file")
-  .requiredOption("--objects <list>", "comma separated things to find, or auto to discover them")
-  .option("--format <format>", "coco, yolo or yolo-seg", "coco")
-  .option("--frames <n>", "most images to produce from videos", integer, 100)
-  .option("--discover-frames <n>", "sampled frames for --objects auto (1-20, 10 credits each)", integer, 20)
+  .argument("<input>", INPUT)
+  .requiredOption("--objects <list>", 'objects to find, comma separated (at most 10), or "auto" to discover them')
+  .addOption(new Option("--format <format>", "coco: one JSON file with boxes and masks; yolo: a text file of boxes per image; yolo-seg: a text file of mask outlines per image").default("coco", "coco"))
+  .addOption(new Option("--frames <n>", "most images to produce from videos, 1 credit each").argParser(integer).default(100, "100, max: 2,000"))
+  .option("--discover-frames <n>", "Only with --objects auto. Discovery costs 10 credits per frame, up to 20 frames.", integer, 20)
   .option("--interval <seconds>", "time between video frames", number)
   .option("--dedup <difference>", "drop near-identical video frames, e.g. 2", number);
 
@@ -348,7 +356,7 @@ async function resumableJob(key: string): Promise<Job | null> {
   return null;
 }
 
-annotation(program.command("estimate").description("most credits a job could use; uploads nothing")).action(async (input, o: Options) => {
+annotation(program.command("estimate")).action(async (input, o: Options) => {
   const files = await collect(input);
   if (o.objects.trim() === "auto") {
     const [discover, annotate] = await Promise.all([
@@ -364,10 +372,10 @@ annotation(program.command("estimate").description("most credits a job could use
   print(data, `Up to ${data.max_credits} credits. Balance: ${data.balance}.`);
 });
 
-program.command("discover").description("name the objects in images or video, without labeling")
-  .argument("<input>", "image, video, directory, or direct link to a file")
-  .option("--frames <n>", "sampled frames to caption (1-20, 10 credits each)", integer, 20)
-  .requiredOption("--max-credits <n>", "never spend more than this", integer)
+program.command("discover")
+  .argument("<input>", INPUT)
+  .option("--frames <n>", "frames to look at, 1 to 20, at 10 credits each", integer, 20)
+  .requiredOption("--max-credits <n>", "your credit cap, required; you are never charged above it", integer)
   .option("--no-wait", "return the job id without waiting")
   .action(async (input, o: { frames: number; maxCredits: number; wait: boolean }) => {
     const files = await collect(input);
@@ -379,13 +387,13 @@ program.command("discover").description("name the objects in images or video, wi
     const concepts = done.report?.concepts ?? [];
     const summary = { ...done, concepts, credits_used: done.used };
     print(summary, concepts.length
-      ? concepts.map((c) => `${c.name}  (${Object.keys(c.categories).join("/") || "uncategorized"}, seen in ${c.frames_seen} frame(s)${c.verified ? ", verified" : ""})`).join("\n") +
+      ? concepts.map((c) => `${c.name}  (${Object.keys(c.categories).map((group) => `${group}, `).join("")}seen in ${c.frames_seen} frame(s)${c.verified ? ", verified" : ""})`).join("\n") +
         `\nUsed ${done.used} credits.`
-      : `No concepts discovered. Used ${done.used} credits.`);
+      : `No objects discovered. Used ${done.used} credits.`);
   });
 
-annotation(program.command("annotate").description("upload, process and download a dataset"))
-  .requiredOption("--max-credits <n>", "never spend more than this, discovery included", integer)
+annotation(program.command("annotate"))
+  .requiredOption("--max-credits <n>", "your credit cap, required, discovery included; you are never charged above it", integer)
   .option("--output <dir>", "where to put the dataset", "./dataset")
   .option("--no-wait", "return the job id without waiting (discovery still runs first for --objects auto)")
   .action(async (input, o: Options) => {
@@ -423,7 +431,7 @@ annotation(program.command("annotate").description("upload, process and download
         .sort((a, b) => b.frames_seen - a.frames_seen)
         .slice(0, 10);
       if (!discovered.length)
-        throw new CliError("Discovery found no concepts to annotate. Nothing beyond discovery was charged.", 1, "no_concepts", done.id);
+        throw new CliError(`Discovery found no ${jsonMode() ? "concepts" : "objects"} to annotate. Nothing beyond discovery was charged.`, 1, "no_concepts", done.id);
       objects = discovered.map((c) => c.name).join(",");
       budget -= done.used ?? discoverEst.max_credits;
       progress("discovered", { job: done.id, objects: discovered.map((c) => c.name), credits_used: done.used },
@@ -447,7 +455,7 @@ annotation(program.command("annotate").description("upload, process and download
     if (partial) process.exitCode = 1;
   });
 
-program.command("limits").description("balance, active jobs and what to do next").action(async () => {
+program.command("limits").action(async () => {
   const [me, credits, jobs] = await Promise.all([
     json<{ email: string }>("/v1/me"),
     json<{ balance: number; unit: string }>("/v1/credits"),
@@ -457,7 +465,7 @@ program.command("limits").description("balance, active jobs and what to do next"
   const data = { email: me.email, balance: credits.balance, unit: credits.unit, active_jobs: active.length, active_job_ids: active.map((j) => j.id) };
   print(data, `${me.email}: ${credits.balance} credits, ${active.length} active job(s)${active.length ? " (" + data.active_job_ids.join(", ") + ")" : ""}.`);
 });
-program.command("doctor").description("check version, API reachability and login").action(async () => {
+program.command("doctor").action(async () => {
   const checks: Record<string, unknown> = { version: program.version(), node: process.version, json_mode: jsonMode(), reachable: false, authenticated: false };
   let dnsFailure: { hostname: string; code: string } | undefined;
   try {
@@ -501,29 +509,35 @@ program.command("doctor").description("check version, API reachability and login
   }
   print(checks, `spyglass ${checks.version} on node ${process.version}: ${checks.api} reachable, logged in as ${checks.email}.${checks.hint ? " " + checks.hint : ""}`);
 });
-program.command("jobs").description("recent jobs").action(async () => {
+program.command("jobs").action(async () => {
   const data = await json<{ jobs: Job[] }>("/v1/jobs");
   print(data, data.jobs.map((j) => `${j.id}  ${j.state}  ${j.used ?? j.reserved} credits`).join("\n") || "No jobs.");
 });
-program.command("status").argument("<job>").action(async (id) => {
+program.command("status").argument("<job>", "job id, listed by spyglass jobs").action(async (id) => {
   const job = await json<Job>(`/v1/jobs/${encodeURIComponent(id)}`);
   print(job, `${job.id}  ${job.state}${job.error ? "  " + job.error : ""}`);
 });
-program.command("download").argument("<job>").option("--output <dir>", "", "./dataset").action(async (id, o) => {
+program.command("download").argument("<job>", "job id, listed by spyglass jobs").option("--output <dir>", "folder for the dataset; must be empty or new", "./dataset").action(async (id, o) => {
   await follow(encodeURIComponent(id));
   const output = await download(encodeURIComponent(id), o.output);
   print({ id, output }, `Saved to ${output}`);
 });
-program.command("cancel").argument("<job>").description("free while uploading; charged once queued").action(async (id) => {
+program.command("cancel").argument("<job>", "job id, listed by spyglass jobs").action(async (id) => {
   const job = await json<Job>(`/v1/jobs/${encodeURIComponent(id)}/cancel`, {});
   print(job, `${job.id} cancelled. Used ${job.used} credits.`);
 });
+
+describe(program);
 
 const wantsJson = () => !process.argv.includes("--no-json") && (process.argv.includes("--json") || !process.stdout.isTTY);
 for (const command of [program, ...program.commands]) {
   command.configureOutput({ outputError: (str, write) => { if (!wantsJson()) write(str); } });
 }
-program.parseAsync().catch((error) => {
+// A bare `spyglass` welcomes a person with a short start screen; everyone else still gets the usage error.
+const greeting = process.argv.length === 2 ? startScreen() : "";
+if (greeting) {
+  process.stdout.write(greeting);
+} else program.parseAsync().catch((error) => {
   if (error.code?.startsWith?.("commander.")) {
     if (error.exitCode === 0) process.exit(0);
     if (wantsJson()) {
