@@ -195,6 +195,7 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES):
             "categories": concept.categories,
             "frames_seen": concept.frames_seen,
             "example_phrases": concept.example_phrases,
+            "aliases": concept.aliases,
             "frame_indices": indices,
         })
     (output / "concepts.json").write_text(

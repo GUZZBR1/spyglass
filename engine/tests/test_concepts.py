@@ -272,3 +272,14 @@ def test_extractor_keeps_the_label_of_each_span():
     extractor = SpanExtractor.__new__(SpanExtractor)  # skip loading GLiNER
     extractor.model = Model()
     assert extractor.spans(["a chef with a pie"]) == [Span("pie", "food"), Span("chef", "person")]
+
+
+def test_aggregate_consolidates_synonyms_and_rejects_truncated():
+    concepts = aggregate_span_discoveries(
+        [["person", "man", "another person", "woman"],
+         ["bicycle", "bike", "car", "truck", "jacket", "double-decker bu"]])
+    by_name = {c.name: c for c in concepts}
+    assert set(by_name) == {"person", "bicycle", "car", "truck", "jacket"}, by_name.keys()
+    assert set(by_name["person"].aliases) == {"man", "woman"}
+    assert by_name["bicycle"].aliases == ["bike"]
+    assert by_name["person"].frames_seen == 1
