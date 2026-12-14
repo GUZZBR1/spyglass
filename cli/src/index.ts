@@ -383,9 +383,10 @@ annotation(program.command("estimate")).action(async (input, o: Options) => {
     return print(
       { discover_max_cost_micro: discover.max_cost_micro, annotate_max_cost_micro: annotate.max_cost_micro,
         max_cost_micro: total, max_cost_usd: total / 1_000_000,
+        net_max_cost_micro: annotate.max_cost_micro, net_max_cost_usd: annotate.max_cost_micro / 1_000_000,
         balance_micro: discover.balance_micro, balance_usd: discover.balance_usd,
         affordable: discover.balance_micro >= total, breakdown: annotate.breakdown },
-      `Discovery included + annotation up to ${dollars(annotate.max_cost_micro)} = ${dollars(total)} at most. Balance: ${dollars(discover.balance_micro)}. You pay only for processed frames.`);
+      `Annotation up to ${dollars(annotate.max_cost_micro)} plus a ${dollars(discover.max_cost_micro)} discovery hold, refunded when annotation completes: ${dollars(total)} authorized at most, ${dollars(annotate.max_cost_micro)} net. Balance: ${dollars(discover.balance_micro)}. You pay only for processed frames.`);
   }
   const data = await estimate(settings(files, o));
   const parts = [data.breakdown.video_frames ? `${data.breakdown.video_frames} video frames` : "",
@@ -424,6 +425,7 @@ annotation(program.command("annotate"))
     let objects = o.objects;
     let budget = o.maxCost!;
     let discovered: Concept[] | undefined;
+    let discoveryJobId: string | undefined;
     if (o.objects.trim() === "auto") {
       const [discoverEst, annotateEst] = await Promise.all([
         estimate(discoverSettings(files, o.discoverFrames, true)),
@@ -431,16 +433,16 @@ annotation(program.command("annotate"))
       ]);
       if (discoverEst.max_cost_micro + annotateEst.max_cost_micro > budget)
         throw new CliError(
-          `Discovery (included) + annotation (up to ${dollars(annotateEst.max_cost_micro)}) exceeds --max-cost ${dollars(budget)}. Nothing was charged.`,
+          `Annotation (up to ${dollars(annotateEst.max_cost_micro)}) plus the ${dollars(discoverEst.max_cost_micro)} discovery hold exceeds --max-cost ${dollars(budget)}. Nothing was charged.`,
           4, "over_max_cost");
       const config = discoverSettings(files, o.discoverFrames, true);
       const key = jobKey([config, files.map((f) => [f.source, f.mtime]), "auto", budget]);
-      // Included discovery is free, but the balance must still cover the
-      // annotation leg upfront, or the user gets concepts and no dataset.
+      // The balance must cover the discovery hold plus the annotation leg
+      // upfront, or the user gets concepts and no dataset.
       if (!(await resumableJob(key))
-          && discoverEst.balance_micro < annotateEst.max_cost_micro)
+          && discoverEst.balance_micro < discoverEst.max_cost_micro + annotateEst.max_cost_micro)
         throw new CliError(
-          `Annotation needs up to ${dollars(annotateEst.max_cost_micro)} but the balance is ${dollars(discoverEst.balance_micro)}. Nothing was charged.`,
+          `Annotation plus the discovery hold needs up to ${dollars(discoverEst.max_cost_micro + annotateEst.max_cost_micro)} but the balance is ${dollars(discoverEst.balance_micro)}. Nothing was charged.`,
           4, "insufficient_balance");
       const discoverJob = await submit(config, files, key, discoverEst.max_cost_micro);
       const done = await follow(discoverJob.id);
@@ -449,17 +451,19 @@ annotation(program.command("annotate"))
         .sort((a, b) => b.frames_seen - a.frames_seen)
         .slice(0, 10);
       if (!discovered.length)
-        throw new CliError(`Discovery found no ${jsonMode() ? "concepts" : "objects"} to annotate. Nothing was charged.`, 1, "no_concepts", done.id);
+        throw new CliError(`Discovery found no ${jsonMode() ? "concepts" : "objects"} to annotate. The ${dollars(done.used_micro)} discovery fee stands; no annotation was charged.`, 1, "no_concepts", done.id);
       objects = discovered.map((c) => c.name).join(",");
+      discoveryJobId = done.id;
       budget -= done.used_micro ?? discoverEst.max_cost_micro;
       progress("discovered", { job: done.id, objects: discovered.map((c) => c.name), cost_used_micro: done.used_micro },
-        `discovered: ${objects} (discovery included)`);
+        `discovered: ${objects} (discovery hold refunded when annotation completes)`);
       if (annotateEst.max_cost_micro > budget)
         throw new CliError(
           `Annotation can cost ${dollars(annotateEst.max_cost_micro)} but only ${dollars(budget)} remains of --max-cost ${dollars(o.maxCost!)}. Stopping before annotation.`,
           4, "over_max_cost", done.id);
     }
-    const config = settings(files, { ...o, objects });
+    const config = { ...settings(files, { ...o, objects }),
+      ...(discoveryJobId ? { included_discovery_job: discoveryJobId } : {}) };
     // The same command on the same files resumes the same job; it is never billed twice. --output marks a new run.
     const key = jobKey([config, files.map((f) => [f.source, f.mtime]), resolve(o.output), o.maxCost]);
     const job = await submit(config, files, key, budget);

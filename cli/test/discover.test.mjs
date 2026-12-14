@@ -25,7 +25,7 @@ before(async () => {
     req.on("end", () => {
       let body = {}; try { body = data ? JSON.parse(data) : {}; } catch {}
       if (req.url === "/v1/estimates") {
-        const max = body.kind === "discover" ? (body.included ? 0 : 250_000) : body.frames * 2_000;
+        const max = body.kind === "discover" ? 250_000 : body.frames * 2_000;
         return json({ max_cost_micro: max, max_cost_usd: max / 1_000_000, balance_micro: balance,
           balance_usd: balance / 1_000_000, affordable: balance >= max, config: body,
           breakdown: { video_frames: 0, images: body.kind === "discover" ? 0 : body.frames,
@@ -41,7 +41,7 @@ before(async () => {
         const key = req.headers["idempotency-key"];
         if (keys.has(key)) return json(jobs.get(keys.get(key)));
         const id = `job_${jobs.size + 1}`;
-        const reserved = body.kind === "discover" ? (body.included ? 0 : 250_000) : body.frames * 2_000;
+        const reserved = body.kind === "discover" ? 250_000 : body.frames * 2_000;
         const job = { id, state: "uploading", reserved_micro: reserved, used_micro: null,
           reserved_usd: reserved / 1_000_000, used_usd: null, error: null, report: null, config: body };
         jobs.set(id, job); keys.set(key, id);
@@ -107,38 +107,40 @@ test("estimate --objects auto shows discover + annotate + total", async () => {
   const result = await run(["estimate", input, "--objects", "auto", "--frames", "30", "--discover-frames", "5"]);
   assert.equal(result.code, 0, result.stderr);
   const data = JSON.parse(result.stdout);
-  assert.equal(data.discover_max_cost_micro, 0, "discovery is included with annotate");
+  assert.equal(data.discover_max_cost_micro, 250_000, "discovery hold, refunded on annotation");
+  assert.equal(data.net_max_cost_micro, data.annotate_max_cost_micro);
   assert.equal(data.annotate_max_cost_micro, 60_000);
-  assert.equal(data.max_cost_micro, 60_000);
-  assert.equal(data.max_cost_usd, 0.06);
+  assert.equal(data.max_cost_micro, 310_000, "authorized total includes the hold");
+  assert.equal(data.max_cost_usd, 0.31);
 });
 
 test("annotate --objects auto discovers, skips verified-absent, annotates within budget", async () => {
   const dir = await mkdtemp(join(tmpdir(), "spyglass-cli-out-"));
   const output = join(dir, "dataset");
   const result = await run(["annotate", input, "--objects", "auto", "--frames", "30",
-    "--discover-frames", "5", "--max-cost", "0.06", "--output", output]);
+    "--discover-frames", "5", "--max-cost", "0.31", "--output", output]);
   assert.equal(result.code, 0, result.stderr + result.stdout);
   const data = JSON.parse(result.stdout);
   assert.deepEqual(data.discovered_objects, ["cat", "couch"]);
   const annotateJob = [...jobs.values()].find((j) => j.config.objects?.includes("cat"));
   assert.deepEqual(annotateJob.config.objects, ["cat", "couch"]);
+  assert.ok(annotateJob.config.included_discovery_job, "annotate links the discovery for its refund");
 });
 
 test("annotate --objects auto refuses when the total exceeds --max-cost", async () => {
   const before = jobs.size;
   const result = await run(["annotate", input, "--objects", "auto", "--frames", "30",
-    "--discover-frames", "5", "--max-cost", "0.059", "--output", join(tmpdir(), "spyglass-never")]);
+    "--discover-frames", "5", "--max-cost", "0.30", "--output", join(tmpdir(), "spyglass-never")]);
   assert.equal(result.code, 4);
   assert.equal(JSON.parse(result.stdout).error.code, "over_max_cost");
   assert.equal(jobs.size, before, "nothing was created or charged");
 });
 
 test("annotate --objects auto refuses upfront when balance cannot cover annotation", async () => {
-  balance = 50_000; // annotation needs up to $0.06; the $0.06 cap allows it, the balance does not
+  balance = 300_000; // hold + annotation need $0.31; the cap allows it, the balance does not
   const before = jobs.size;
   const result = await run(["annotate", input, "--objects", "auto", "--frames", "30",
-    "--discover-frames", "4", "--max-cost", "0.06", "--output", join(tmpdir(), "spyglass-never-2")]);
+    "--discover-frames", "4", "--max-cost", "0.31", "--output", join(tmpdir(), "spyglass-never-2")]);
   assert.equal(result.code, 4, result.stdout + result.stderr);
   assert.equal(JSON.parse(result.stdout).error.code, "insufficient_balance");
   assert.equal(jobs.size, before, "nothing was created or charged");
@@ -146,10 +148,10 @@ test("annotate --objects auto refuses upfront when balance cannot cover annotati
 });
 
 test("annotate --objects auto resumes a paid discovery without demanding its balance again", async () => {
-  balance = 60_000; // exactly the annotation leg; included discovery costs nothing
+  balance = 60_000; // annotation leg only; the discovery hold makes it unaffordable
   const dir = await mkdtemp(join(tmpdir(), "spyglass-cli-out-"));
   const result = await run(["annotate", input, "--objects", "auto", "--frames", "30",
-    "--discover-frames", "5", "--max-cost", "0.06", "--output", join(dir, "dataset")]);
+    "--discover-frames", "5", "--max-cost", "0.31", "--output", join(dir, "dataset")]);
   assert.equal(result.code, 0, result.stdout + result.stderr);
   assert.deepEqual(JSON.parse(result.stdout).discovered_objects, ["cat", "couch"]);
   balance = 20_000_000;

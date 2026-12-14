@@ -6,7 +6,7 @@
   },
   "estimateAuto": {
     "code": 0,
-    "stdout": "{\"discover_max_cost_micro\":0,\"annotate_max_cost_micro\":2000,\"max_cost_micro\":2000,\"max_cost_usd\":0.002,\"balance_micro\":20000000,\"balance_usd\":20,\"affordable\":true,\"breakdown\":{\"video_frames\":0,\"images\":1,\"sampled_frames\":0,\"discovery_micro\":0}}\n",
+    "stdout": "{\"discover_max_cost_micro\":0,\"annotate_max_cost_micro\":2000,\"max_cost_micro\":2000,\"max_cost_usd\":0.002,\"net_max_cost_micro\":2000,\"net_max_cost_usd\":0.002,\"balance_micro\":20000000,\"balance_usd\":20,\"affordable\":true,\"breakdown\":{\"video_frames\":0,\"images\":1,\"sampled_frames\":0,\"discovery_micro\":0}}\n",
     "stderr": ""
   },
   "discover": {
@@ -31,7 +31,7 @@
   },
   "overCap": {
     "code": 4,
-    "stdout": "{\"error\":{\"code\":\"over_max_cost\",\"message\":\"Discovery (included) + annotation (up to $10.00) exceeds --max-cost $0.01. Nothing was charged.\",\"hint\":\"The job would exceed --max-cost. Re-estimate, then raise the cap only with the user's approval.\",\"next\":\"spyglass estimate <input> --objects <list>\"}}\n",
+    "stdout": "{\"error\":{\"code\":\"over_max_cost\",\"message\":\"Annotation (up to $10.00) plus the $0.00 discovery hold exceeds --max-cost $0.01. Nothing was charged.\",\"hint\":\"The job would exceed --max-cost. Re-estimate, then raise the cap only with the user's approval.\",\"next\":\"spyglass estimate <input> --objects <list>\"}}\n",
     "stderr": ""
   },
   "noMaxCost": {
