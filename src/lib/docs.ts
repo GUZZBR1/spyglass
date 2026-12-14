@@ -77,7 +77,12 @@ export function fullMarkdown(): string {
 
 export type SearchEntry = { slug: string; title: string; group: string; headings: string[]; text: string };
 
-/** Plain text of every page, for the search box. Code is kept, so command names and flags can be found. */
+/**
+ * Plain text of every page, for the search box. Code is kept, so command names and flags can be found.
+ * The full text is indexed, uncapped: all 27 pages total ~55k characters (~4k more than the old
+ * 4,000-per-page cap, which silently dropped the tail of long pages from search). Revisit only if
+ * the docs grow by an order of magnitude.
+ */
 export function searchIndex(): SearchEntry[] {
   return SOURCES.map((item) => ({
     slug: item.slug,
@@ -88,7 +93,6 @@ export function searchIndex(): SearchEntry[] {
       .replace(/^#+ /gm, "")
       .replace(/[`*|>]/g, " ")
       .replace(/\s+/g, " ")
-      .trim()
-      .slice(0, 4000),
+      .trim(),
   }));
 }

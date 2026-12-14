@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Benchmark } from "@/components/benchmark";
+import { ConceptBenchmark } from "@/components/concept-benchmark";
 import { BetaBanner } from "@/components/beta-banner";
 import { Definition } from "@/components/definition";
 import { FlowScene, type Step } from "@/components/flow-scene";
@@ -113,6 +114,8 @@ export default function Home() {
         <CostEstimator />
 
         <Benchmark />
+
+        <ConceptBenchmark />
 
         <Why />
 

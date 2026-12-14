@@ -261,3 +261,36 @@
 @media (max-width: 1024px) {
   .curation { border-radius: 0 0 var(--radius-card) var(--radius-card); }
 }
+
+/* Concept-batching benchmark: three numbers, then the throughput bars. */
+.concept-bench { padding-block: 112px; }
+.concept-bench-eyebrow { font: 500 16px/22px var(--font-plex), monospace; letter-spacing: 0.08em; text-transform: uppercase; color: var(--brand); }
+.concept-bench h2 { margin-top: 16px; }
+.concept-bench-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 48px; margin-top: 64px; }
+.concept-bench-stats div { display: grid; gap: 8px; align-content: start; }
+.concept-bench-stats strong { font-size: 96px; line-height: 1; font-weight: 500; color: var(--brand); }
+.concept-bench-stats span { font-size: 20px; line-height: 28px; }
+.concept-bench-stats small { font: 16px/22px var(--font-plex), monospace; color: var(--grey); }
+.concept-bench-chart { margin-top: 80px; padding: 32px; background: var(--tint); border-radius: var(--radius-card); }
+.concept-bench-chart h3 { font-size: 28px; line-height: 34px; font-weight: 500; }
+.concept-bench-legend { display: flex; gap: 32px; margin-top: 16px; font-size: 16px; line-height: 22px; color: var(--grey); }
+.concept-bench-legend span::before { content: ""; display: inline-block; width: 24px; height: 12px; margin-right: 8px; vertical-align: baseline; }
+.concept-bench-legend .serial::before { background: var(--stripe); }
+.concept-bench-legend .ours::before { background: var(--brand); }
+.concept-bench-chart dl { display: grid; gap: 32px; margin-top: 32px; }
+.concept-bench-chart dl > div { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 24px; align-items: center; }
+.concept-bench-chart dt { font: 16px/22px var(--font-plex), monospace; }
+.concept-bench-chart dd { display: grid; gap: 8px; }
+.concept-bench-bar { display: flex; align-items: center; justify-content: flex-end; height: 32px; min-width: 72px; padding-right: 12px; }
+.concept-bench-bar.serial { background: var(--stripe); color: var(--brand-deep); }
+.concept-bench-bar.ours { background: var(--brand); color: var(--white); }
+.concept-bench-bar b { font: 400 16px/22px var(--font-plex), monospace; }
+.concept-bench-note { margin-top: 48px; color: var(--grey); }
+.concept-bench-link { display: inline-block; margin-top: 16px; color: var(--brand); text-decoration: underline; }
+@media (max-width: 760px) {
+  .concept-bench { padding-block: 64px; }
+  .concept-bench-stats { grid-template-columns: 1fr; gap: 40px; margin-top: 48px; }
+  .concept-bench-stats strong { font-size: 72px; }
+  .concept-bench-chart { padding: 24px; margin-top: 56px; }
+  .concept-bench-chart dl > div { grid-template-columns: 1fr; gap: 12px; }
+}
