@@ -213,3 +213,28 @@ test("repeating auto after discovery expiry finds the annotation, never re-disco
   assert.equal(JSON.parse(repeat.stdout).id, firstData.id, "same annotation resumed");
   assert.equal(jobs.size, jobsAfterFirst, "no new discovery, no second annotation");
 });
+
+test("auto key distinguishes replaced media at the same source", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "spyglass-cli-out-"));
+  const media = join(dir, "clip.jpg");
+  await writeFile(media, "abc");
+  const args = ["annotate", media, "--objects", "auto", "--frames", "24",
+    "--discover-frames", "2", "--max-cost", "0.31", "--output", join(dir, "dataset"), "--no-wait"];
+  const first = await run(args);
+  assert.equal(first.code, 0, first.stdout + first.stderr);
+  const firstData = JSON.parse(first.stdout);
+  assert.deepEqual(firstData.discovered_objects, ["cat", "couch"]);
+  const repeat = await run(args);
+  assert.equal(JSON.parse(repeat.stdout).id, firstData.id, "unchanged media resumes");
+  assert.deepEqual(JSON.parse(repeat.stdout).discovered_objects, ["cat", "couch"],
+    "resumed --no-wait still reports discovered objects");
+  // Replace the media with different bytes at the same path, same mtime:
+  // size is part of the identity, so this is a new run, not a resume.
+  const { stat, utimes } = await import("node:fs/promises");
+  const before = await stat(media);
+  await writeFile(media, "abcdef");
+  await utimes(media, before.atime, before.mtime);
+  const swapped = await run(args);
+  assert.equal(swapped.code, 0, swapped.stdout + swapped.stderr);
+  assert.notEqual(JSON.parse(swapped.stdout).id, firstData.id, "replaced media creates a new annotation");
+});

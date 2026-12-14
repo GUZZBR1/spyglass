@@ -434,12 +434,12 @@ annotation(program.command("annotate"))
     // the hold or spawn a second annotation with different objects.
     const autoKey = o.objects.trim() === "auto"
       ? jobKey([{ format: o.format, frames: o.frames, dedup: o.dedup ?? null, interval: o.interval ?? null,
-          discoverFrames: o.discoverFrames }, files.map((f) => [f.source, f.mtime]), resolve(o.output), o.maxCost, "auto-annotate"])
+          discoverFrames: o.discoverFrames }, files.map((f) => [f.source, f.mtime, f.size]), resolve(o.output), o.maxCost, "auto-annotate"])
       : null;
     const existing = autoKey ? await resumableJob(autoKey) : null;
     if (existing) {
       const job = await submit(existing.config ?? settings(files, o), files, autoKey!, existing.reserved_micro);
-      if (!o.wait) return print(job, job.id);
+      if (!o.wait) return print({ ...job, discovered_objects: job.config?.objects ?? existing.config?.objects ?? [] }, job.id);
       const done = await follow(job.id);
       const output = await download(done.id, o.output);
       const partial = done.report!.failures.length;
