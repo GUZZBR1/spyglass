@@ -116,6 +116,21 @@
    },
    "caveats": "Small sample (50 images); prompts are GT categories, so this measures labeling given correct concepts, not end-to-end auto. Discovery concept P/R in result file; exact-string vs COCO categories understates it."
   },
+  "annotate_quality_verification": {
+   "measured": "2026-12-13",
+   "source": "results/2026-12-13-clef-verification.json",
+   "workload": "COCO val2017 sample, 50 images seed 42, GT prompts, collection threshold 0.1, Clef-2 verifies score<0.8",
+   "metrics": {
+    "sam3_alone_best_review_minutes_per_50_images": 48.6,
+    "sam3_alone_best_review_threshold": 0.4,
+    "sam3_alone_best_f1": 0.7359,
+    "sam3_alone_best_f1_threshold": 0.65,
+    "clef_presence_fp_rejection_rate": 0.2319,
+    "clef_mask_fp_rejection_rate": 0.2595,
+    "clef_tp_retention_rate": 0.9549
+   },
+   "caveats": "Negative result: Clef-2 crop verification (presence or mask-overlay) does not beat SAM 3 alone at its best threshold on review minutes or F1 at the pre-declared operating point. Do not claim verification gains from this design. Code fixes after recording (2026-12-14, not re-run): offline arms now use the processor's strict > threshold on unrounded scores (was >= on 4-decimal scores; exact-equality cases only), and Clef crops near image borders now shift inside to keep the 96 px minimum (border candidates originally got clipped, smaller crops)."
+  },
   "hero_day_cycle": {
    "measured": "2026-12-14",
    "code": "ae136fcb9eb0529f5a176fe49e384fe185421836",
