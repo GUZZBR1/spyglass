@@ -86,3 +86,23 @@ def test_match_detections_survives_a_flip():
     clean = match_detections(serial, serial)
     assert clean["unmatched_rate_vs_serial"] == 0.0
     assert gate2_passed(clean, clean_band)["passed"] is True
+
+
+def test_selective_verdict_criterion_declared():
+    from bench_concept_batch_analysis import selective_verdict
+
+    batched = {"score_diff_max": 0.49, "threshold_flips": 4}
+    resolved = selective_verdict(
+        batched, {"score_diff_max": 0.008, "threshold_flips": 0})
+    assert resolved["verdict"] == "resolves"
+    # A flip alone blocks "resolves" even with a tiny max diff.
+    flipped = selective_verdict(
+        batched, {"score_diff_max": 0.008, "threshold_flips": 1})
+    assert flipped["verdict"] == "partial"
+    partial = selective_verdict(
+        batched, {"score_diff_max": 0.04, "threshold_flips": 2})
+    assert partial["verdict"] == "partial"
+    assert partial["shrink_factor"] == 12.25
+    no = selective_verdict(
+        batched, {"score_diff_max": 0.30, "threshold_flips": 4})
+    assert no["verdict"] == "no"

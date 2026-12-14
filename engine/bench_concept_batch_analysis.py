@@ -34,6 +34,37 @@ GATE2 = {"max_unmatched_rate": 0.005, "min_matched_mask_iou": 0.99,
 THRESHOLD = 0.5
 BAND = (0.4, 0.6)  # scores near the keep threshold, where bf16 drift can flip
 
+# Round 3 criterion, declared before running (2026-12-14, Lucas authorised
+# US$ 0.03 with a rigid cap): selective fp32 dot-product scoring on the 6
+# dense scenes at N=10. "Resolves" = selective-batched vs serial-bf16
+# per-query max score diff <= 0.01 AND zero threshold flips on the dense
+# subset; "partial" = max diff shrinks >= 10x vs batched-bf16 on the same
+# subset without reaching the bar; anything else reads as the degradation
+# already present before scoring (converting later cannot recover it).
+# The round-2 equivalence gate stays failed and recorded as failed; this
+# criterion judges the diagnostic, it does not retroactively pass gate2.
+GATE3 = {"resolves_max_score_diff": 0.01, "resolves_max_flips": 0,
+         "partial_shrink_factor": 10.0, "rigid_cap_usd": 0.03}
+
+
+def selective_verdict(band_batched, band_selective):
+    """Round-3 verdict from per-query band analyses vs serial bf16."""
+    base = band_batched["score_diff_max"]
+    selective = band_selective["score_diff_max"]
+    shrink = round(base / selective, 2) if base and selective else None
+    if (selective is not None
+            and selective <= GATE3["resolves_max_score_diff"]
+            and band_selective["threshold_flips"] <= GATE3["resolves_max_flips"]):
+        verdict = "resolves"
+    elif shrink is not None and shrink >= GATE3["partial_shrink_factor"]:
+        verdict = "partial"
+    else:
+        verdict = "no"
+    return {"verdict": verdict, "max_diff_batched_bf16": base,
+            "max_diff_selective_fp32": selective, "shrink_factor": shrink,
+            "flips_selective_fp32": band_selective["threshold_flips"],
+            "criterion_declared_before_running": GATE3}
+
 
 def percentile(values, q):
     """Linear-interpolation percentile (q in 0..100); None on empty input."""
