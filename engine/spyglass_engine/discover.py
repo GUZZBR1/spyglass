@@ -49,6 +49,13 @@ class Discoverer:
         self.processor = AutoProcessor.from_pretrained(MODEL_ID)
 
     def caption(self, image) -> dict:
+        # Cap the frame before the processor: visual tokens scale with
+        # pixels, and a full-resolution frame OOMs the T4 (measured
+        # 13.6/14.6 GiB in production) where the 8.19 GB peak above was
+        # measured on smaller frames. Concepts do not need full res.
+        if max(image.size) > 1024:
+            image = image.copy()
+            image.thumbnail((1024, 1024))
         messages = [{"role": "user", "content": [
             {"type": "image", "image": image},
             {"type": "text", "text": PROMPT},
@@ -58,8 +65,11 @@ class Discoverer:
             return_dict=True, return_tensors="pt",
             enable_thinking=False).to(self.model.device)
         started = time.monotonic()
-        output = self.model.generate(
-            **inputs, max_new_tokens=512, do_sample=False)
+        try:
+            output = self.model.generate(
+                **inputs, max_new_tokens=512, do_sample=False)
+        finally:
+            self._torch.cuda.empty_cache()
         seconds = time.monotonic() - started
         answer = self.processor.decode(
             output[0, inputs["input_ids"].shape[1]:],
@@ -138,6 +148,7 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES):
     per_frame_spans = []
     frame_names = []
     sampled = 0
+    caption_failed = 0
     with workdir:
         if not selected:
             raise frames.InputError(f"no usable input: {failures}")
@@ -161,6 +172,7 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES):
                 per_frame_spans.append(extract(phrases))
                 frame_names.append(name)
             except Exception as error:  # reached captioning: counted, recorded
+                caption_failed += 1
                 failures.append({"source": source, "timestamp": timestamp,
                                  "frame": index,
                                  "error": f"{type(error).__name__}: {error}"})
@@ -168,6 +180,11 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES):
                 frame_names.append(name if (output / name).exists() else None)
     if not sampled:
         raise frames.InputError(f"no frame could be decoded: {failures}")
+    if caption_failed >= sampled:
+        # Every frame that reached captioning failed there (e.g. GPU OOM):
+        # that is our failure, not an empty scene. Fail the job so it
+        # settles at $0 instead of keeping the discovery fee.
+        raise frames.InputError(f"captioning failed on every frame: {failures}")
     concepts = []
     for concept in aggregate_span_discoveries(per_frame_spans):
         indices = [i for i, spans in enumerate(per_frame_spans)
