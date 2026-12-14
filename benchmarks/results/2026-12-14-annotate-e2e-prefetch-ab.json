@@ -1,0 +1,102 @@
+{
+  "operation": "annotate_e2e_prefetch_ab_and_profile",
+  "measured": "2026-12-14",
+  "code": "PR #32 branch arena/8f674697-spyglass (7da65ee) + bench/annotate-e2e-profile",
+  "environment": {
+    "provider": "modal",
+    "gpu": "NVIDIA L4",
+    "cpu": 8,
+    "model": "SAM 3 (official, bf16)",
+    "peak_vram_bytes": 5376010240
+  },
+  "workload": "500 frames sampled from synthetic 60 s 720p30 testsrc2 video, 2 concepts (hand, screwdriver), arms SPYGLASS_PREFETCH=0/default/0, same selected frames",
+  "metrics": {
+    "load_seconds": 26.82,
+    "video_generation_seconds": 2.42,
+    "selection_seconds": 2.71,
+    "runs": [
+      {
+        "prefetch_setting": "0",
+        "prefetch_depth": 0,
+        "seconds_total": 147.45,
+        "seconds_inference": 142.82,
+        "seconds_outside_inference": 4.63,
+        "images": 500,
+        "objects": 0,
+        "objects_per_class": {
+          "hand": 0,
+          "screwdriver": 0
+        },
+        "failures": [],
+        "stages": {
+          "image_tower": 80.686,
+          "image_tower_calls": 500,
+          "grounding_head": 59.729,
+          "grounding_head_calls": 1000,
+          "text_encode": 0.012,
+          "text_encode_calls": 1000,
+          "profiled": true,
+          "other_inference": 2.393
+        }
+      },
+      {
+        "prefetch_setting": "default",
+        "prefetch_depth": 24,
+        "seconds_total": 144.59,
+        "seconds_inference": 142.39,
+        "seconds_outside_inference": 2.2,
+        "images": 500,
+        "objects": 0,
+        "objects_per_class": {
+          "hand": 0,
+          "screwdriver": 0
+        },
+        "failures": [],
+        "stages": {
+          "image_tower": 81.545,
+          "image_tower_calls": 500,
+          "grounding_head": 58.114,
+          "grounding_head_calls": 1000,
+          "text_encode": 0.012,
+          "text_encode_calls": 1000,
+          "profiled": true,
+          "other_inference": 2.719
+        }
+      },
+      {
+        "prefetch_setting": "0",
+        "prefetch_depth": 0,
+        "seconds_total": 146.64,
+        "seconds_inference": 142.15,
+        "seconds_outside_inference": 4.49,
+        "images": 500,
+        "objects": 0,
+        "objects_per_class": {
+          "hand": 0,
+          "screwdriver": 0
+        },
+        "failures": [],
+        "stages": {
+          "image_tower": 81.479,
+          "image_tower_calls": 500,
+          "grounding_head": 58.463,
+          "grounding_head_calls": 1000,
+          "text_encode": 0.012,
+          "text_encode_calls": 1000,
+          "profiled": true,
+          "other_inference": 2.196
+        }
+      }
+    ],
+    "annotations_equal": true,
+    "annotations_per_run": [
+      0,
+      0,
+      0
+    ],
+    "billed_seconds_estimate": 500.6,
+    "cost_usd_estimate": 0.156,
+    "cost_basis": "Modal list prices Dec 2026: L4 USD 0.000206/s plus 8 CPU cores at USD 1.31e-05/core/s; memory not included; estimate, not an invoice"
+  },
+  "caveats": "Synthetic testsrc2 video generated in-container, not the 600 s video behind the recorded 178 s job: arms are comparable to each other, totals are not comparable to 178 s. Sandwich sequence 0/default/0 after a 16-frame warmup. Stage times are CUDA-event sums around forward_image / forward_grounding / forward_text (cached); other_inference is the remainder (transform, post-processing)."
+}
