@@ -37,3 +37,6 @@ What agents read is in `public/`: `llms.txt`, `skill.md` (same as `cli/SKILL.md`
 (the CLI reads it at startup, and a CLI test asserts `--version` matches), merge, then tag
 `cli-v<version>` and push the tag; the publish workflow tests and publishes
 with provenance via trusted publishing.
+
+Licensing is per component — the CLI is Apache-2.0, the engine and API are
+proprietary. See `LICENSING.md`.

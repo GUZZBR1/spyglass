@@ -10,7 +10,8 @@
     "dist",
     "README.md",
     "CHANGELOG.md",
-    "SKILL.md"
+    "SKILL.md",
+    "LICENSE"
   ],
   "engines": {
     "node": ">=20"
@@ -44,5 +45,6 @@
     "sam3",
     "ai-agents",
     "cli"
-  ]
+  ],
+  "license": "Apache-2.0"
 }

@@ -1,6 +1,8 @@
 # Spyglass API
 
 Cloudflare Worker with D1 (ledger, jobs) and R2 (temporary files).
+Proprietary: the API and infrastructure are not open source. See ../LICENSING.md
+for the component map.
 Deployed at https://api.spyglass-ai.workers.dev. Invites are made at `/admin` (password: `ADMIN_SECRET`).
 
 ## Local development and tests
