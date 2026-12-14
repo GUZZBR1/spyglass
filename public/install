@@ -40,7 +40,10 @@ if ! command -v spyglass >/dev/null 2>&1; then
   if [ -n "$prefix" ] && [ -x "$prefix/bin/spyglass" ]; then
     echo
     echo "Installed to $prefix/bin/spyglass, but that folder is not on your PATH."
-    echo "Add it: export PATH=$(shell_quote "$prefix/bin"):\$PATH"
+    # "$PATH" stays double-quoted in the printed command: unquoted, Fish
+    # expands it to one argument per directory and all but the first are
+    # dropped from the new PATH.
+    printf 'Add it: export PATH=%s:"$PATH"\n' "$(shell_quote "$prefix/bin")"
     echo "Until then, run it by full path or as: npx @spyglass-ai/cli"
     command_name="$prefix/bin/spyglass"
     display_name=$(shell_quote "$command_name")
