@@ -23,7 +23,7 @@ export function ConceptBenchmark() {
   return (
     <section className="concept-bench" id="concept-benchmark">
       <div className="wrap">
-        <p className="concept-bench-eyebrow">Spyglass benchmark — December 2026</p>
+        <p className="concept-bench-eyebrow">spyglass benchmark — December 2026</p>
         <h2>Same model. Better performance.</h2>
 
         <div className="concept-bench-stats">
@@ -40,7 +40,7 @@ export function ConceptBenchmark() {
           <h3>Multi-concept labeling throughput</h3>
           <div className="concept-bench-legend" aria-hidden="true">
             <span className="serial">SAM 3 serial</span>
-            <span className="ours">Spyglass</span>
+            <span className="ours">spyglass</span>
           </div>
           <dl>
             {BANDS.map((band) => (
@@ -52,7 +52,7 @@ export function ConceptBenchmark() {
                     <b>{band.serial.toFixed(2)}×</b>
                   </span>
                   <span className="concept-bench-bar ours" style={{ width: `${(band.spyglass / MAX) * 100}%` }}>
-                    <span className="sr-only">Spyglass: </span>
+                    <span className="sr-only">spyglass: </span>
                     <b>{band.spyglass.toFixed(2)}×</b>
                   </span>
                 </dd>

@@ -1,17 +1,17 @@
 #!/bin/sh
-# Install the Spyglass CLI. Requires Node.js 20 or newer.
+# Install the spyglass CLI. Requires Node.js 20 or newer.
 # Usage: curl -fsSL https://spyglass-roan.vercel.app/install | sh
 set -eu
 
 if ! command -v node >/dev/null 2>&1; then
-  echo "Spyglass needs Node.js 20 or newer, and node was not found." >&2
+  echo "spyglass needs Node.js 20 or newer, and node was not found." >&2
   echo "Install it from https://nodejs.org and run this again." >&2
   exit 1
 fi
 
 major=$(node -p 'process.versions.node.split(".")[0]')
 if [ "$major" -lt 20 ]; then
-  echo "Spyglass needs Node.js 20 or newer; found $(node --version)." >&2
+  echo "spyglass needs Node.js 20 or newer; found $(node --version)." >&2
   echo "Update Node.js from https://nodejs.org and run this again." >&2
   exit 1
 fi
@@ -57,9 +57,9 @@ fi
 echo
 echo "Installed: $("$command_name" --version)"
 echo "Next: $display_name join \"<your invite link>\""
-echo "Or paste your invite link to your coding agent and ask it to set Spyglass up."
+echo "Or paste your invite link to your coding agent and ask it to set spyglass up."
 
-# The Spyglass mark, only when a person sees this. stdout is what matters: with `curl ... | sh`,
+# The spyglass mark, only when a person sees this. stdout is what matters: with `curl ... | sh`,
 # stdin is the script itself. Same drawing and color rules as cli/src/banner/.
 if [ -t 1 ]; then
   color= bold= reset=
@@ -72,7 +72,7 @@ if [ -t 1 ]; then
   columns=$( (stty size </dev/tty) 2>/dev/null | awk '{print $2}')
   [ "${columns:-0}" -gt 0 ] 2>/dev/null || columns=80
   mark() { printf '  %s%s%s' "$color" "$1" "$reset"; }
-  name="${bold}Spyglass${reset}" tagline="Label by naming what to find."
+  name="${bold}spyglass${reset}" tagline="Label by naming what to find."
   echo
   if [ "$columns" -ge 44 ]; then
     mark "    ███ ███"; echo

@@ -2,7 +2,7 @@ import { stripVTControlCharacters } from "node:util";
 import { glyphs } from "./geometry.js";
 import type { Role } from "./theme.js";
 
-export const NAME = "Spyglass";
+export const NAME = "spyglass";
 export const TAGLINE = "Label by naming what to find.";
 const MARGIN = "  "; // the same as the start screen's lines below the banner
 const GUTTER = "  ";

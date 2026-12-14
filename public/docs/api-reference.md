@@ -1,6 +1,6 @@
 # API reference
 
-The HTTP API runs the same jobs as the CLI. Use it when you call Spyglass from code. The CLI is a client of this API.
+The HTTP API runs the same jobs as the CLI. Use it when you call spyglass from code. The CLI is a client of this API.
 
 ## Base URL and authentication
 

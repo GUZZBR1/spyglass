@@ -1,4 +1,4 @@
-# Spyglass
+# spyglass
 
 Annotate images and videos by naming what to find. Private beta, by invitation, no payments yet.
 

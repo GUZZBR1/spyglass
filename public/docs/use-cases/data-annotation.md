@@ -1,6 +1,6 @@
 # Data annotation
 
-Spyglass labels the data. A person still checks it. This page describes the review that makes the labels usable.
+spyglass labels the data. A person still checks it. This page describes the review that makes the labels usable.
 
 ## Review the report first
 
@@ -23,11 +23,11 @@ Open a random sample of images with their labels. Check three things:
 - No object is labeled with the wrong class.
 - Objects that are clearly present have a label.
 
-Fix or remove bad images before you train. Spyglass does not change labels after the job completes.
+Fix or remove bad images before you train. spyglass does not change labels after the job completes.
 
 ## Decide what an empty image means
 
-An image in `images_without_detections` may be a true negative or a miss. Spyglass cannot tell which. Keep the image only when you know the object is absent.
+An image in `images_without_detections` may be a true negative or a miss. spyglass cannot tell which. Keep the image only when you know the object is absent.
 
 ## Keep the source of each image
 

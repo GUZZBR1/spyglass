@@ -1,6 +1,6 @@
 # Concepts
 
-Spyglass works with a small set of terms. The rest of the documentation uses them with these meanings.
+spyglass works with a small set of terms. The rest of the documentation uses them with these meanings.
 
 ## Terms
 
@@ -22,7 +22,7 @@ A job moves through these states, in order:
 |---|---|
 | `uploading` | Inputs are being uploaded. Cancelling now is free. |
 | `queued` | The job waits for the GPU. Cancelling from here on is charged. A job that fails costs nothing. |
-| `processing` | Spyglass is selecting frames and labeling them. |
+| `processing` | spyglass is selecting frames and labeling them. |
 | `completed` | The dataset is ready to download. |
 | `failed` | The job stopped. The `error` field says why. |
 | `cancelled` | The job was cancelled. |

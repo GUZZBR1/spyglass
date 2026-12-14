@@ -1,4 +1,4 @@
-# Spyglass engine
+# spyglass engine
 
 Images or videos plus text concepts in, annotated dataset out (COCO, YOLO detection, YOLO segmentation).
 Discovery (`discover_app.py`, Modal app `spyglass-discover`) captions sampled frames with SAMTok-v2,
@@ -36,7 +36,7 @@ Set a spending limit in the Modal dashboard before the first run.
 SAM 3 code and weights are under the [SAM License](https://github.com/facebookresearch/sam3/blob/main/LICENSE)
 (read 2026-12-12): royalty-free use including hosting, redistribution only under the same licence, no military,
 weapons, nuclear, espionage or sanctioned uses; privacy law applies to what you process. It is not an OSI
-licence and Meta may amend it. Get legal review, and pass the use restrictions into Spyglass's own terms,
+licence and Meta may amend it. Get legal review, and pass the use restrictions into spyglass's own terms,
 before selling.
 
 ## Known limits

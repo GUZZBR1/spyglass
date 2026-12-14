@@ -124,7 +124,7 @@ type Job = { id: string; state: string; reserved: number; used: number | null; e
 
 const MAX_BYTES = 2 * 1024 ** 3;
 
-/** A direct link to a media file is fetched by this machine, never by Spyglass servers. */
+/** A direct link to a media file is fetched by this machine, never by spyglass servers. */
 async function fetchLink(link: string) {
   const url = new URL(link);
   const name = basename(decodeURIComponent(url.pathname));

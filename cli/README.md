@@ -1,6 +1,6 @@
 # spyglass
 
-Annotate images and videos by naming what to find. Your files are uploaded to Spyglass for processing
+Annotate images and videos by naming what to find. Your files are uploaded to spyglass for processing
 (SAM 3 on a GPU) and deleted within 24 hours of finishing. Private beta: you need an invite link.
 
 ```bash

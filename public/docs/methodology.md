@@ -1,6 +1,6 @@
 # Methodology
 
-How to measure a Spyglass job, so that another person can repeat the measurement.
+How to measure a spyglass job, so that another person can repeat the measurement.
 
 ## Fix the inputs
 
@@ -44,4 +44,4 @@ Publish these with the numbers:
 4. The `device` value from `report.json`.
 5. The date of the runs.
 
-Spyglass does not claim accuracy from these runs. Accuracy needs a labeled reference set and a comparison, which this method does not provide. See [Known limitations](/docs/known-limitations).
+spyglass does not claim accuracy from these runs. Accuracy needs a labeled reference set and a comparison, which this method does not provide. See [Known limitations](/docs/known-limitations).

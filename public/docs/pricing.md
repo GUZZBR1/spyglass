@@ -1,6 +1,6 @@
 # Pricing
 
-Spyglass uses credits. One credit is one image produced. Spyglass does not publish a price per credit yet: the service is in private beta and has no payments.
+spyglass uses credits. One credit is one image produced. spyglass does not publish a price per credit yet: the service is in private beta and has no payments.
 
 ## How credits are used
 

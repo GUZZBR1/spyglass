@@ -12,9 +12,9 @@ Up to 200 files, 2 GB in total, 2,000 images produced, and 10 object names. Each
 
 ## Can I trust the labels?
 
-Check them before you train. SAM 3 can miss objects, and an empty image does not prove that an object is absent. Spyglass has no benchmark score of its own yet. See [Benchmarks](/docs/benchmarks).
+Check them before you train. SAM 3 can miss objects, and an empty image does not prove that an object is absent. spyglass has no benchmark score of its own yet. See [Benchmarks](/docs/benchmarks).
 
-## Does Spyglass follow objects through a video?
+## Does spyglass follow objects through a video?
 
 Not yet. Each frame is labeled on its own. See [Known limitations](/docs/known-limitations).
 
@@ -24,11 +24,11 @@ Files go to private storage and are processed on GPUs. Inputs are deleted after 
 
 ## Can I send medical video?
 
-Do not upload patient information, or anything you are not allowed to share. Spyglass does not claim a compliance certification.
+Do not upload patient information, or anything you are not allowed to share. spyglass does not claim a compliance certification.
 
 ## How do I pay?
 
-Spyglass is in private beta. There are no payments yet. See [Pricing](/docs/pricing).
+spyglass is in private beta. There are no payments yet. See [Pricing](/docs/pricing).
 
 ## Which formats can I export?
 
