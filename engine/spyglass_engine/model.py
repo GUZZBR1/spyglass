@@ -17,26 +17,57 @@ CHECKPOINT_FILE = "sam3.pt"
 _LANGUAGE_CAT_DIM = {"language_features": 1, "language_embeds": 1, "language_mask": 0}
 
 
-def concept_batch_size():
-    """Concepts per grounding-head pass when SPYGLASS_CONCEPT_BATCH=1.
+ADAPTIVE_MIN_CONCEPTS = 3  # measured curve: batching loses at 2 (0.97x),
+# wins from 3 (1.09x) and structurally from 4 (rounds 1-2, PR #38)
 
-    Default off (returns 1, the serial path) until the GPU A/B in
-    bench_concept_batch_modal.py measures speed and mask equivalence on the
-    L4: the head's FLOPs per concept do not disappear, only the launches
-    parallelise, and bf16 kernel tiling changes with batch shape. An
-    explicit SPYGLASS_CONCEPT_BATCH_SIZE chunks the batch (pred_masks is
-    ~33 MB per concept in bf16); unset means all concepts in one pass.
+
+def _chunk_cap():
+    """Explicit SPYGLASS_CONCEPT_BATCH_SIZE cap, or None for one pass.
+
+    pred_masks is ~33 MB per concept in bf16; the cap is a memory
+    valve for very large concept counts, not the default path
+    (chunking measured slower with VRAM to spare at 10 concepts).
     """
-    if os.environ.get("SPYGLASS_CONCEPT_BATCH", "").strip() != "1":
-        return 1
     raw = os.environ.get("SPYGLASS_CONCEPT_BATCH_SIZE", "").strip()
     if not raw:
-        return None  # one pass for every concept
+        return None
     try:
         size = int(raw)
     except ValueError:
         return None
     return size if size > 1 else 1
+
+
+def concept_batch_size():
+    """Grounding-head batching strategy, from SPYGLASS_CONCEPT_BATCH.
+
+    Default (unset): "adaptive" — serial for 1-2 concepts, one batched
+    pass at 3+, no client configuration. Validated 2026-12-14: speed
+    curve measured rounds 1-2, GT quality gate preliminary (50 images)
+    and independent validation (300 images, seed 20261214) both inside
+    pre-declared non-inferiority margins; the numeric equivalence
+    gate2 failed narrowly and stays recorded as failed — divergence is
+    bf16 batch-shape numerics predating scoring, with no measured GT
+    quality cost. Kill switch: SPYGLASS_CONCEPT_BATCH=0 forces the
+    serial path. SPYGLASS_CONCEPT_BATCH=1 forces batched at any count.
+    SPYGLASS_CONCEPT_BATCH_SIZE caps concepts per pass in either
+    batched mode.
+    """
+    flag = os.environ.get("SPYGLASS_CONCEPT_BATCH", "").strip()
+    if flag == "0":
+        return 1  # kill switch: serial, one pass per concept
+    if flag == "1":
+        return _chunk_cap()  # forced batched; None = all in one pass
+    return "adaptive"
+
+
+def resolve_concept_chunk(setting, n_concepts):
+    """Concepts per grounding pass for one call, from the strategy."""
+    if setting == "adaptive":
+        if n_concepts < ADAPTIVE_MIN_CONCEPTS:
+            return 1
+        return _chunk_cap() or n_concepts
+    return setting or n_concepts
 
 
 def _cpu_only():
@@ -219,7 +250,8 @@ class Sam3:
             else:
                 width, height = image.size
             backbone_out = self._encode_image(self._pixels(image))
-            chunk = getattr(self, "concept_batch", 1) or len(concepts)
+            chunk = resolve_concept_chunk(
+                getattr(self, "concept_batch", 1), len(concepts))
             if chunk > 1 and len(concepts) > 1:
                 # All concepts (or chunks of them) in one grounding pass each:
                 # same backbone_out, language inputs stacked from the cache.

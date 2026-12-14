@@ -158,7 +158,7 @@
    "caveats": "Synthetic video with zero detections: arms comparable to each other, totals NOT comparable to the 178 s job (600 s video), and annotation equality is trivial at 0 objects. Prefetch saving is small here because selection already extracted the frames; outside-inference time is what prefetch overlaps."
   },
   "concept_batch_ab": {
-   "code": "PR #38 perf/concept-batch, stacked on PR #36; SPYGLASS_CONCEPT_BATCH default off; round 2 bench bench_concept_batch_round2_modal.py",
+   "code": "PR #38 perf/concept-batch, stacked on PR #36; adaptive by default prepared (serial 1-2 concepts, batched >=3; SPYGLASS_CONCEPT_BATCH=0 kill switch, =1 forces batched) pending Lucas merge/deploy",
    "environment": {
     "provider": "modal",
     "gpu": "NVIDIA L4",
@@ -442,11 +442,107 @@
      "reading": "Preliminary GT gate PASSED on every margin: sample identical TP/FN, +1 FP (image 76547 dining table score 0.5039); dense subset slightly better batched (+1 TP chair IoU 0.8695, -1 FP). Serial arm exactly reproduces the 2026-12-13 quality benchmark (264/132/78). Bootstrap CI for precision reaches -0.6 pp, past the -0.5 margin: point pass at this sample size, not statistical proof. Equivalence gate2 stays failed; default stays off pending a larger independent validation before enabling.",
      "cost_usd_estimate": 0.0306,
      "cost_basis": "98.4 billed seconds (load 20.47 + fetch 1.63 + compute 46.26 + 30 s scaledown) x US$ 0.0003108/s Modal list Dec 2026; rigid cap US$ 0.04 / 128.7 billed seconds respected; memory not included; estimate, not an invoice"
+    },
+    "gt_validation300": {
+     "scope": "300 COCO val2017 images seed 20261214 excluding preliminary 50 (seed 42) + dense 6; 871 prompts, 2144 prompted GT; dense subset inside sample >=20 prompted GT (21 images, 526 GT); serial bf16 vs adaptive batched bf16; one L4 session",
+     "margins_declared_before_running": {
+      "max_precision_drop_pp": 0.5,
+      "max_recall_drop_pp": 0.5,
+      "max_mean_iou_drop": 0.002,
+      "max_review_minutes_increase_pct": 1.0,
+      "max_dense_precision_drop_pp": 1.0,
+      "max_dense_recall_drop_pp": 1.0,
+      "rigid_cap_usd": 0.1
+     },
+     "passed": true,
+     "validation300": {
+      "serial": {
+       "tp": 1582,
+       "fp": 815,
+       "fn": 562,
+       "precision": 0.66,
+       "recall": 0.7379,
+       "mean_iou_matched": 0.8273,
+       "review_minutes_per_1000_images": 1163.06,
+       "mean_ms_per_frame": 352.5,
+       "cost_usd_per_1000_frames_estimate": 0.1096
+      },
+      "batched_adaptive": {
+       "tp": 1581,
+       "fp": 814,
+       "fn": 563,
+       "precision": 0.6601,
+       "recall": 0.7374,
+       "mean_iou_matched": 0.8273,
+       "review_minutes_per_1000_images": 1164.44,
+       "mean_ms_per_frame": 316.0,
+       "cost_usd_per_1000_frames_estimate": 0.0982
+      },
+      "diff": {
+       "precision_delta_pp": 0.01,
+       "recall_delta_pp": -0.05,
+       "mean_iou_delta": 0.0,
+       "review_minutes_delta_pct": 0.119
+      }
+     },
+     "dense_subset": {
+      "serial": {
+       "tp": 334,
+       "fp": 245,
+       "fn": 192,
+       "precision": 0.5769,
+       "recall": 0.635,
+       "mean_iou_matched": 0.8034,
+       "mean_ms_per_frame": 567.0
+      },
+      "batched_adaptive": {
+       "tp": 334,
+       "fp": 245,
+       "fn": 192,
+       "precision": 0.5769,
+       "recall": 0.635,
+       "mean_iou_matched": 0.8035,
+       "mean_ms_per_frame": 432.6
+      },
+      "diff": {
+       "precision_delta_pp": 0.0,
+       "recall_delta_pp": 0.0,
+       "mean_iou_delta": 0.0001,
+       "review_minutes_delta_pct": 0.0
+      }
+     },
+     "bootstrap_paired_per_image_ci95": {
+      "precision_delta_pp": [
+       -0.04,
+       0.09
+      ],
+      "recall_delta_pp": [
+       -0.15,
+       0.0
+      ],
+      "mean_iou_delta": [
+       0.0,
+       0.0
+      ],
+      "review_minutes_delta_pct": [
+       -0.067,
+       0.462
+      ]
+     },
+     "by_concept_count_band_speedup": {
+      "1-2": 1.002,
+      "3-4": 1.124,
+      "5-10": 1.333
+     },
+     "divergences_total": 6,
+     "reading": "Independent validation PASSED every pre-declared margin with bootstrap CIs inside the margins: -1 TP, -1 FP net over 300 images; dense subset identical counts, 1.31x faster. Equivalence gate2 stays failed and recorded as failed; this judges GT quality, not numeric identity. Adaptive-by-default prepared in PR #38 (kill switch SPYGLASS_CONCEPT_BATCH=0); merge/deploy are Lucas's call. 10-concept API cap unchanged.",
+     "cost_usd_estimate": 0.0803,
+     "cost_basis": "258.2 billed seconds (load 21.29 + fetch 1.78 + compute 205.18 + 30 s scaledown) x US$ 0.0003108/s Modal list Dec 2026; rigid cap US$ 0.10 / 321.8 billed seconds respected; memory not included; estimate, not an invoice"
     }
    },
-   "source": "results/2026-12-14-concept-batch-ab.json + results/2026-12-14-concept-batch-ab-round2.json (+ round2-focus/focus2/focus3 for H2/H3 attempts) + results/2026-12-14-concept-batch-fp32-selective.json + results/2026-12-14-concept-batch-gt-gate.json",
+   "source": "results/2026-12-14-concept-batch-ab.json + results/2026-12-14-concept-batch-ab-round2.json (+ round2-focus/focus2/focus3 for H2/H3 attempts) + results/2026-12-14-concept-batch-fp32-selective.json + results/2026-12-14-concept-batch-gt-gate.json + results/2026-12-14-concept-batch-gt-validation300.json",
    "workload": "24 variants of COCO val2017 000000039769 plus 6 densest val2017 images, 2/5/10 concepts, serial vs one grounding pass (chunk=5 arm at 10), two rounds, 60 frames/arm, one container",
-   "caveats": "Round 1 gate FAILED at 5/10 concepts. Round 2 with class+IoU matching: fake IoU-0 pairs gone, unmatched rate and flips pass gate2, but matched min mask IoU (0.972-0.974 < 0.99) and matched max score diff (0.0117-0.0195 > 0.01) still fail at 5/10 — gate2 FAILED, default stays off. Speedup reconfirmed and extended: 0.97x at 2 (round 1), 1.085x at 3, 1.187x at 4, 1.26x at 5, 1.46x at 10. H2 fp32 not measured (SAM 3 hardcoded bf16 blocks it); H3 localises amplification to dot-product scoring. 20-concept projection ~880 ms/frame is 12.8% ABOVE 10-concept serial 780 ms (round-1 report had the comparison sign wrong): double the concepts for +12.8% time, projection not measurement. Round 3 (selective fp32 dot-product scoring, rigid US$ 0.03 cap, spent US$ 0.0258 estimated): verdict \"no\" against the pre-declared criterion — max per-query diff 0.4889 vs 0.4878 bf16, flips 6/12000; divergence is upstream of scoring. Default stays off. GT quality gate (preliminary, rigid US$ 0.04 cap, spent US$ 0.0306 estimated): PASSED every pre-declared margin on sample50 + dense6; bootstrap precision CI still crosses the margin, so larger independent validation required before enabling by default."
+   "caveats": "Round 1 gate FAILED at 5/10 concepts. Round 2 with class+IoU matching: fake IoU-0 pairs gone, unmatched rate and flips pass gate2, but matched min mask IoU (0.972-0.974 < 0.99) and matched max score diff (0.0117-0.0195 > 0.01) still fail at 5/10 \u2014 gate2 FAILED, default stays off. Speedup reconfirmed and extended: 0.97x at 2 (round 1), 1.085x at 3, 1.187x at 4, 1.26x at 5, 1.46x at 10. H2 fp32 not measured (SAM 3 hardcoded bf16 blocks it); H3 localises amplification to dot-product scoring. 20-concept projection ~880 ms/frame is 12.8% ABOVE 10-concept serial 780 ms (round-1 report had the comparison sign wrong): double the concepts for +12.8% time, projection not measurement. Round 3 (selective fp32 dot-product scoring, rigid US$ 0.03 cap, spent US$ 0.0258 estimated): verdict \"no\" against the pre-declared criterion \u2014 max per-query diff 0.4889 vs 0.4878 bf16, flips 6/12000; divergence is upstream of scoring. Default stays off. GT quality gate (preliminary, rigid US$ 0.04 cap, spent US$ 0.0306 estimated): PASSED every pre-declared margin on sample50 + dense6; bootstrap precision CI still crosses the margin, so larger independent validation required before enabling by default. Independent 300-image GT validation (rigid US$ 0.10 cap, spent US$ 0.0803 estimated): PASSED every margin, bootstrap CIs inside margins (precision [-0.04,0.09] pp, recall [-0.15,0] pp); dense subset identical TP/FP/FN at 1.31x. Adaptive-by-default prepared, merge/deploy pending Lucas."
   }
  },
  "updated": "2026-12-14"

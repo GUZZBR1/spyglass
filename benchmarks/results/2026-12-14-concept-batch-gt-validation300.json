@@ -1,0 +1,434 @@
+{
+  "operation": "concept_batch_gt_quality_gate",
+  "measured": "2026-12-14",
+  "code": "perf/concept-batch (PR #38, stacked on PR #36); SPYGLASS_CONCEPT_BATCH default off; bench-only arms, production untouched",
+  "environment": {
+    "provider": "modal",
+    "gpu": "NVIDIA L4",
+    "cpu": 8,
+    "model": "SAM 3 (official, bf16 autocast)"
+  },
+  "workload": "300 COCO val2017 images from the committed workload file; GT category prompts capped at 10/image; arms serial bf16 vs adaptive batched bf16 (serial <3 concepts, one batched pass >=3); scored locally vs GT",
+  "caveats": "Equivalence gate2 stays failed and recorded as failed; this GT gate does not relax it. Dense prompts capped at 10 by GT instance count; only prompted-category GT scored. A larger sample tightens the interval but does not guarantee it lands inside the margin.",
+  "metrics": {
+    "load_seconds": 21.29,
+    "fetch_seconds": 1.78,
+    "images": 300,
+    "prompts_total": 871,
+    "rigid_cap_usd": 0.1,
+    "rigid_cap_billed_seconds": 321.8,
+    "planned_compute_seconds_conservative": 223.2,
+    "margins_declared_before_running": {
+      "max_precision_drop_pp": 0.5,
+      "max_recall_drop_pp": 0.5,
+      "max_mean_iou_drop": 0.002,
+      "max_review_minutes_increase_pct": 1.0,
+      "max_dense_precision_drop_pp": 1.0,
+      "max_dense_recall_drop_pp": 1.0,
+      "rigid_cap_usd": 0.1,
+      "match_iou_floor": 0.5
+    },
+    "compute_seconds": 205.18,
+    "billed_seconds_estimate": 258.2,
+    "cost_usd_estimate": 0.0803,
+    "cost_basis": "Modal list prices Dec 2026 (benchmarks/latest.json): 258.2 billed seconds (load + fetch + compute + 30 s scaledown) x US$ 0.0003108/s; memory not included; estimate, not an invoice",
+    "within_rigid_cap": true,
+    "concept_count_distribution": {
+      "1": 60,
+      "2": 108,
+      "3": 54,
+      "4": 26,
+      "5": 25,
+      "6": 9,
+      "7": 5,
+      "8": 6,
+      "9": 3,
+      "10": 4
+    },
+    "subsets": {
+      "validation300": {
+        "serial": {
+          "images": 300,
+          "gt_instances": 2144,
+          "predictions": 2397,
+          "tp": 1582,
+          "fp": 815,
+          "fn": 562,
+          "precision": 0.66,
+          "recall": 0.7379,
+          "mean_iou_matched": 0.8273,
+          "review_minutes_per_1000_images": 1163.06
+        },
+        "batched_adaptive": {
+          "images": 300,
+          "gt_instances": 2144,
+          "predictions": 2395,
+          "tp": 1581,
+          "fp": 814,
+          "fn": 563,
+          "precision": 0.6601,
+          "recall": 0.7374,
+          "mean_iou_matched": 0.8273,
+          "review_minutes_per_1000_images": 1164.44
+        },
+        "latency_per_frame": {
+          "serial": {
+            "sample_frames": 300,
+            "mean_ms": 352.5,
+            "p50_ms": 304.0,
+            "p95_ms": 620.8,
+            "min_ms": 218.0,
+            "max_ms": 860.0
+          },
+          "batched_adaptive": {
+            "sample_frames": 300,
+            "mean_ms": 316.0,
+            "p50_ms": 304.5,
+            "p95_ms": 459.7,
+            "min_ms": 221.0,
+            "max_ms": 584.0
+          }
+        },
+        "cost_per_1000_frames_usd": {
+          "serial": 0.1096,
+          "batched_adaptive": 0.0982
+        }
+      },
+      "dense_subset": {
+        "serial": {
+          "images": 21,
+          "gt_instances": 526,
+          "predictions": 579,
+          "tp": 334,
+          "fp": 245,
+          "fn": 192,
+          "precision": 0.5769,
+          "recall": 0.635,
+          "mean_iou_matched": 0.8034,
+          "review_minutes_per_1000_images": 5543.65
+        },
+        "batched_adaptive": {
+          "images": 21,
+          "gt_instances": 526,
+          "predictions": 579,
+          "tp": 334,
+          "fp": 245,
+          "fn": 192,
+          "precision": 0.5769,
+          "recall": 0.635,
+          "mean_iou_matched": 0.8035,
+          "review_minutes_per_1000_images": 5543.65
+        },
+        "latency_per_frame": {
+          "serial": {
+            "sample_frames": 21,
+            "mean_ms": 567.0,
+            "p50_ms": 551.0,
+            "p95_ms": 819.0,
+            "min_ms": 353.0,
+            "max_ms": 834.0
+          },
+          "batched_adaptive": {
+            "sample_frames": 21,
+            "mean_ms": 432.6,
+            "p50_ms": 414.0,
+            "p95_ms": 582.0,
+            "min_ms": 330.0,
+            "max_ms": 584.0
+          }
+        },
+        "cost_per_1000_frames_usd": {
+          "serial": 0.1762,
+          "batched_adaptive": 0.1345
+        }
+      }
+    },
+    "verdict": {
+      "passed": true,
+      "checks": {
+        "precision": true,
+        "recall": true,
+        "mean_iou": true,
+        "review_minutes": true,
+        "dense_precision": true,
+        "dense_recall": true
+      },
+      "diff_batched_minus_serial": {
+        "precision_delta_pp": 0.01,
+        "recall_delta_pp": -0.05,
+        "mean_iou_delta": 0.0,
+        "review_minutes_delta_pct": 0.119,
+        "tp_delta": -1,
+        "fp_delta": -1,
+        "fn_delta": 1
+      },
+      "dense_diff_batched_minus_serial": {
+        "precision_delta_pp": 0.0,
+        "recall_delta_pp": 0.0,
+        "mean_iou_delta": 0.0001,
+        "review_minutes_delta_pct": 0.0,
+        "tp_delta": 0,
+        "fp_delta": 0,
+        "fn_delta": 0
+      },
+      "margins_declared_before_running": {
+        "max_precision_drop_pp": 0.5,
+        "max_recall_drop_pp": 0.5,
+        "max_mean_iou_drop": 0.002,
+        "max_review_minutes_increase_pct": 1.0,
+        "max_dense_precision_drop_pp": 1.0,
+        "max_dense_recall_drop_pp": 1.0,
+        "rigid_cap_usd": 0.1,
+        "match_iou_floor": 0.5
+      }
+    },
+    "bootstrap_paired_per_image_main": {
+      "precision_delta_pp": {
+        "ci95_low": -0.04,
+        "ci95_high": 0.09,
+        "bootstrap_rounds": 10000
+      },
+      "recall_delta_pp": {
+        "ci95_low": -0.15,
+        "ci95_high": 0.0,
+        "bootstrap_rounds": 10000
+      },
+      "mean_iou_delta": {
+        "ci95_low": -0.0,
+        "ci95_high": 0.0,
+        "bootstrap_rounds": 10000
+      },
+      "review_minutes_delta_pct": {
+        "ci95_low": -0.067,
+        "ci95_high": 0.462,
+        "bootstrap_rounds": 10000
+      }
+    },
+    "per_image_count_diffs_main": [
+      {
+        "image_id": 290081,
+        "concepts": 3,
+        "serial": {
+          "tp": 2,
+          "fp": 5,
+          "fn": 2
+        },
+        "batched": {
+          "tp": 1,
+          "fp": 5,
+          "fn": 3
+        }
+      },
+      {
+        "image_id": 326082,
+        "concepts": 9,
+        "serial": {
+          "tp": 10,
+          "fp": 4,
+          "fn": 7
+        },
+        "batched": {
+          "tp": 10,
+          "fp": 3,
+          "fn": 7
+        }
+      }
+    ],
+    "by_concept_count_band": {
+      "1-2": {
+        "images": 168,
+        "latency_per_frame": {
+          "serial": {
+            "sample_frames": 168,
+            "mean_ms": 270.1,
+            "p50_ms": 286.0,
+            "p95_ms": 310.0,
+            "min_ms": 218.0,
+            "max_ms": 321.0
+          },
+          "batched_adaptive": {
+            "sample_frames": 168,
+            "mean_ms": 269.5,
+            "p50_ms": 285.0,
+            "p95_ms": 309.0,
+            "min_ms": 221.0,
+            "max_ms": 393.0
+          }
+        },
+        "speedup": 1.002,
+        "serial": {
+          "images": 168,
+          "gt_instances": 632,
+          "predictions": 755,
+          "tp": 518,
+          "fp": 237,
+          "fn": 114,
+          "precision": 0.6861,
+          "recall": 0.8196,
+          "mean_iou_matched": 0.8348,
+          "review_minutes_per_1000_images": 456.85
+        },
+        "batched_adaptive": {
+          "images": 168,
+          "gt_instances": 632,
+          "predictions": 755,
+          "tp": 518,
+          "fp": 237,
+          "fn": 114,
+          "precision": 0.6861,
+          "recall": 0.8196,
+          "mean_iou_matched": 0.8348,
+          "review_minutes_per_1000_images": 456.85
+        }
+      },
+      "3-4": {
+        "images": 80,
+        "latency_per_frame": {
+          "serial": {
+            "sample_frames": 80,
+            "mean_ms": 379.8,
+            "p50_ms": 364.5,
+            "p95_ms": 434.2,
+            "min_ms": 342.0,
+            "max_ms": 472.0
+          },
+          "batched_adaptive": {
+            "sample_frames": 80,
+            "mean_ms": 337.8,
+            "p50_ms": 334.5,
+            "p95_ms": 369.1,
+            "min_ms": 320.0,
+            "max_ms": 410.0
+          }
+        },
+        "speedup": 1.124,
+        "serial": {
+          "images": 80,
+          "gt_instances": 709,
+          "predictions": 797,
+          "tp": 525,
+          "fp": 272,
+          "fn": 184,
+          "precision": 0.6587,
+          "recall": 0.7405,
+          "mean_iou_matched": 0.819,
+          "review_minutes_per_1000_images": 1433.33
+        },
+        "batched_adaptive": {
+          "images": 80,
+          "gt_instances": 709,
+          "predictions": 796,
+          "tp": 524,
+          "fp": 272,
+          "fn": 185,
+          "precision": 0.6583,
+          "recall": 0.7391,
+          "mean_iou_matched": 0.8189,
+          "review_minutes_per_1000_images": 1439.58
+        }
+      },
+      "5-10": {
+        "images": 52,
+        "latency_per_frame": {
+          "serial": {
+            "sample_frames": 52,
+            "mean_ms": 576.8,
+            "p50_ms": 530.5,
+            "p95_ms": 825.8,
+            "min_ms": 460.0,
+            "max_ms": 860.0
+          },
+          "batched_adaptive": {
+            "sample_frames": 52,
+            "mean_ms": 432.6,
+            "p50_ms": 409.0,
+            "p95_ms": 557.5,
+            "min_ms": 376.0,
+            "max_ms": 584.0
+          }
+        },
+        "speedup": 1.333,
+        "serial": {
+          "images": 52,
+          "gt_instances": 803,
+          "predictions": 845,
+          "tp": 539,
+          "fp": 306,
+          "fn": 264,
+          "precision": 0.6379,
+          "recall": 0.6712,
+          "mean_iou_matched": 0.8282,
+          "review_minutes_per_1000_images": 3028.85
+        },
+        "batched_adaptive": {
+          "images": 52,
+          "gt_instances": 803,
+          "predictions": 844,
+          "tp": 539,
+          "fp": 305,
+          "fn": 264,
+          "precision": 0.6386,
+          "recall": 0.6712,
+          "mean_iou_matched": 0.8281,
+          "review_minutes_per_1000_images": 3027.24
+        }
+      }
+    },
+    "divergences": {
+      "total_divergences": 6,
+      "by_kind": {
+        "recall_lost_by_batched": 1,
+        "fp_added_by_batched": 2,
+        "matched_iou_shift": 0,
+        "recall_gained_by_batched": 0,
+        "fp_removed_by_batched": 3
+      },
+      "examples": [
+        {
+          "image_id": 290081,
+          "subset": "validation300",
+          "category": "bowl",
+          "kind": "recall_lost_by_batched",
+          "serial_iou": 0.8634,
+          "serial_score": 0.5039
+        },
+        {
+          "image_id": 303713,
+          "subset": "validation300",
+          "category": "chair",
+          "kind": "fp_added_by_batched",
+          "batched_score": 0.5039
+        },
+        {
+          "image_id": 303713,
+          "subset": "validation300",
+          "category": "person",
+          "kind": "fp_added_by_batched",
+          "batched_score": 0.5078
+        },
+        {
+          "image_id": 303713,
+          "subset": "validation300",
+          "category": "person",
+          "kind": "fp_removed_by_batched",
+          "serial_score": 0.5039
+        },
+        {
+          "image_id": 303713,
+          "subset": "validation300",
+          "category": "person",
+          "kind": "fp_removed_by_batched",
+          "serial_score": 0.5039
+        },
+        {
+          "image_id": 326082,
+          "subset": "validation300",
+          "category": "chair",
+          "kind": "fp_removed_by_batched",
+          "serial_score": 0.5117
+        }
+      ]
+    },
+    "equivalence_gate2": "failed in round 2, stays recorded as failed; this GT gate does not relax it"
+  }
+}

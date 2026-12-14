@@ -16,7 +16,8 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from spyglass_engine.model import Sam3, concept_batch_size
+from spyglass_engine.model import (
+    Sam3, concept_batch_size, resolve_concept_chunk)
 
 
 class FakeTensor:
@@ -185,7 +186,9 @@ def test_single_concept_stays_serial_even_when_flag_on():
 def test_flag_parsing(monkeypatch):
     monkeypatch.delenv("SPYGLASS_CONCEPT_BATCH", raising=False)
     monkeypatch.delenv("SPYGLASS_CONCEPT_BATCH_SIZE", raising=False)
-    assert concept_batch_size() == 1  # default off: serial
+    assert concept_batch_size() == "adaptive"  # default: serial 1-2, batched 3+
+    monkeypatch.setenv("SPYGLASS_CONCEPT_BATCH", "0")
+    assert concept_batch_size() == 1  # kill switch: serial
     monkeypatch.setenv("SPYGLASS_CONCEPT_BATCH", "1")
     assert concept_batch_size() is None  # all concepts in one pass
     monkeypatch.setenv("SPYGLASS_CONCEPT_BATCH_SIZE", "4")
@@ -202,3 +205,21 @@ def test_language_batch_rejects_unknown_keys():
                                                "surprise": FakeTensor(np.zeros((1,)))}
     with pytest.raises(ValueError, match="surprise"):
         model._language_batch(["cat", "dog"])
+
+
+def test_adaptive_selection(monkeypatch):
+    monkeypatch.delenv("SPYGLASS_CONCEPT_BATCH_SIZE", raising=False)
+    image = Image.new("RGB", (8, 6))
+    for concepts, expected_slots in ((CONCEPTS[:1], [1]),
+                                     (CONCEPTS[:2], [1, 1]),
+                                     (CONCEPTS[:3], [3]),
+                                     (CONCEPTS, [5])):
+        model, calls = make_model(chunk="adaptive")
+        detections = model(image, concepts)
+        assert [c["slots"] for c in calls] == expected_slots
+        assert [d["class_id"] for d in detections] == list(range(len(concepts)))
+    assert resolve_concept_chunk("adaptive", 2) == 1
+    assert resolve_concept_chunk("adaptive", 10) == 10
+    assert resolve_concept_chunk(1, 10) == 1  # kill switch path
+    monkeypatch.setenv("SPYGLASS_CONCEPT_BATCH_SIZE", "4")
+    assert resolve_concept_chunk("adaptive", 10) == 4

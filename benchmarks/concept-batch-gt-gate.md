@@ -1,4 +1,4 @@
-# Concept batching — ground-truth quality gate (design, not yet run)
+# Concept batching — ground-truth quality gate
 
 Status: **approved by Lucas 2026-12-14, rigid cap US$ 0.04, preliminary
 gate only** (50 images cannot prove non-inferiority at these margins;
@@ -155,3 +155,36 @@ errors found. Design declared before running:
   degradation sends us to FP32-head investigation; significant
   degradation keeps serial. No FP32 head, no cap/threshold/margin
   changes in this round.
+
+## Result (2026-12-14, independent 300-image validation PASSED)
+
+One L4 session, US$ 0.0803 estimated (258.2 billed seconds: load
+21.29 + fetch 1.78 + compute 205.18 + 30 scaledown) inside the rigid
+US$ 0.10 cap. Full record:
+`results/2026-12-14-concept-batch-gt-validation300.json`.
+
+Validation 300 (2,144 prompted GT): serial TP/FP/FN 1582/815/562 vs
+adaptive batched 1581/814/563. Precision +0.01 pp, recall -0.05 pp,
+mean matched IoU 0.0000, review minutes +0.119% — every margin
+passed, and this time the paired per-image bootstrap 95% CIs sit
+inside the margins (precision [-0.04, +0.09] pp, recall
+[-0.15, 0.00] pp, review [-0.067, +0.462]%). Mean latency
+352.5 -> 316.0 ms/frame (1.12x on this concept mix; by band:
+1-2 concepts 1.00x, 3-4 1.12x, 5-10 1.33x). Cost per 1,000 frames
+US$ 0.1096 -> 0.0982 estimated. Six divergences total, all scores
+near threshold; net effect -1 TP, -1 FP.
+
+Dense subset (21 images, 526 GT), separate: identical TP/FP/FN
+334/245/192 both arms, mean IoU +0.0001, latency 567.0 -> 432.6
+ms/frame (1.31x). No dense-concentrated degradation.
+
+Per Lucas's decision rule, adaptive-by-default activation is prepared
+in PR #38: serial 1-2 concepts, batched >=3 automatically,
+`SPYGLASS_CONCEPT_BATCH=0` kill switch, `=1` forces batched,
+`SPYGLASS_CONCEPT_BATCH_SIZE` caps a pass. Merge and deploy stay
+Lucas's call; preparing is not merging. The equivalence gate2 stays
+failed and recorded as failed — this validation judges GT quality,
+not numeric identity, and an implementation error is still not
+definitively excluded (FP32 head never ran). The 10-concept API cap
+does not move. This closes the concept-batching research front;
+11-20 concepts remains unmeasured and a pricing decision.
