@@ -16,13 +16,34 @@ concepts in the head, so equivalence should hold to bf16 kernel noise —
 declared gate before running: per N, detection counts equal, max score
 diff <= 0.01, min mask IoU >= 0.99; threshold flips counted, not hidden.
 
+Amendments (Lucas, 2026-12-14) — the bottleneck must not just move from
+compute to memory (pred_masks is ~33 MB per concept in bf16):
+- peak VRAM per arm (reset_peak_memory_stats per round), including a
+  chunk=5 arm at N=10 so chunking is measured, not assumed;
+- per-frame latency mean/p50/p95 with the sample size declared (two
+  rounds over the pool; p95 at that n is the top few frames, labelled);
+- estimated cost per 1000 frames per arm, formula explicit, at the
+  Dec 2026 list rates recorded in benchmarks/latest.json;
+- query-level score drift near the 0.5 threshold: |serial - batched|
+  distribution and flips inside the 0.4-0.6 band, from probs captured
+  before thresholding on a subset (pairing exact per query);
+- dense scenes: the 6 COCO val2017 images with the most instance
+  annotations (iscrowd excluded, ties by image id) join the pool, and
+  their equivalence is reported separately;
+- stage split per arm via CUDA events: grounding head vs mask
+  post-processing (interpolate + sigmoid + CPU copy in _detections), so
+  post-processing growth with N is visible next to the head's saving.
+  'other' is mean frame wall time minus the two stages (image tower,
+  text-cache lookups, launch gaps), computed in analysis from the record.
+
 Same container, same model instance, serial/batched toggled by attribute;
-two timed rounds per arm after warmup, min taken. Variants of one COCO
-image with real detections (the synthetic e2e video has none, which would
-make equivalence trivial). Expected billed time: load ~27 s + ~2 min of
-rounds + 30 s scaledown, roughly US$ 0.06 at Dec 2026 list prices — inside
-the ~US$ 0.25 left in the post-#32 budget. Guards mirror modal_app.py:
-one GPU, none kept warm, 30 s idle, no retries.
+two timed rounds per arm after a short warmup. Pool: 24 variants of one
+COCO image with real detections (the synthetic e2e video has none, which
+would make equivalence trivial) plus the 6 dense images. Expected billed
+time: load ~27 s + fetch ~15 s + ~4 min of rounds/capture + 30 s
+scaledown, roughly US$ 0.10 at Dec 2026 list prices — inside the ~US$ 0.25
+left in the post-#32 budget. Guards mirror modal_app.py: one GPU, none
+kept warm, 30 s idle, no retries.
 """
 
 import json
@@ -32,17 +53,23 @@ from pathlib import Path
 
 import modal
 
+from bench_concept_batch_analysis import (GATE, RATE_USD_PER_SECOND, band_analysis,
+                                          compare_detections, cost_per_1000_frames,
+                                          gate_passed, summarize_latencies)
 from modal_app import GPU, weights
 from modal_app import image as _image
 
-image = _image.add_local_python_source("modal_app", "bench_concept_batch_modal")
+image = _image.add_local_python_source(
+    "modal_app", "bench_concept_batch_modal", "bench_concept_batch_analysis")
 app = modal.App("spyglass-concept-batch-benchmark", image=image)
 
 IMAGE_URL = "https://s3.amazonaws.com/images.cocodataset.org/val2017/000000039769.jpg"
+ANNOTATIONS_URL = "http://images.cocodataset.org/annotations/annotations_trainval2017.zip"
 CONCEPTS = ["cat", "remote", "couch", "dog", "person",
             "chair", "table", "book", "bottle", "cup"]
 COUNTS = (2, 5, 10)
-GATE = {"counts_equal": True, "max_score_diff": 0.01, "min_mask_iou": 0.99}
+DENSE_IMAGES = 6
+CAPTURE_IMAGES = 12  # query-level score capture subset: 6 variants + 6 dense
 
 
 @app.cls(gpu=GPU, cpu=8, volumes={"/weights": weights},
@@ -60,115 +87,222 @@ class Bench:
 
     @modal.method()
     def run(self, variants=24):
-        import io
-        import urllib.request
-
         import torch
-        from PIL import Image, ImageOps
 
-        data = urllib.request.urlopen(IMAGE_URL, timeout=60).read()
-        base = Image.open(io.BytesIO(data)).convert("RGB")
-        images = []
-        for i in range(variants):
-            img = base
-            if i % 2:
-                img = ImageOps.mirror(img)
-            if i % 3:
-                w, h = img.size
-                img = img.crop((0, 0, int(w * (0.8 + 0.05 * (i % 4))), h))
-            images.append(img)
+        started = time.monotonic()
+        images, dense_meta = load_pool(variants)
+        fetch_seconds = round(time.monotonic() - started, 2)
+        dense_start = variants  # pool = variants first, dense images last
+        stages = StageTimer(self.model, torch)
 
         def timed_round(concepts, chunk):
+            """One pass over the pool: per-frame latencies, VRAM peak, stages."""
             self.model.concept_batch = chunk
-            torch.cuda.synchronize()
-            started = time.monotonic()
-            out = [self.model(img, concepts) for img in images]
-            torch.cuda.synchronize()
-            return round(time.monotonic() - started, 3), out
+            stages.reset()
+            torch.cuda.reset_peak_memory_stats()
+            latencies, out = [], []
+            for img in images:
+                torch.cuda.synchronize()
+                frame_started = time.monotonic()
+                out.append(self.model(img, concepts))
+                torch.cuda.synchronize()
+                latencies.append((time.monotonic() - frame_started) * 1000)
+            return {
+                "latencies_ms": latencies,
+                "peak_vram_bytes": torch.cuda.max_memory_allocated(),
+                "stages_ms_per_frame": stages.per_frame(len(images)),
+                "detections": out,
+            }
 
-        billed = self.load_seconds + 30  # scaledown; fetch/warmup excluded, declared
+        def capture_scores(concepts, chunk, subset):
+            """Query probs per (image, concept), captured pre-threshold."""
+            self.model.concept_batch = chunk
+            captured = []
+            original = self.model._detections
+
+            def recording(class_id, probs, boxes, masks, width, height):
+                captured.append([round(float(p), 6) for p in probs.float().cpu()])
+                return original(class_id, probs, boxes, masks, width, height)
+
+            self.model._detections = recording
+            try:
+                for img in subset:
+                    self.model(img, concepts)
+            finally:
+                self.model._detections = original
+            return captured
+
+        billed = self.load_seconds + fetch_seconds + 30  # scaledown
+        capture_subset = images[:CAPTURE_IMAGES - DENSE_IMAGES] + images[dense_start:]
         per_count = {}
         for count in COUNTS:
             concepts = CONCEPTS[:count]
-            timed_round(concepts, 1)  # warmup, also fills the text cache
-            serial_rounds, batched_rounds = [], []
-            serial = batched = None
-            for _ in range(2):
-                seconds, serial = timed_round(concepts, 1)
-                serial_rounds.append(seconds)
-                seconds, batched = timed_round(concepts, None)  # one pass, all concepts
-                batched_rounds.append(seconds)
-            billed += sum(serial_rounds) + sum(batched_rounds)
-            serial_ms = min(serial_rounds) / variants * 1000
-            batched_ms = min(batched_rounds) / variants * 1000
-            equivalence = compare(serial, batched)
-            per_count[str(count)] = {
-                "concepts": concepts,
-                "serial_round_seconds": serial_rounds,
-                "batched_round_seconds": batched_rounds,
-                "ms_per_frame_serial": round(serial_ms, 1),
-                "ms_per_frame_batched": round(batched_ms, 1),
-                "speedup": round(serial_ms / batched_ms, 3),
-                "equivalence": equivalence,
-                "gate_passed": gate_passed(equivalence),
-            }
+            arms = [("serial", 1), ("batched", None)]
+            if count == 10:
+                arms.append(("batched_chunk5", 5))
+            # Short warmup per arm shape; also fills the text cache.
+            for _, chunk in arms:
+                self.model.concept_batch = chunk
+                for img in images[:4]:
+                    self.model(img, concepts)
+            arm_results, arm_detections = {}, {}
+            for name, chunk in arms:
+                rounds = [timed_round(concepts, chunk) for _ in range(2)]
+                billed += sum(sum(r["latencies_ms"]) for r in rounds) / 1000
+                latencies = [ms for r in rounds for ms in r["latencies_ms"]]
+                summary = summarize_latencies(latencies)
+                stage_means = {
+                    stage: round(sum(r["stages_ms_per_frame"][stage] for r in rounds)
+                                 / len(rounds), 1)
+                    for stage in ("grounding_head", "mask_postprocess")
+                }
+                stage_means["other"] = round(
+                    summary["mean_ms"] - stage_means["grounding_head"]
+                    - stage_means["mask_postprocess"], 1)
+                arm_results[name] = {
+                    "chunk": chunk,
+                    "round_seconds": [round(sum(r["latencies_ms"]) / 1000, 3) for r in rounds],
+                    "latency_per_frame": summary,
+                    "peak_vram_bytes_per_round": [r["peak_vram_bytes"] for r in rounds],
+                    "peak_vram_bytes": max(r["peak_vram_bytes"] for r in rounds),
+                    "stages_ms_per_frame": stage_means,
+                    "cost_per_1000_frames": cost_per_1000_frames(
+                        summary["mean_ms"], fixed_seconds=self.load_seconds + 30),
+                }
+                arm_detections[name] = rounds[-1]["detections"]
+            serial = arm_detections["serial"]
+            entry = {"concepts": concepts, "arms": arm_results}
+            for name, chunk in arms[1:]:
+                equivalence = compare_detections(serial, arm_detections[name])
+                dense_equivalence = compare_detections(
+                    serial[dense_start:], arm_detections[name][dense_start:])
+                started = time.monotonic()
+                band = band_analysis(capture_scores(concepts, 1, capture_subset),
+                                     capture_scores(concepts, chunk, capture_subset))
+                billed += time.monotonic() - started
+                entry[name] = {
+                    "speedup_mean": round(
+                        arm_results["serial"]["latency_per_frame"]["mean_ms"]
+                        / arm_results[name]["latency_per_frame"]["mean_ms"], 3),
+                    "equivalence": equivalence,
+                    "equivalence_dense_scenes": dense_equivalence,
+                    "threshold_band": band,
+                    "gate_passed": gate_passed(equivalence),
+                }
+            per_count[str(count)] = entry
         return {
             "operation": "concept_batch_ab",
             "measured": date.today().isoformat(),
             "code": "perf/concept-batch (SPYGLASS_CONCEPT_BATCH, stacked on PR #36)",
             "environment": {"provider": "modal", "gpu": torch.cuda.get_device_name(), "cpu": 8,
-                            "model": "SAM 3 (official, bf16)",
-                            "peak_vram_bytes": torch.cuda.max_memory_allocated()},
-            "workload": f"{variants} variants (mirror/crop) of COCO val2017 000000039769, "
-                        f"concept counts {list(COUNTS)}, same container/model, "
-                        "serial vs one grounding pass per frame, two rounds per arm",
+                            "model": "SAM 3 (official, bf16)"},
+            "workload": f"{variants} variants (mirror/crop) of COCO val2017 000000039769 plus "
+                        f"{DENSE_IMAGES} densest val2017 images by instance count, concept "
+                        f"counts {list(COUNTS)}, same container/model, serial vs one grounding "
+                        "pass per frame (chunk=5 arm at 10), two rounds per arm",
             "metrics": {
                 "load_seconds": self.load_seconds,
+                "fetch_seconds": fetch_seconds,
+                "dense_images": dense_meta,
                 "gate_declared_before_running": GATE,
                 "per_concept_count": per_count,
                 "billed_seconds_estimate": round(billed, 1),
-                "cost_usd_estimate": round(billed * (0.000206 + 8 * 0.0000131), 3),
-                "cost_basis": "Modal list prices Dec 2026; excludes warmup rounds and image "
-                              "fetch (seconds), memory not included; estimate, not an invoice",
+                "cost_usd_estimate": round(billed * RATE_USD_PER_SECOND, 3),
+                "cost_basis": "Modal list prices Dec 2026 (benchmarks/latest.json); includes "
+                              "load, fetch, timed rounds, score capture and 30 s scaledown; "
+                              "excludes warmup (4 frames per arm shape); memory not "
+                              "included; estimate, not an invoice",
             },
-            "caveats": "One source image and its variants: timing and equivalence on real "
-                       "detections, not a production workload. Batched bf16 numerics may "
+            "caveats": "One source image's variants plus 6 dense images: timing and "
+                       "equivalence on real detections, not a production workload. p95 is "
+                       "the top few frames at this sample size. Batched bf16 numerics may "
                        "drift in last bits; equivalence is detection count + score/box "
                        "drift + mask IoU against the pre-declared gate, not bit equality. "
                        "Per-frame deltas extrapolate to jobs only at the same concept count.",
         }
 
 
-def compare(serial, batched):
-    """Detection-level equivalence, paired in output order per image."""
-    import numpy as np
+class StageTimer:
+    """CUDA-event split of grounding head vs mask post-processing.
 
-    counts_equal = all(len(a) == len(b) for a, b in zip(serial, batched))
-    max_score_diff = max_box_diff = 0.0
-    min_mask_iou = 1.0
-    detections = 0
-    for a_list, b_list in zip(serial, batched):
-        for a, b in zip(a_list, b_list):
-            detections += 1
-            max_score_diff = max(max_score_diff, abs(a["score"] - b["score"]))
-            max_box_diff = max(max_box_diff,
-                               max(abs(x - y) for x, y in zip(a["box"], b["box"])))
-            inter = np.logical_and(a["mask"], b["mask"]).sum()
-            union = np.logical_or(a["mask"], b["mask"]).sum()
-            if union:
-                min_mask_iou = min(min_mask_iou, float(inter / union))
-    return {"detections_serial": sum(len(a) for a in serial),
-            "detections_batched": sum(len(b) for b in batched),
-            "counts_equal_per_image": counts_equal,
-            "max_score_diff": round(max_score_diff, 6),
-            "max_box_diff_px": round(max_box_diff, 3),
-            "min_mask_iou": round(min_mask_iou, 6) if detections else None}
+    Wraps the two methods the model already isolates: _forward_grounding
+    (the head) and _detections (interpolate + sigmoid + CPU copy of kept
+    masks). Events sit on the stream, so the split adds no synchronisation
+    of its own; _detections syncs on .cpu() anyway, so its event span
+    includes waiting for the head's kernels — read the two stages as
+    stream time attributable to each call, not pure kernel time.
+    """
+
+    def __init__(self, model, torch):
+        self.torch = torch
+        self.events = {"grounding_head": [], "mask_postprocess": []}
+        for stage, attr in (("grounding_head", "_forward_grounding"),
+                            ("mask_postprocess", "_detections")):
+            original = getattr(model, attr)
+
+            def wrapped(*args, _stage=stage, _original=original, **kwargs):
+                start = torch.cuda.Event(enable_timing=True)
+                end = torch.cuda.Event(enable_timing=True)
+                start.record()
+                result = _original(*args, **kwargs)
+                end.record()
+                self.events[_stage].append((start, end))
+                return result
+
+            setattr(model, attr, wrapped)
+
+    def reset(self):
+        self.events = {"grounding_head": [], "mask_postprocess": []}
+
+    def per_frame(self, frames):
+        self.torch.cuda.synchronize()
+        return {stage: sum(s.elapsed_time(e) for s, e in pairs) / frames
+                for stage, pairs in self.events.items()}
 
 
-def gate_passed(equivalence):
-    return (equivalence["counts_equal_per_image"] is GATE["counts_equal"]
-            and equivalence["max_score_diff"] <= GATE["max_score_diff"]
-            and (equivalence["min_mask_iou"] or 0) >= GATE["min_mask_iou"])
+def load_pool(variants):
+    """24 variants of the cat image + the densest COCO val2017 images.
+
+    Dense criterion, declared: most instance annotations in val2017,
+    iscrowd excluded, ties broken by image id. The annotations zip is
+    fetched in-container; ids and counts land in the result record.
+    """
+    import io
+    import json as json_module
+    import urllib.request
+    import zipfile
+    from collections import Counter
+
+    from PIL import Image, ImageOps
+
+    data = urllib.request.urlopen(IMAGE_URL, timeout=60).read()
+    base = Image.open(io.BytesIO(data)).convert("RGB")
+    images = []
+    for i in range(variants):
+        img = base
+        if i % 2:
+            img = ImageOps.mirror(img)
+        if i % 3:
+            w, h = img.size
+            img = img.crop((0, 0, int(w * (0.8 + 0.05 * (i % 4))), h))
+        images.append(img)
+
+    raw = urllib.request.urlopen(ANNOTATIONS_URL, timeout=120).read()
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        annotations = json_module.loads(
+            archive.read("annotations/instances_val2017.json"))
+    counts = Counter(a["image_id"] for a in annotations["annotations"]
+                     if not a.get("iscrowd"))
+    file_names = {img["id"]: img["file_name"] for img in annotations["images"]}
+    densest = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:DENSE_IMAGES]
+    dense_meta = []
+    for image_id, instances in densest:
+        url = f"https://s3.amazonaws.com/images.cocodataset.org/val2017/{file_names[image_id]}"
+        data = urllib.request.urlopen(url, timeout=60).read()
+        images.append(Image.open(io.BytesIO(data)).convert("RGB"))
+        dense_meta.append({"image_id": image_id, "file_name": file_names[image_id],
+                           "instance_annotations": instances})
+    return images, dense_meta
 
 
 @app.local_entrypoint()
