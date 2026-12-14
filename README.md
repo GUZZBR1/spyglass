@@ -1,44 +1,49 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme-banner-dark.svg">
+  <img src="assets/readme-banner-light.svg" width="100%" alt="spyglass. Let your agent see more.">
+</picture>
+
 <div align="center">
 
-<img src="assets/readme-mark.svg" width="84" alt="spyglass logo: four lilac squares">
-
-<h1>spyglass</h1>
-
 <p>
-<strong>Turn video and photos into a labeled training dataset: boxes and masks in COCO, YOLO or YOLO-seg.</strong><br>
-Name the objects or let spyglass discover them.<br>
-Built for computer vision developers, and run by your own agent through the CLI.
+<strong>Computer vision infrastructure for AI agents.</strong><br>
+Turn videos and images into labeled datasets with a single command.
 </p>
 
+<p><sub>Private Beta &nbsp;•&nbsp; CLI · Apache 2.0 &nbsp;•&nbsp; COCO · YOLO · YOLO-seg</sub></p>
+
 <p>
-<a href="https://spyglass-roan.vercel.app/">site</a> ·
-<a href="https://spyglass-roan.vercel.app/docs/quickstart">docs</a> ·
-<a href="https://spyglass-roan.vercel.app/#demo">request beta access</a> ·
-<a href="https://spyglass-roan.vercel.app/docs/benchmarks">benchmarks</a>
+<a href="https://spyglass-roan.vercel.app/">Website</a> ·
+<a href="https://spyglass-roan.vercel.app/docs/quickstart">Documentation</a> ·
+<a href="https://spyglass-roan.vercel.app/docs/benchmarks">Benchmarks</a> ·
+<a href="https://spyglass-roan.vercel.app/#demo">Request Access</a>
 </p>
 
-<a href="https://www.npmjs.com/package/@spyglass-ai/cli"><img src="https://img.shields.io/npm/v/%40spyglass-ai%2Fcli?label=npm%20cli&color=5b57c9" alt="spyglass CLI version on npm"></a>
+<a href="https://www.npmjs.com/package/@spyglass-ai/cli"><img src="https://img.shields.io/npm/v/%40spyglass-ai%2Fcli?label=npm%20cli&color=5654c0&style=flat-square" alt="spyglass CLI version on npm"></a>
 
 </div>
 
-> [!IMPORTANT]
-> spyglass is in private beta, by invitation, with no open sign-up. An invitation comes with US$20 of processing
-> balance, and there are no payments yet. [Request beta access](https://spyglass-roan.vercel.app/#demo).
+> Private beta, by invitation only, with no open sign-up. Each invitation comes with US$20 of processing balance,
+> and there are no payments yet. [Request access](https://spyglass-roan.vercel.app/#demo).
 
-<br>
+## From video to dataset.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme-pipeline-dark.svg">
-  <img src="assets/readme-pipeline-light.svg" width="100%" alt="Pipeline: video or images go into spyglass, which discovers and labels objects such as a hand and a screwdriver, and come out as a labeled dataset with boxes and masks in COCO, YOLO or YOLO-seg.">
+  <img src="assets/readme-pipeline-light.svg" width="100%" alt="Video or images go into spyglass and come out as a labeled dataset: images with bounding boxes and segmentation masks in COCO, YOLO or YOLO-seg.">
 </picture>
 
-## quickstart
+## Quickstart
 
-You need **Node.js 20 or newer** and an **invite link**.
+You need Node.js 20 or newer and an invite link.
 
-### 1. install the CLI
+```bash
+npm install -g @spyglass-ai/cli
+```
 
-Pick one.
+<details>
+<summary>Other ways to install: macOS, Linux and Windows scripts</summary>
+<br>
 
 macOS or Linux:
 
@@ -52,41 +57,65 @@ Windows (PowerShell):
 irm https://spyglass-roan.vercel.app/install.ps1 | iex
 ```
 
-npm:
+Check the install with `spyglass --version`. More in [installation](https://spyglass-roan.vercel.app/docs/installation).
 
-```bash
-npm install -g @spyglass-ai/cli
-spyglass --version
-```
+</details>
 
-### 2. join, estimate, annotate
+Then sign in, estimate and label:
 
 ```bash
 spyglass join "<your invite link>"
 
-spyglass estimate ./video.mp4 --objects "hand,screwdriver" --frames 200 --format yolo-seg
+spyglass estimate ./video.mp4 \
+  --objects "hand,screwdriver" --frames 200
 
-spyglass annotate ./video.mp4 --objects "hand,screwdriver" --frames 200 --format yolo-seg \
-  --max-cost 0.50 --output ./dataset
+spyglass annotate ./video.mp4 \
+  --objects "hand,screwdriver" \
+  --frames 200 \
+  --format yolo-seg \
+  --max-cost 0.50 \
+  --output ./dataset
 ```
 
-- `estimate` uploads nothing and shows the most the job can cost.
-- **`--max-cost` is a hard cap** in US dollars. You pay only for processed frames.
+- `estimate` uploads nothing and shows the most the job can cost. Approve that cap before you run `annotate`.
+- `--max-cost` is required. It is a hard cap in US dollars, and you pay only for processed frames.
 - The `--output` folder must be empty or not exist yet.
 
-<sub><a href="https://spyglass-roan.vercel.app/docs/installation">installation</a> · <a href="https://spyglass-roan.vercel.app/docs/cli-reference">CLI reference</a> · <a href="https://spyglass-roan.vercel.app/docs/export-formats">export formats</a></sub>
+<sub><a href="https://spyglass-roan.vercel.app/docs/cli-reference">CLI reference</a> · <a href="https://spyglass-roan.vercel.app/docs/export-formats">Export formats</a></sub>
 
-## how it works
+## What you can do
 
-1. **Install and join.**<br>
-   Install the CLI and sign in with your invite link.
-2. **Approve a cap.**<br>
-   Your agent estimates, shows you the maximum, and asks before it uploads or spends anything
-   ([agent skill](https://spyglass-roan.vercel.app/skill.md), [agent docs](https://spyglass-roan.vercel.app/docs/agents)).
-3. **Get the dataset.**<br>
-   `annotate` uploads the file, runs the job, and downloads the dataset to your folder.
+<table>
+<tr>
+<td width="50%" valign="top">
+<img src="assets/readme-icon-discovery.svg" width="28" alt="">
+<br><b>Object discovery</b><br>
+Automatically discover objects in your videos and images.
+</td>
+<td width="50%" valign="top">
+<img src="assets/readme-icon-labeling.svg" width="28" alt="">
+<br><b>Auto-labeling</b><br>
+Generate bounding boxes and segmentation masks.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<img src="assets/readme-icon-agent.svg" width="28" alt="">
+<br><b>Agent-ready CLI</b><br>
+Let your AI agent run the labeling workflow.
+</td>
+<td width="50%" valign="top">
+<img src="assets/readme-icon-export.svg" width="28" alt="">
+<br><b>Dataset export</b><br>
+Export datasets in COCO, YOLO and YOLO-seg.
+</td>
+</tr>
+</table>
 
-### no object list? use discovery
+## Object discovery and agent integration
+
+You do not have to name the objects. [Object discovery](https://spyglass-roan.vercel.app/docs/object-discovery) can list them first,
+or find and label them in one job:
 
 ```bash
 # name the objects first
@@ -97,12 +126,17 @@ spyglass annotate ./video.mp4 --objects auto --frames 200 --format yolo-seg \
   --max-cost 0.60 --output ./dataset-auto
 ```
 
-More in [object discovery](https://spyglass-roan.vercel.app/docs/object-discovery).
+Your own agent can run the whole workflow:
 
-> [!NOTE]
-> Annotations are model output and no person reviews them. Read `report.json` before you train.
+1. **Install and join.** It installs the CLI and signs in with your invite link.
+2. **Approve a cap.** It estimates, shows you the maximum, and asks before it uploads or spends anything.
+3. **Get the dataset.** `annotate` uploads the file, runs the job and downloads the dataset to your folder.
 
-## cost
+Point it at the [agent skill](https://spyglass-roan.vercel.app/skill.md) or the [agent docs](https://spyglass-roan.vercel.app/docs/agents).
+
+> **Annotations are model output and no person reviews them.** Read `report.json` before you train.
+
+## Pricing
 
 | What | Price |
 |---|---|
@@ -115,14 +149,30 @@ A job never costs more than its `--max-cost`. With `--objects auto`, US$0.25 is 
 completes and then refunded, so the cap must cover both. Included discovery samples up to 20 frames, within a
 daily limit per account. Details in [pricing](https://spyglass-roan.vercel.app/docs/pricing).
 
+## Benchmarks
+
+Measured performance. Transparent methodology.
+
+Labeling quality on COCO val2017, measured on 2026-12-14: 300 images, 2,144 prompted instances, matched at IoU ≥ 0.5.
+
+| Precision | Recall | Mean IoU of matched instances |
+|---|---|---|
+| 66.0% | 73.7% | 0.83 |
+
+The object names were given, so this measures labeling, not discovery. In a separate run on 25 images, discovery
+named 41.5% of the ground-truth categories (exact-string match; synonyms count as misses). These are results for
+one dataset and setup (NVIDIA L4, score threshold 0.5), not a promise about your data.
+
+[Benchmark folder](benchmarks) · [Raw result](benchmarks/results/2026-12-14-concept-batch-gt-validation300.json) ·
+[Method and limits](https://spyglass-roan.vercel.app/docs/benchmarks)
+
+## Technical documentation
+
+For working on spyglass itself. To use it, the [quickstart](#quickstart) is all you need.
+
+<details>
+<summary><b>Repository structure</b></summary>
 <br>
-
----
-
-## developing this repo
-
-Everything below is for working on spyglass itself.
-To use it, the [quickstart](#quickstart) is all you need.
 
 | Path | What it holds |
 |---|---|
@@ -138,24 +188,10 @@ To use it, the [quickstart](#quickstart) is all you need.
 
 `/docs.md` and `/llms-full.txt` are generated by routes in [`src/app/`](src/app); they are not files in `public/`.
 
-### license
-
-Licensing is per component; see [LICENSING.md](LICENSING.md).
-
-| Component | Terms |
-|---|---|
-| CLI (`cli/`) | [Apache-2.0](cli/LICENSE) |
-| Public docs and agent skill | CC BY 4.0 |
-| Benchmark results and methodology | CC BY 4.0 |
-| Engine, API, site, workflows and benchmark harness | Proprietary, all rights reserved |
-
-Third-party models, including SAM 3, keep their own licenses.
-
-### contributor notes
+</details>
 
 <details>
-<summary><b>run locally</b></summary>
-
+<summary><b>Local development</b></summary>
 <br>
 
 Development follows CI: Node.js 22, plus Python 3.12 and ffmpeg for the engine. Each block starts at the repo root.
@@ -181,8 +217,7 @@ Follow [engine/README.md](engine/README.md).
 </details>
 
 <details>
-<summary><b>tests</b></summary>
-
+<summary><b>Testing</b></summary>
 <br>
 
 A fresh clone needs dependencies installed in each component before the root shortcuts
@@ -201,8 +236,7 @@ python -m pip install -r engine/requirements-dev.txt --extra-index-url https://d
 </details>
 
 <details>
-<summary><b>deploy</b></summary>
-
+<summary><b>Deployment</b></summary>
 <br>
 
 **Site** ([vercel.yml](.github/workflows/vercel.yml)). Runs on push to `main` and by manual dispatch
@@ -224,8 +258,7 @@ Secrets: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `MODAL_TOKEN_ID`, `MOD
 </details>
 
 <details>
-<summary><b>CLI release</b></summary>
-
+<summary><b>CLI releases</b></summary>
 <br>
 
 Bump the version in [cli/package.json](cli/package.json), update [cli/CHANGELOG.md](cli/CHANGELOG.md), merge, then
@@ -234,12 +267,33 @@ push the tag `cli-v<version>`. The tag must match the package version exactly, o
 
 </details>
 
+## Licensing
+
+Licensing is per component: the CLI is Apache 2.0, public docs are CC BY 4.0, and the engine and API are
+proprietary. See [LICENSING.md](LICENSING.md).
+
+<details>
+<summary><b>Terms by component</b></summary>
 <br>
 
+| Component | Terms |
+|---|---|
+| CLI (`cli/`) | [Apache-2.0](cli/LICENSE) |
+| Public docs and agent skill | CC BY 4.0 |
+| Benchmark results and methodology | CC BY 4.0 |
+| Engine, API, site, workflows and benchmark harness | Proprietary, all rights reserved |
+
+Third-party models, including SAM 3, keep their own licenses.
+
+</details>
+
+<br>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme-footer-dark.svg">
+  <img src="assets/readme-footer-light.svg" width="100%" alt="">
+</picture>
+
 <div align="center">
-
-<img src="assets/readme-footer.svg" width="100%" alt="">
-
-<sub>spyglass · <a href="https://spyglass-roan.vercel.app/">site</a> · <a href="https://spyglass-roan.vercel.app/docs/quickstart">docs</a></sub>
-
+<sub>spyglass · Let your agent see more.</sub>
 </div>
