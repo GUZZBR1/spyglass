@@ -63,11 +63,27 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.changes.outputs.target }}
+      - name: Refuse a stale target
+        run: |
+          # A partial re-run reuses the target resolved by the original
+          # changes job; if main has moved since, publishing it would
+          # restore an old tree over newer production.
+          tip=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [ "$tip" != "${{ needs.changes.outputs.target }}" ]; then
+            echo "Target ${{ needs.changes.outputs.target }} is no longer the main tip ($tip)."
+            echo "Re-run the whole workflow so target and services are recomputed."
+            exit 1
+          fi
       - name: Record deployment attempt
         id: record
         env:
           GH_TOKEN: ${{ github.token }}
-        run: echo "id=$(python3 ../scripts/deploy-record.py create cloudflare-api ${{ needs.changes.outputs.target }})" >> "$GITHUB_OUTPUT"
+        run: |
+          # No record, no deploy: an unrecorded publish makes the next
+          # triage diff against a stale reference and skip a revert.
+          id=$(python3 ../scripts/deploy-record.py create cloudflare-api ${{ needs.changes.outputs.target }})
+          test -n "$id"
+          echo "id=$id" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -113,11 +129,27 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.changes.outputs.target }}
+      - name: Refuse a stale target
+        run: |
+          # A partial re-run reuses the target resolved by the original
+          # changes job; if main has moved since, publishing it would
+          # restore an old tree over newer production.
+          tip=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [ "$tip" != "${{ needs.changes.outputs.target }}" ]; then
+            echo "Target ${{ needs.changes.outputs.target }} is no longer the main tip ($tip)."
+            echo "Re-run the whole workflow so target and services are recomputed."
+            exit 1
+          fi
       - name: Record deployment attempt
         id: record
         env:
           GH_TOKEN: ${{ github.token }}
-        run: echo "id=$(python3 ../scripts/deploy-record.py create modal-engine ${{ needs.changes.outputs.target }})" >> "$GITHUB_OUTPUT"
+        run: |
+          # No record, no deploy: an unrecorded publish makes the next
+          # triage diff against a stale reference and skip a revert.
+          id=$(python3 ../scripts/deploy-record.py create modal-engine ${{ needs.changes.outputs.target }})
+          test -n "$id"
+          echo "id=$id" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
