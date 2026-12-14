@@ -141,7 +141,7 @@ def test_discover_no_decodable_frame_fails_without_charge(tmp_path):
     assert captioned == [], "captioning never ran, so the job fails uncharged"
 
 
-def test_discover_caption_failure_is_still_counted(tmp_path):
+def test_discover_all_caption_failures_fail_the_job_uncharged(tmp_path):
     from PIL import Image
 
     from spyglass_engine.discover import discover
@@ -154,8 +154,12 @@ def test_discover_caption_failure_is_still_counted(tmp_path):
     def caption(image):
         raise RuntimeError("caption exploded")
 
-    report = discover(inputs, tmp_path / "out", caption=caption,
-                      extract=lambda phrases: [], max_frames=20)
-    assert report["sampled_frames"] == 2, "decoded frames reached captioning"
-    assert report["images"] == 2, "captioning was attempted, so it counts"
-    assert len(report["failures"]) == 2
+    # Every frame failing in captioning is our failure (e.g. GPU OOM),
+    # not an empty scene: the job fails and settles at $0.
+    import pytest
+
+    from spyglass_engine import frames
+
+    with pytest.raises(frames.InputError, match="captioning failed on every frame"):
+        discover(inputs, tmp_path / "out", caption=caption,
+                 extract=lambda phrases: [], max_frames=20)
