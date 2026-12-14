@@ -37,7 +37,7 @@ class Annotate:
         weights.commit()
 
     @modal.method()
-    def predict(self, items):
+    def predict(self, items, threshold=0.5):
         import io
         import urllib.request
 
@@ -45,6 +45,10 @@ class Annotate:
 
         from spyglass_engine.export import rle
 
+        # Collection threshold only: raw scores are kept so any operating
+        # point >= threshold can be re-scored offline (see verify.py).
+        self.model.processor.confidence_threshold = threshold
+        info = {**self.model.info, "score_threshold": threshold}
         out = []
         for item in items:
             started = time.monotonic()
@@ -56,7 +60,7 @@ class Annotate:
                 "seconds": round(time.monotonic() - started, 3),
                 "detections": [{**d, "mask": rle(d["mask"])} for d in detections],
             })
-        return {"items": out, "load_seconds": self.load_seconds, "info": self.model.info}
+        return {"items": out, "load_seconds": self.load_seconds, "info": info}
 
 
 @app.cls(gpu="T4", cpu=4, image=discover_image, volumes={"/weights": weights},
@@ -93,10 +97,10 @@ class Discover:
 
 
 @app.local_entrypoint()
-def main(sample: str, out: str):
+def main(sample: str, out: str, threshold: float = 0.5, skip_discover: bool = False):
     items = json.load(open(sample))
-    annotate = Annotate().predict.remote(items)
-    discover_items = [i for i in items if i.get("discover")]
+    annotate = Annotate().predict.remote(items, threshold)
+    discover_items = [] if skip_discover else [i for i in items if i.get("discover")]
     discover = list(Discover().caption.map(discover_items)) if discover_items else []
     json.dump({"annotate": annotate, "discover": discover}, open(out, "w"))
     print(json.dumps({"annotated": len(annotate["items"]), "discovered": len(discover),
