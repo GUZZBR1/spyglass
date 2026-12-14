@@ -92,71 +92,146 @@
    "caveats": "Small sample (50 images); prompts are GT categories, so this measures labeling given correct concepts, not end-to-end auto. Discovery concept P/R in result file; exact-string vs COCO categories understates it."
   },
   "hero_day_cycle": {
-   "measured": "2026-12-13",
-   "code": "feat/docs-and-violet-theme, uncommitted changes on fdbe424",
+   "measured": "2026-12-14",
+   "code": "ae136fcb9eb0529f5a176fe49e384fe185421836",
    "environment": {
     "provider": "local",
     "gpu": null,
-    "cpu": 12,
-    "browser": "Chrome Headless Shell 160, software rendering, WSL2"
+    "cpu": 16,
+    "browser": "Chrome Headless Shell 159.0.8154.6, software rendering, WSL2"
    },
-   "workload": "landing hero at 1440x900, next dev",
+   "workload": "landing hero, next build + next start, 8 s window, median of 3",
    "metrics": {
-    "main_thread_busy_percent": {
-     "with_living_dither": 51.4,
-     "static_dither_before": 49.4
+    "desktop_1440": {
+     "fps": 60.1,
+     "main_thread_busy_percent": 21.2,
+     "busy_runs": [
+      21.2,
+      21.2,
+      21.1
+     ]
     },
-    "dither_step_ms": 80
+    "mobile_390_emulated_cpu4x": {
+     "fps": 60.1,
+     "main_thread_busy_percent": 31.9,
+     "busy_runs": [
+      33.6,
+      31.9,
+      31.5
+     ]
+    },
+    "baseline_main": {
+     "code": "782d6c09a4ca3167dc6691e3aa67e971a92d63b6",
+     "desktop_1440": {
+      "fps": 60.1,
+      "main_thread_busy_percent": 17.0,
+      "busy_runs": [
+       17.6,
+       17.0,
+       16.1
+      ]
+     },
+     "mobile_390_emulated_cpu4x": {
+      "fps": 60.0,
+      "main_thread_busy_percent": 27.3,
+      "busy_runs": [
+       27.3,
+       27.9,
+       25.3
+      ]
+     }
+    }
    },
-   "caveats": "One run each. Software rendering overstates the cost against a GPU browser; compare the values only with each other.",
-   "source": "results/2026-12-13-hero-living-dither.json"
+   "caveats": "Median of 3 runs, 8 s window each. mobile_390_emulated_cpu4x is emulation (390x844, touch, DPR 3, CPU throttled 4x), not a real device: none was available. Software rendering; not a GPU browser.",
+   "source": "results/2026-12-14-hero-day-cycle.json"
   },
   "lighthouse_scene": {
-   "measured": "2026-12-13",
-   "code": "feat/docs-and-violet-theme, uncommitted changes on fdbe424",
+   "measured": "2026-12-14",
+   "code": "ae136fcb9eb0529f5a176fe49e384fe185421836",
    "environment": {
     "provider": "local",
     "gpu": null,
-    "cpu": 12,
-    "browser": "Chrome Headless Shell 160, software rendering, WSL2"
+    "cpu": 16,
+    "browser": "Chrome Headless Shell 159.0.8154.6, software rendering, WSL2"
    },
-   "workload": "landing final section on screen, next dev, 8 s window",
+   "workload": "landing final section on screen, next build + next start, 8 s window, median of 3",
    "metrics": {
     "desktop_1440": {
-     "fps": 59.8,
-     "main_thread_busy_percent": 29.1
+     "fps": 60.0,
+     "main_thread_busy_percent": 9.5,
+     "busy_runs": [
+      9.6,
+      9.5,
+      9.4
+     ]
     },
-    "mobile_390": {
-     "fps": 60.1,
-     "main_thread_busy_percent": 9.8
+    "mobile_390_emulated_cpu4x": {
+     "fps": 60.0,
+     "main_thread_busy_percent": 17.8,
+     "busy_runs": [
+      17.8,
+      18.0,
+      16.2
+     ]
+    },
+    "baseline_main": {
+     "code": "782d6c09a4ca3167dc6691e3aa67e971a92d63b6",
+     "desktop_1440": {
+      "fps": 60.0,
+      "main_thread_busy_percent": 4.0,
+      "busy_runs": [
+       4.0,
+       4.0,
+       3.4
+      ]
+     },
+     "mobile_390_emulated_cpu4x": {
+      "fps": 60.1,
+      "main_thread_busy_percent": 12.0,
+      "busy_runs": [
+       12.0,
+       13.1,
+       11.5
+      ]
+     }
     }
    },
-   "caveats": "One run each. Headless software rendering on a 12 core desktop; not a phone or a GPU browser.",
-   "source": "results/2026-12-13-lighthouse-scene.json"
+   "caveats": "Median of 3 runs, 8 s window each. mobile_390_emulated_cpu4x is emulation (390x844, touch, DPR 3, CPU throttled 4x), not a real device: none was available. Software rendering; not a GPU browser.",
+   "source": "results/2026-12-14-lighthouse-scene.json"
   },
   "invite_scene": {
-   "measured": "2026-12-13",
-   "code": "feat/living-scenes, uncommitted changes on e8cc042",
+   "measured": "2026-12-14",
+   "code": "ae136fcb9eb0529f5a176fe49e384fe185421836",
    "environment": {
     "provider": "local",
     "gpu": null,
-    "cpu": 12,
-    "browser": "Chrome Headless Shell 160, software rendering, WSL2"
+    "cpu": 16,
+    "browser": "Chrome Headless Shell 159.0.8154.6, software rendering, WSL2"
    },
-   "workload": "invite page (/join) from local wrangler dev, crisp night shore with falling blocks on screen, 8 s window",
+   "workload": "invite page (/join) from local wrangler dev, falling blocks running, 8 s window, median of 3",
    "metrics": {
     "desktop_1440": {
      "fps": 60.1,
-     "main_thread_busy_percent": 14.7
+     "main_thread_busy_percent": 4.8,
+     "busy_runs": [
+      4.3,
+      4.8,
+      5.5
+     ]
     },
-    "mobile_390": {
-     "fps": 60.1,
-     "main_thread_busy_percent": 7.4
+    "mobile_390_emulated_cpu4x": {
+     "fps": 60.0,
+     "main_thread_busy_percent": 10.6,
+     "busy_runs": [
+      11.0,
+      10.2,
+      10.6
+     ]
     }
    },
-   "caveats": "One run each. Headless software rendering on a 12 core desktop; not a phone or a GPU browser. The number of pieces on screen varies between runs.",
-   "source": "results/2026-12-13-invite-scene-crisp.json"
+   "caveats": "Median of 3 runs, 8 s window each. mobile_390_emulated_cpu4x is emulation (390x844, touch, DPR 3, CPU throttled 4x), not a real device: none was available. Software rendering; not a GPU browser.",
+   "source": "results/2026-12-14-invite-scene.json"
   }
  },
- "updated": "2026-12-13"
+ "updated": "2026-12-14"
 }
