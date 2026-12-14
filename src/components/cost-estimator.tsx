@@ -2,26 +2,32 @@
 
 import { useState } from "react";
 
-/** 1 credit is 1 image, and a job takes at most 2,000 (public/docs/limits-and-errors.md). */
+/**
+ * Video is $0.10/min at 1 FPS ($6/hour), charged per processed frame; one job
+ * takes at most 2,000 frames, so the slider tops out at 33 minutes
+ * (public/docs/pricing.md, public/docs/limits-and-errors.md).
+ */
 export function CostEstimator() {
-  const [images, setImages] = useState(200);
+  const [minutes, setMinutes] = useState(10);
+  const frames = minutes * 60;
+  const cost = (minutes * 0.1).toFixed(2);
   return (
     <section className="band" id="cost">
       <div className="wrap cost">
         <div>
           <h2>Know the most it can cost</h2>
-          <p>One credit is one labeled image; object discovery is 10 credits per sampled frame. You set the ceiling, and a job never goes over it.</p>
-          <p className="kicker">Failed jobs are free. There are no payments yet: invited teams receive credits.</p>
+          <p>Video is $0.10 per minute at 1 frame per second, images $2 per 1,000, and object discovery is included with annotation. You pay only for processed frames, and a job never goes over the ceiling you set.</p>
+          <p className="kicker">Failed jobs are free. There are no payments yet: invited teams receive $20 of free processing balance.</p>
         </div>
         <div className="meter">
-          <label htmlFor="images">Images in this job</label>
-          <output htmlFor="images">
-            <strong>{images}</strong> credits at most
+          <label htmlFor="minutes">Minutes of video at 1 FPS</label>
+          <output htmlFor="minutes">
+            <strong>${cost}</strong> at most · {frames.toLocaleString("en-US")} frames
           </output>
-          <input id="images" type="range" min={10} max={2000} step={10} value={images} onChange={(event) => setImages(Number(event.target.value))} />
+          <input id="minutes" type="range" min={1} max={33} step={1} value={minutes} onChange={(event) => setMinutes(Number(event.target.value))} />
           <pre>
             <code>{`spyglass annotate ./video.mp4 --objects "hand" \\
-  --frames ${images} --max-credits ${images}`}</code>
+  --frames ${frames} --max-cost ${cost}`}</code>
           </pre>
         </div>
       </div>

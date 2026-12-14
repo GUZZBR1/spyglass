@@ -24,48 +24,48 @@ spyglass join "<your invite link>"
 ```
 
 ```text
-Logged in as you@example.com. Try: spyglass credits
+Logged in as you@example.com. Try: spyglass balance
 ```
 
 ## Check your balance
 
 ```bash
-spyglass credits
+spyglass balance
 ```
 
 ```text
-500 credits (1 credit = 1 image)
+$20.00 balance (video $0.10/min at 1 FPS, images $2 per 1,000)
 ```
 
 ## Estimate before you upload
 
-`estimate` uploads nothing. It prints the most credits the job can use.
+`estimate` uploads nothing. It prints the most dollars the job can cost.
 
 ```bash
 spyglass estimate ./video.mp4 --objects "hand,screwdriver" --frames 200
 ```
 
 ```text
-Up to 200 credits. Balance: 500.
+Up to $0.34. Balance: $20.00. You pay only for processed frames.
 ```
 
 ## Annotate
 
-`annotate` uploads the file, runs the job, and downloads the dataset to `./dataset`. `--max-credits` is required. The job never uses more than that number.
+`annotate` uploads the file, runs the job, and downloads the dataset to `./dataset`. `--max-cost` is required. The job never costs more than that number of dollars.
 
 ```bash
 spyglass annotate ./video.mp4 \
   --objects "hand,screwdriver" \
   --frames 200 \
   --format yolo-seg \
-  --max-credits 200 \
+  --max-cost 0.50 \
   --output ./dataset
 ```
 
 Progress goes to stderr:
 
 ```text
-job job_4f1c9a: up to 200 credits reserved
+job job_4f1c9a: up to $0.34 reserved
 uploaded 1/1
 job_4f1c9a: queued
 job_4f1c9a: processing
@@ -76,7 +76,7 @@ downloaded 377/377
 The final line goes to stdout:
 
 ```text
-187 images, 412 objects in ./dataset. Used 187 credits in 94s.
+187 images, 412 objects in ./dataset. Used $0.31 in 94s.
 ```
 
 ## Read the output
@@ -101,7 +101,7 @@ dataset/
 `--json` prints JSON. From CLI 0.2.1, JSON is also automatic when stdout is not a terminal. The result is one JSON object on stdout; progress is JSON Lines on stderr.
 
 ```bash
-spyglass annotate ./video.mp4 --objects "hand" --max-credits 200 --json > result.json
+spyglass annotate ./video.mp4 --objects "hand" --max-cost 0.50 --json > result.json
 ```
 
 ## Next steps

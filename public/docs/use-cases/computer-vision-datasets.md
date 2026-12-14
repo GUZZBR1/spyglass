@@ -11,7 +11,7 @@ Build a labeled dataset from footage you already have, then train a detector or 
 
 ```bash
 spyglass estimate ./bench.mp4 --objects "hand,screwdriver" --frames 300
-spyglass annotate ./bench.mp4 --objects "hand,screwdriver" --frames 300 --format yolo-seg --max-credits 300 --output ./bench-dataset
+spyglass annotate ./bench.mp4 --objects "hand,screwdriver" --frames 300 --format yolo-seg --max-cost 1.00 --output ./bench-dataset
 ```
 
 Read `report.json` in `bench-dataset/` before you start training:

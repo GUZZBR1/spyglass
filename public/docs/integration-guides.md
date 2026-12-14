@@ -12,7 +12,7 @@ JOB=$(curl -s -X POST "$SPYGLASS_API/v1/jobs" \
   -H "authorization: Bearer $SPYGLASS_TOKEN" \
   -H "content-type: application/json" \
   -H "idempotency-key: run-2026-12-13-001" \
-  -d '{"files":[{"name":"video.mp4","size":'"$(stat -c%s video.mp4)"'}],"objects":["hand"],"format":"yolo","frames":200,"max_credits":200}' \
+  -d '{"files":[{"name":"video.mp4","size":'"$(stat -c%s video.mp4)"'}],"objects":["hand"],"format":"yolo","frames":200,"max_cost_micro":200}' \
   | node -p "JSON.parse(require('fs').readFileSync(0)).id")
 
 # 2. Upload the file (single request, 50 MB or less).
@@ -33,7 +33,7 @@ curl -s "$SPYGLASS_API/v1/jobs/$JOB/result/report.json" -H "authorization: Beare
 ```
 ::tab[CLI]
 ```bash
-spyglass annotate ./video.mp4 --objects "hand" --frames 200 --format yolo --max-credits 200 --output ./dataset
+spyglass annotate ./video.mp4 --objects "hand" --frames 200 --format yolo --max-cost 0.50 --output ./dataset
 ```
 :::
 

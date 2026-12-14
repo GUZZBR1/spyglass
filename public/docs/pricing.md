@@ -1,55 +1,69 @@
 # Pricing
 
-Spyglass uses credits. One credit is one image produced. Spyglass does not publish a price per credit yet: the service is in private beta and has no payments.
+Spyglass is priced in dollars. Video is **$0.10 per minute** at 1 frame per
+second ($6.00 per hour); images are **$2.00 per 1,000**. Object discovery is
+included with annotation. The service is in private beta with no payments
+yet: invited accounts receive **$20.00 of free processing balance**.
 
-## How credits are used
+## How charging works
 
-- 1 credit = 1 image in the output dataset.
-- A job reserves credits when it starts. The reservation is the most the job can use.
-- `--max-credits` sets the limit. A job never uses more than that number.
-- A job is never billed twice. Running the same `annotate` command again resumes the same job.
+- You pay only for processed frames. A 10-minute video sampled at 1 FPS is
+  600 frames and costs $1.00; sampled at 0.5 FPS it is 300 frames and costs
+  $0.50. Density scales the price linearly: 2 FPS is $0.20 per minute.
+- Images are $0.002 each: 1,000 images cost $2.00.
+- A job reserves its maximum when it starts and settles for what it
+  produced; the difference is released. `--max-cost` sets the ceiling in
+  dollars, and a job never costs more than that.
+- A job that fails costs $0. A job is never charged twice: running the same
+  `annotate` command again resumes the same job.
+- One job currently takes at most 2,000 frames, so at 1 FPS a single job
+  covers about 33 minutes of video. Split longer footage across jobs for now.
 
 ## Object discovery
 
-You do not have to name the objects. Discovery samples frames from your footage and names what is there:
+You do not have to name the objects. Discovery samples frames from your
+footage and names what is there:
 
-- Discovery costs 10 credits per sampled frame, up to 20 frames.
-- `spyglass discover ./video.mp4 --frames 5 --max-credits 50` only discovers: 50 credits at most.
-- `spyglass annotate ./video.mp4 --objects auto` discovers, then labels. It costs both legs: discovery frames at 10 credits each, plus 1 credit per labeled image. One `--max-credits` covers the whole run.
-- `spyglass estimate --objects auto` prints both legs before you spend anything.
+- With `annotate --objects auto`, discovery is included: up to 20 sampled
+  frames, within a per-account daily limit. One `--max-cost` covers the run.
+- Standalone `spyglass discover` is a flat $0.25 per execution.
+- `spyglass estimate --objects auto` prints the maximum before you spend
+  anything.
 
 See [Object discovery](/docs/object-discovery).
 
 ## Check before you spend
 
-`estimate` uploads nothing and prints the most credits the job can use:
+`estimate` uploads nothing and prints the most dollars the job can cost:
 
 ```bash
 spyglass estimate ./video.mp4 --objects "hand" --frames 200
 ```
 
 ```text
-Up to 200 credits. Balance: 500.
+Up to $0.34. Balance: $20.00. You pay only for processed frames.
 ```
 
-Then run `annotate` with a limit at or above that number:
+Then run `annotate` with a ceiling at or above that number:
 
 ```bash
-spyglass annotate ./video.mp4 --objects "hand" --frames 200 --max-credits 200
+spyglass annotate ./video.mp4 --objects "hand" --frames 200 --max-cost 0.50
 ```
 
 ## Check your balance
 
 ```bash
-spyglass credits
+spyglass balance
 ```
 
 ```text
-500 credits (1 credit = 1 image)
+$20.00 balance (video $0.10/min at 1 FPS, images $2 per 1,000)
 ```
 
 The output also lists recent ledger entries when you use `--json`.
 
 ## Cancel
 
-A cancelled job costs nothing while it is uploading. Cancelling after the job is queued is charged. A job that fails costs nothing. See [Batch processing](/docs/batch-processing).
+A cancelled job costs nothing while it is uploading. Cancelling after the
+job is queued is charged. A job that fails costs nothing. See
+[Batch processing](/docs/batch-processing).

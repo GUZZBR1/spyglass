@@ -31,8 +31,8 @@ The API returns the code in `error.code`. The CLI maps the HTTP status to an exi
 | Code | HTTP | CLI exit | Meaning and fix |
 |---|---|---|---|
 | `not_authenticated` | 401 | 3 | No valid token. Run `spyglass join` or `spyglass login`. |
-| `over_max_cost` | 402 | 4 | The job can use more than `--max-credits`. Raise the limit or use fewer frames. |
-| `insufficient_credits` | 402 | 4 | The balance is lower than the job maximum. |
+| `over_max_cost` | 402 | 4 | The job can use more than `--max-cost`. Raise the limit or use fewer frames. |
+| `insufficient_balance` | 402 | 4 | The balance is lower than the job maximum. |
 | `bad_files` | 400 | 2 | A file name or type is not allowed, or two files share a name. |
 | `bad_format` | 400 | 2 | The format is not `coco`, `yolo` or `yolo-seg`. |
 | `bad_invite` | 401 | 3 | The invite link is no longer valid. Ask for a new one. |

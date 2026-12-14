@@ -3,7 +3,7 @@
 A finished job downloads to one folder. The folder has the same files for every format, plus the label files for that format.
 
 ```bash
-spyglass annotate ./video.mp4 --objects "hand" --format yolo --max-credits 200 --output ./dataset
+spyglass annotate ./video.mp4 --objects "hand" --format yolo --max-cost 0.50 --output ./dataset
 ```
 
 ## Folder layout
@@ -67,6 +67,6 @@ Read `report.json` before you train. Check `failures` and `images_without_detect
 
 ## Re-run a job
 
-Running the same `annotate` command again resumes the same job. The job is not charged twice. `--output` must be empty or missing. If the results were already deleted, the CLI starts a new job, and that job uses credits again.
+Running the same `annotate` command again resumes the same job. The job is not charged twice. `--output` must be empty or missing. If the results were already deleted, the CLI starts a new job, and that job is charged again.
 
 See [Known limitations](/docs/known-limitations) for the `data.yaml` split.

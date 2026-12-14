@@ -15,7 +15,7 @@ Store the token as a secret in your CI system, not in the script. See [Authentic
 
 ```bash
 set -e
-spyglass annotate ./footage --objects "hand,screwdriver" --max-credits 300 --format yolo-seg --output ./dataset --json > job.json
+spyglass annotate ./footage --objects "hand,screwdriver" --max-cost 1.00 --format yolo-seg --output ./dataset --json > job.json
 ```
 
 With `set -e`, the step stops when the exit code is not `0`. See [CLI reference](/docs/cli-reference) for the codes.
@@ -25,7 +25,7 @@ With `set -e`, the step stops when the exit code is not `0`. See [CLI reference]
 Use `--no-wait` when the step must not block for long jobs:
 
 ```bash
-spyglass annotate ./footage --objects "hand" --max-credits 300 --no-wait --json > job.json
+spyglass annotate ./footage --objects "hand" --max-cost 1.00 --no-wait --json > job.json
 JOB=$(node -p "require('./job.json').id")
 ```
 

@@ -3,7 +3,7 @@
 Name what to find in plain words. Spyglass searches each frame for those objects and labels every match.
 
 ```bash
-spyglass annotate ./photos --objects "hand,screwdriver,bolt" --max-credits 300
+spyglass annotate ./photos --objects "hand,screwdriver,bolt" --max-cost 1.00
 ```
 
 ## Write the object names

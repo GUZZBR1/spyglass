@@ -37,18 +37,18 @@ Exit code `2`. Choose a new `--output` folder, or remove the old one.
 ## Over budget
 
 ```text
-error: This job can use 300 credits, above the authorized maximum.
+error: This job can cost $0.50, above the authorized maximum.
 ```
 
-Exit code `4`. Run `estimate` to see the most credits the job can use. Then raise `--max-credits`, or lower `--frames`.
+Exit code `4`. Run `estimate` to see the most dollars the job can cost. Then raise `--max-cost`, or lower `--frames`.
 
-## Not enough credits
+## Balance too low
 
 ```text
-error: Needs 300 credits.
+error: Needs $0.50; balance is $0.20.
 ```
 
-Exit code `4`. Check the balance with `spyglass credits`.
+Exit code `4`. Check the balance with `spyglass balance`.
 
 ## Too many active jobs
 
@@ -72,7 +72,7 @@ Exit code `5`. The job is not finished. Run `spyglass status <job>` later, then 
 error: Results are deleted 24 hours after completion.
 ```
 
-The job is done, and its results are gone. Running the same `annotate` command again starts a new job, and that job uses credits again.
+The job is done, and its results are gone. Running the same `annotate` command again starts a new job, and that job is charged again.
 
 ## Some inputs failed
 

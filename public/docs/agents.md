@@ -26,7 +26,7 @@ Every docs page has a **Copy page** button. It copies the whole page as Markdown
 Use one of these in Claude Code, Codex or another agent:
 
 ```text
-Read https://spyglass-roan.vercel.app/llms.txt, then read the Quickstart and the CLI reference. Set up Spyglass on this machine. Ask me before you upload any file or spend credits.
+Read https://spyglass-roan.vercel.app/llms.txt, then read the Quickstart and the CLI reference. Set up Spyglass on this machine. Ask me before you upload any file or spend balance.
 ```
 
 ```text
