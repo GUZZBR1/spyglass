@@ -1,0 +1,373 @@
+{
+  "operation": "concept_batch_ab_round2",
+  "measured": "2026-12-14",
+  "code": "perf/concept-batch (SPYGLASS_CONCEPT_BATCH, stacked on PR #36)",
+  "environment": {
+    "provider": "modal",
+    "gpu": "NVIDIA L4",
+    "cpu": 8,
+    "model": "SAM 3 (official, bf16 autocast; fp32 arm autocast off)"
+  },
+  "workload": "same pool as round 1: 24 variants of COCO val2017 000000039769 plus 6 densest val2017 images; timed N=[3, 4, 5, 10] one round serial vs batched; per-query band capture N=5/10 on 12 images; activation diff and fp32 arms on the 6 dense scenes at N=10",
+  "metrics": {
+    "load_seconds": 20.49,
+    "fetch_seconds": 4.83,
+    "dense_images": [
+      {
+        "image_id": 435081,
+        "file_name": "000000435081.jpg",
+        "instance_annotations": 62
+      },
+      {
+        "image_id": 470924,
+        "file_name": "000000470924.jpg",
+        "instance_annotations": 55
+      },
+      {
+        "image_id": 18380,
+        "file_name": "000000018380.jpg",
+        "instance_annotations": 53
+      },
+      {
+        "image_id": 303566,
+        "file_name": "000000303566.jpg",
+        "instance_annotations": 53
+      },
+      {
+        "image_id": 31296,
+        "file_name": "000000031296.jpg",
+        "instance_annotations": 52
+      },
+      {
+        "image_id": 36494,
+        "file_name": "000000036494.jpg",
+        "instance_annotations": 49
+      }
+    ],
+    "gate2_declared_before_running": {
+      "max_unmatched_rate": 0.005,
+      "min_matched_mask_iou": 0.99,
+      "max_matched_score_diff": 0.01,
+      "max_flips_per_10k_queries": 5.0,
+      "match_iou_floor": 0.5,
+      "fp32_max_score_diff": 0.01,
+      "fp32_shrink_factor": 10.0
+    },
+    "per_concept_count": {
+      "3": {
+        "concepts": [
+          "cat",
+          "remote",
+          "couch"
+        ],
+        "arms": {
+          "serial": {
+            "chunk": 1,
+            "latency_per_frame": {
+              "sample_frames": 30,
+              "mean_ms": 342.1,
+              "p50_ms": 341.6,
+              "p95_ms": 348.2,
+              "min_ms": 337.3,
+              "max_ms": 352.8
+            },
+            "peak_vram_bytes": 4769982976
+          },
+          "batched": {
+            "chunk": null,
+            "latency_per_frame": {
+              "sample_frames": 30,
+              "mean_ms": 315.2,
+              "p50_ms": 314.8,
+              "p95_ms": 317.9,
+              "min_ms": 311.7,
+              "max_ms": 318.4
+            },
+            "peak_vram_bytes": 5359108608
+          }
+        },
+        "speedup_mean": 1.085,
+        "matched_equivalence": {
+          "detections_serial": 120,
+          "detections_batched": 120,
+          "matched_pairs": 120,
+          "unmatched_serial": 0,
+          "unmatched_batched": 0,
+          "unmatched_rate_vs_serial": 0.0,
+          "matched_min_mask_iou": 0.999493,
+          "matched_mean_mask_iou": 0.999879,
+          "matched_max_score_diff": 0.0
+        },
+        "matched_equivalence_dense_scenes": {
+          "detections_serial": 0,
+          "detections_batched": 0,
+          "matched_pairs": 0,
+          "unmatched_serial": 0,
+          "unmatched_batched": 0,
+          "unmatched_rate_vs_serial": null,
+          "matched_min_mask_iou": null,
+          "matched_mean_mask_iou": null,
+          "matched_max_score_diff": null
+        }
+      },
+      "4": {
+        "concepts": [
+          "cat",
+          "remote",
+          "couch",
+          "dog"
+        ],
+        "arms": {
+          "serial": {
+            "chunk": 1,
+            "latency_per_frame": {
+              "sample_frames": 30,
+              "mean_ms": 408.5,
+              "p50_ms": 408.0,
+              "p95_ms": 420.4,
+              "min_ms": 394.9,
+              "max_ms": 428.0
+            },
+            "peak_vram_bytes": 4770426880
+          },
+          "batched": {
+            "chunk": null,
+            "latency_per_frame": {
+              "sample_frames": 30,
+              "mean_ms": 344.1,
+              "p50_ms": 343.9,
+              "p95_ms": 346.5,
+              "min_ms": 340.8,
+              "max_ms": 346.7
+            },
+            "peak_vram_bytes": 5668779008
+          }
+        },
+        "speedup_mean": 1.187,
+        "matched_equivalence": {
+          "detections_serial": 120,
+          "detections_batched": 120,
+          "matched_pairs": 120,
+          "unmatched_serial": 0,
+          "unmatched_batched": 0,
+          "unmatched_rate_vs_serial": 0.0,
+          "matched_min_mask_iou": 0.999493,
+          "matched_mean_mask_iou": 0.99987,
+          "matched_max_score_diff": 0.0039
+        },
+        "matched_equivalence_dense_scenes": {
+          "detections_serial": 0,
+          "detections_batched": 0,
+          "matched_pairs": 0,
+          "unmatched_serial": 0,
+          "unmatched_batched": 0,
+          "unmatched_rate_vs_serial": null,
+          "matched_min_mask_iou": null,
+          "matched_mean_mask_iou": null,
+          "matched_max_score_diff": null
+        }
+      },
+      "5": {
+        "concepts": [
+          "cat",
+          "remote",
+          "couch",
+          "dog",
+          "person"
+        ],
+        "arms": {
+          "serial": {
+            "chunk": 1,
+            "latency_per_frame": {
+              "sample_frames": 30,
+              "mean_ms": 474.4,
+              "p50_ms": 475.0,
+              "p95_ms": 485.4,
+              "min_ms": 459.9,
+              "max_ms": 487.6
+            },
+            "peak_vram_bytes": 4770575872
+          },
+          "batched": {
+            "chunk": null,
+            "latency_per_frame": {
+              "sample_frames": 30,
+              "mean_ms": 375.8,
+              "p50_ms": 374.9,
+              "p95_ms": 384.1,
+              "min_ms": 371.1,
+              "max_ms": 389.2
+            },
+            "peak_vram_bytes": 5986413568
+          }
+        },
+        "speedup_mean": 1.262,
+        "matched_equivalence": {
+          "detections_serial": 263,
+          "detections_batched": 262,
+          "matched_pairs": 262,
+          "unmatched_serial": 1,
+          "unmatched_batched": 0,
+          "unmatched_rate_vs_serial": 0.003802,
+          "matched_min_mask_iou": 0.974359,
+          "matched_mean_mask_iou": 0.999173,
+          "matched_max_score_diff": 0.0195
+        },
+        "matched_equivalence_dense_scenes": {
+          "detections_serial": 143,
+          "detections_batched": 142,
+          "matched_pairs": 142,
+          "unmatched_serial": 1,
+          "unmatched_batched": 0,
+          "unmatched_rate_vs_serial": 0.006993,
+          "matched_min_mask_iou": 0.974359,
+          "matched_mean_mask_iou": 0.998569,
+          "matched_max_score_diff": 0.0195
+        },
+        "threshold_band": {
+          "queries_compared": 12000,
+          "score_diff_mean": 0.000587,
+          "score_diff_p95": 0.001587,
+          "score_diff_max": 0.670898,
+          "queries_in_band_0.4_0.6": 23,
+          "threshold_flips": 3,
+          "flips_with_both_scores_in_band": 1
+        },
+        "gate2": {
+          "flips_per_10k_queries": 2.5,
+          "passed": false
+        }
+      },
+      "10": {
+        "concepts": [
+          "cat",
+          "remote",
+          "couch",
+          "dog",
+          "person",
+          "chair",
+          "table",
+          "book",
+          "bottle",
+          "cup"
+        ],
+        "arms": {
+          "serial": {
+            "chunk": 1,
+            "latency_per_frame": {
+              "sample_frames": 30,
+              "mean_ms": 775.6,
+              "p50_ms": 779.1,
+              "p95_ms": 789.3,
+              "min_ms": 754.1,
+              "max_ms": 791.9
+            },
+            "peak_vram_bytes": 4771316736
+          },
+          "batched": {
+            "chunk": null,
+            "latency_per_frame": {
+              "sample_frames": 30,
+              "mean_ms": 531.9,
+              "p50_ms": 529.5,
+              "p95_ms": 541.3,
+              "min_ms": 519.3,
+              "max_ms": 564.3
+            },
+            "peak_vram_bytes": 7560061952
+          }
+        },
+        "speedup_mean": 1.458,
+        "matched_equivalence": {
+          "detections_serial": 404,
+          "detections_batched": 406,
+          "matched_pairs": 404,
+          "unmatched_serial": 0,
+          "unmatched_batched": 2,
+          "unmatched_rate_vs_serial": 0.00495,
+          "matched_min_mask_iou": 0.972222,
+          "matched_mean_mask_iou": 0.998912,
+          "matched_max_score_diff": 0.0117
+        },
+        "matched_equivalence_dense_scenes": {
+          "detections_serial": 284,
+          "detections_batched": 286,
+          "matched_pairs": 284,
+          "unmatched_serial": 0,
+          "unmatched_batched": 2,
+          "unmatched_rate_vs_serial": 0.007042,
+          "matched_min_mask_iou": 0.972222,
+          "matched_mean_mask_iou": 0.998496,
+          "matched_max_score_diff": 0.0117
+        },
+        "threshold_band": {
+          "queries_compared": 24000,
+          "score_diff_mean": 0.000796,
+          "score_diff_p95": 0.00293,
+          "score_diff_max": 0.487793,
+          "queries_in_band_0.4_0.6": 110,
+          "threshold_flips": 4,
+          "flips_with_both_scores_in_band": 2
+        },
+        "gate2": {
+          "flips_per_10k_queries": 1.667,
+          "passed": false
+        }
+      }
+    },
+    "h3_activation_diff_dense_n10": {
+      "error": "KeyError: 'mean_abs_diff_sum'",
+      "hooked_modules": [
+        "backbone.language_backbone.encoder",
+        "backbone.language_backbone.encoder.token_embedding",
+        "backbone.language_backbone.encoder.transformer",
+        "backbone.language_backbone.encoder.transformer.resblocks",
+        "backbone.language_backbone.encoder.transformer.resblocks.0",
+        "backbone.language_backbone.encoder.transformer.resblocks.0.attn",
+        "backbone.language_backbone.encoder.transformer.resblocks.0.attn.out_proj",
+        "backbone.language_backbone.encoder.transformer.resblocks.0.ln_1",
+        "backbone.language_backbone.encoder.transformer.resblocks.0.ln_2",
+        "backbone.language_backbone.encoder.transformer.resblocks.0.ls_1",
+        "backbone.language_backbone.encoder.transformer.resblocks.0.ls_2",
+        "backbone.language_backbone.encoder.transformer.resblocks.0.mlp",
+        "backbone.language_backbone.encoder.transformer.resblocks.0.mlp.c_fc",
+        "backbone.language_backbone.encoder.transformer.resblocks.0.mlp.gelu",
+        "backbone.language_backbone.encoder.transformer.resblocks.0.mlp.c_proj",
+        "backbone.language_backbone.encoder.transformer.resblocks.1",
+        "backbone.language_backbone.encoder.transformer.resblocks.1.attn",
+        "backbone.language_backbone.encoder.transformer.resblocks.1.attn.out_proj",
+        "backbone.language_backbone.encoder.transformer.resblocks.1.ln_1",
+        "backbone.language_backbone.encoder.transformer.resblocks.1.ln_2",
+        "backbone.language_backbone.encoder.transformer.resblocks.1.ls_1",
+        "backbone.language_backbone.encoder.transformer.resblocks.1.ls_2",
+        "backbone.language_backbone.encoder.transformer.resblocks.1.mlp",
+        "backbone.language_backbone.encoder.transformer.resblocks.1.mlp.c_fc",
+        "backbone.language_backbone.encoder.transformer.resblocks.1.mlp.gelu",
+        "backbone.language_backbone.encoder.transformer.resblocks.1.mlp.c_proj",
+        "backbone.language_backbone.encoder.transformer.resblocks.2",
+        "backbone.language_backbone.encoder.transformer.resblocks.2.attn",
+        "backbone.language_backbone.encoder.transformer.resblocks.2.attn.out_proj",
+        "backbone.language_backbone.encoder.transformer.resblocks.2.ln_1",
+        "backbone.language_backbone.encoder.transformer.resblocks.2.ln_2",
+        "backbone.language_backbone.encoder.transformer.resblocks.2.ls_1",
+        "backbone.language_backbone.encoder.transformer.resblocks.2.ls_2",
+        "backbone.language_backbone.encoder.transformer.resblocks.2.mlp",
+        "backbone.language_backbone.encoder.transformer.resblocks.2.mlp.c_fc",
+        "backbone.language_backbone.encoder.transformer.resblocks.2.mlp.gelu",
+        "backbone.language_backbone.encoder.transformer.resblocks.2.mlp.c_proj",
+        "backbone.language_backbone.encoder.transformer.resblocks.3",
+        "backbone.language_backbone.encoder.transformer.resblocks.3.attn",
+        "backbone.language_backbone.encoder.transformer.resblocks.3.attn.out_proj"
+      ]
+    },
+    "h2_fp32_dense_n10": {
+      "weight_dtype_loaded": "torch.float32",
+      "weights_cast_to_fp32": false,
+      "error": "RuntimeError: mat1 and mat2 must have the same dtype, but got BFloat16 and Float"
+    },
+    "billed_seconds_estimate": 192.6,
+    "cost_usd_estimate": 0.06,
+    "cost_basis": "Modal list prices Dec 2026 (benchmarks/latest.json); load, fetch, timed rounds, capture, hooks, fp32 arm and 30 s scaledown; warmup excluded; memory not included; estimate, not an invoice"
+  },
+  "caveats": "One source image's variants plus 6 dense images, as round 1. Activation tensors above 100k elements are stride-sampled before diffing. fp32 arm disables autocast (and casts weights if they load in bf16, recorded in the record); attention may fall back to math kernels there \u2014 timing of that arm is not a production figure, only its divergence is. 20-concept cost remains a projection, not measured here."
+}

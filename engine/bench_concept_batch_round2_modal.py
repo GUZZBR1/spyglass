@@ -85,7 +85,7 @@ class Bench:
         weights.commit()
 
     @modal.method()
-    def run(self, variants=24):
+    def run(self, variants=24, focus=False):
         import torch
 
         self.torch = torch
@@ -98,7 +98,7 @@ class Bench:
         billed = self.load_seconds + fetch_seconds + 30  # scaledown
 
         per_count = {}
-        for count in TIMED_COUNTS:
+        for count in (() if focus else TIMED_COUNTS):
             concepts = CONCEPTS[:count]
             for chunk in (1, None):  # warmup per arm shape, fills text cache
                 self.model.concept_batch = chunk
@@ -219,11 +219,13 @@ class Bench:
         """
         torch = self.torch
         inner = self.model.processor.model
+        # Grounding head only: round 2's first run hooked the first 40
+        # name matches, which were all language-backbone modules that
+        # never fire on a text-cache hit. Exclude the backbone towers.
         hooked = [(name, module) for name, module in inner.named_modules()
-                  if name and any(part in name for part in HOOK_NAME_PARTS)]
-        # Cap the hook set: leaf-ish modules only, at most 40, so capture
-        # overhead stays bounded; what was hooked is recorded either way.
-        hooked = hooked[:40]
+                  if name and not name.startswith("backbone")
+                  and any(part in name for part in HOOK_NAME_PARTS)]
+        hooked = hooked[:60]
         captured = {}
 
         def make_hook(name):
@@ -274,7 +276,11 @@ class Bench:
             for handle in handles:
                 handle.remove()
             self.model._forward_grounding = original_grounding
+        for stats in per_module.values():
+            stats["max_abs_diff"] = round(stats["max_abs_diff"], 8)
+            stats.pop("mean_abs_diff_sum", None)
         return {"hooked_modules": [name for name, _ in hooked],
+                "top_level_modules": [name for name, _ in inner.named_children()],
                 "per_stage": per_module}
 
     def fp32_dense(self, dense, concepts):
@@ -293,11 +299,18 @@ class Bench:
         weight_dtype = str(param.dtype)
         cast = param.dtype != torch.float32
         original_autocast = torch.autocast
+        original_amp_autocast = torch.amp.autocast
         try:
-            if cast:
-                inner.float()
+            # Params load fp32 but some buffers/submodules sit in bf16
+            # (first run: "mat1 and mat2 must have the same dtype, BFloat16
+            # and Float"); float() casts params and buffers alike. This
+            # arm runs last, so no restore is needed afterwards.
+            inner.float()
             torch.autocast = lambda *a, **k: contextlib.nullcontext()
+            torch.amp.autocast = lambda *a, **k: contextlib.nullcontext()
             self.model._language.clear()
+            self.model._find_stages = {}
+            self.model._dummy_prompt = None
             started = time.monotonic()
             serial_scores = self.capture_scores(concepts, 1, dense)
             serial_seconds = time.monotonic() - started
@@ -316,14 +329,16 @@ class Bench:
                 and band["score_diff_max"] <= GATE2["fp32_max_score_diff"],
             }
         except Exception as error:
+            import traceback
+
             return {"weight_dtype_loaded": weight_dtype,
                     "weights_cast_to_fp32": cast,
-                    "error": f"{type(error).__name__}: {error}"}
+                    "error": f"{type(error).__name__}: {error}",
+                    "traceback_tail": traceback.format_exc()[-1500:]}
         finally:
             torch.autocast = original_autocast
+            torch.amp.autocast = original_amp_autocast
             self.model._language.clear()  # drop fp32 text encodings
-            if cast:
-                inner.bfloat16()
 
 
 def _first_tensor(output):
@@ -406,11 +421,9 @@ def _diff_calls(per_module, name, serial_calls, batched_calls, concepts, torch):
     if stats["comparisons"]:
         stats["mean_abs_diff"] = round(
             stats["mean_abs_diff_sum"] / stats["comparisons"], 8)
-        stats["max_abs_diff"] = round(stats["max_abs_diff"], 8)
         stats["relative_max"] = round(
             stats["max_abs_diff"] / stats["serial_max_abs"], 8) \
             if stats["serial_max_abs"] else None
-    stats.pop("mean_abs_diff_sum", None)
 
 
 def _slice_concept(batched, concept, concepts):
@@ -426,9 +439,9 @@ def _slice_concept(batched, concept, concepts):
 
 
 @app.local_entrypoint()
-def main(out: str = "", variants: int = 24):
+def main(out: str = "", variants: int = 24, focus: bool = False):
     if not out:
         raise SystemExit("--out is required: results land in benchmarks/results/, never just stdout")
-    record = Bench().run.remote(variants)
+    record = Bench().run.remote(variants, focus)
     Path(out).write_text(json.dumps(record, indent=2) + "\n")
     print(json.dumps(record, indent=2))
