@@ -14,6 +14,16 @@ from spyglass_engine import frames
 from spyglass_engine.pipeline import annotate
 
 
+def vfr():
+    """The option pair that keeps every frame, spelled for the installed ffmpeg.
+
+    The tests build variable-frame-rate fixtures. ffmpeg 5+ calls the passthrough mode
+    -fps_mode and 9 removed -vsync (an unknown option fails the whole command), while
+    4.x only knows -vsync; the fixture is the same either way.
+    """
+    return ["-fps_mode", "vfr"] if frames._ffmpeg_version() >= (5, 0) else ["-vsync", "vfr"]
+
+
 def fake(image, concepts):
     width, height = image.size
     mask = np.zeros((height, width), bool)
@@ -308,7 +318,7 @@ def number_of(path):
 
 @pytest.mark.parametrize("sparse", [False, True])
 @pytest.mark.parametrize("name, options", [("v.mp4", []), ("v.mkv", []), ("v.avi", []),
-                                           ("gap.mp4", ["-vf", "select='not(between(n,100,103))'", "-fps_mode", "vfr"])])
+                                           ("gap.mp4", ["-vf", "select='not(between(n,100,103))'", *vfr()])])
 def test_each_sample_gets_the_frame_on_screen(tmp_path, monkeypatch, name, options, sparse):
     from spyglass_engine import frames
     video = tmp_path / name
@@ -341,7 +351,7 @@ def test_large_avi_with_b_frames_is_extracted_in_batches_without_seeking(tmp_pat
 def test_avi_with_dropped_frames_keeps_their_time(tmp_path):
     from spyglass_engine import frames
     video = tmp_path / "dropped.avi"
-    numbered_video(video, 150, "25", "-vf", "select='not(between(n,40,49))'", "-fps_mode", "vfr", "-c:v", "mjpeg")
+    numbered_video(video, 150, "25", "-vf", "select='not(between(n,40,49))'", *vfr(), "-c:v", "mjpeg")
     times = [1.5, 1.8, 4.5]  # before, inside and after the hole
     targets = [tmp_path / f"00000_{i:06d}.jpg" for i in range(len(times))]
     assert all(frames.extract_frames(video, times, targets, 6.0, 25.0))
@@ -366,7 +376,7 @@ def test_the_first_video_stream_is_the_one_extracted(tmp_path, monkeypatch, coun
     ("slow.avi", "1/2", ["-c:v", "mjpeg"]),
     ("slow.avi", "1/5", ["-c:v", "libx264"]),
     # Ten frames 5 ms apart, then 30 per second: closer together than the average rate can tell apart.
-    ("burst.mp4", "30", ["-vf", "setpts='if(lt(N,10),N*0.005,N-9)/TB'", "-fps_mode", "vfr", "-enc_time_base", "1/1000"]),
+    ("burst.mp4", "30", ["-vf", "setpts='if(lt(N,10),N*0.005,N-9)/TB'", *vfr(), "-enc_time_base", "1/1000"]),
 ])
 def test_single_pass_keeps_every_selected_frame_on_any_clock(tmp_path, name, rate, options):
     from spyglass_engine import frames
@@ -449,7 +459,7 @@ def test_frames_less_than_a_millisecond_apart_are_each_exported_once(tmp_path):
     video = tmp_path / "close.mp4"
     # Frames 1 and 2 start 0.4 ms apart; the last one stays up, so spare samples go looking for them.
     ticks = "if(eq(N,0),0,if(eq(N,1),334,if(eq(N,2),338,if(eq(N,9),20000,N*334))))"
-    numbered_video(video, 10, "30", "-vf", f"settb=1/10000,setpts='{ticks}'", "-fps_mode", "vfr",
+    numbered_video(video, 10, "30", "-vf", f"settb=1/10000,setpts='{ticks}'", *vfr(),
                    "-enc_time_base", "1/10000", "-video_track_timescale", "10000", "-bf", "0")
     selected, failures, _, workdir = frames.select([video], 100)
     with workdir:
@@ -514,8 +524,61 @@ def test_index_mode_extraction_returns_the_frames_a_full_decode_names(tmp_path):
     indices = [starts.index(frames.shown_at(starts, seconds)) for seconds in times]
     all_frames = tmp_path / "all"
     all_frames.mkdir()
-    subprocess.run(["ffmpeg", "-v", "error", "-i", str(video), "-vsync", "passthrough", "-q:v", "2",
+    subprocess.run(["ffmpeg", "-v", "error", "-i", str(video), *frames.fps_mode_option(), "-q:v", "2",
                     str(all_frames / "%06d.jpg")], check=True)
     for target, index in zip(targets, indices):
         with Image.open(target) as got, Image.open(all_frames / f"{index + 1:06d}.jpg") as want:
             assert ImageChops.difference(got.convert("RGB"), want.convert("RGB")).getbbox() is None
+
+
+def test_extraction_speaks_the_installed_ffmpegs_option_names(tmp_path):
+    """ffmpeg 9 removed -vsync and aborts on -hwaccel auto without device libraries.
+
+    Both were live on this branch: the single pass failed with "Unrecognized option
+    'vsync'", and -hwaccel auto killed the process with a libva-drm assertion. The
+    spellings are now chosen from the installed version, and hardware decoding is
+    opt-in, so the default must work on a host with no GPU and no VAAPI.
+    """
+    if not shutil.which("ffmpeg"):
+        pytest.skip("needs ffmpeg")
+    video = tmp_path / "clip.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=160x120:rate=10:duration=2",
+                    "-pix_fmt", "yuv420p", str(video)], check=True)
+    targets = [tmp_path / f"{index:06d}.jpg" for index in range(3)]
+    # The default decoder choice, whatever this ffmpeg version is: software only.
+    assert frames.hardware_decoder() is None
+    assert frames.extract_frames(video, [0.0, 0.5, 1.0], targets, 2.0, 10.0) == [True] * 3
+    assert all(target.exists() for target in targets)
+    # And the option the single pass used is one this binary accepts.
+    mode = frames.fps_mode_option()
+    probe = subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=64x64:rate=5",
+                            "-frames:v", "1", *mode, "-f", "null", "-"], capture_output=True, text=True)
+    assert probe.returncode == 0, probe.stderr
+
+
+def test_the_last_frame_of_a_video_is_not_lost(tmp_path):
+    """Some muxers flag the final packet discarded, since nothing is shown after it.
+
+    That frame is still on screen until it ends: the job must export it and charge for it.
+    Seen with ffmpeg 4.x writing a burst-timestamped mp4, where the last of ten frames came
+    back 'D' and every sample on it was silently dropped (nine images for ten frames).
+    """
+    from spyglass_engine import frames
+    video = tmp_path / "last.mp4"
+    numbered_video(video, 10, "30")
+    shown, _, end = frames.frame_times(video, 30.0)
+    assert len(shown) == 10, shown  # every frame, including the one nothing follows
+    targets = [tmp_path / f"{index:06d}.jpg" for index in range(10)]
+    assert frames.extract_frames(video, shown, targets, end, 30.0) == [True] * 10
+    assert [number_of(path) for path in targets] == list(range(10))
+
+
+def test_asking_for_more_samples_than_frames_does_not_crash(tmp_path):
+    """len(times) > len(shown) used to raise IndexError instead of returning the frames there are."""
+    from spyglass_engine import frames
+    shown = [0.0, 0.1, 0.2]
+    times = [i / 100 for i in range(10)]  # ten samples, three frames
+    assert frames.one_sample_per_frame(shown, times, spread=True) == shown
+    # Without spread the spare samples are dropped on purpose: only the frames actually
+    # asked for come back, never a copy of one already taken (here every sample is early).
+    assert frames.one_sample_per_frame(shown, times, spread=False) == [0.0]

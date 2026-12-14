@@ -105,20 +105,54 @@ def decode_threads():
     return int(raw) if raw.isdigit() and int(raw) > 0 else os.cpu_count()
 
 
+def _ffmpeg_version():
+    """(major, minor) of the ffmpeg on PATH, probed once; (0, 0) when it cannot be read."""
+    if not hasattr(_ffmpeg_version, "cached"):
+        found = (0, 0)
+        try:
+            banner = subprocess.run(["ffmpeg", "-version"], capture_output=True, text=True, timeout=20).stdout
+            name = banner.split()[2] if banner.startswith("ffmpeg version") else ""  # "n9.0.2-..." or "4.2.2-static"
+            digits = "".join(c for c in name.split("-")[0].lstrip("n") if c.isdigit() or c == ".")
+            parts = [int(p) for p in digits.split(".")[:2] if p]
+            found = tuple((parts + [0, 0])[:2])
+        except Exception:
+            pass
+        _ffmpeg_version.cached = found
+    return _ffmpeg_version.cached
+
+
+def fps_mode_option():
+    """The option that keeps one output file per selected frame, spelled for this ffmpeg.
+
+    ffmpeg 5 renamed -vsync to -fps_mode and ffmpeg 9 removed the old name ("Unrecognized
+    option 'vsync'" fails the whole command), while 4.x does not know -fps_mode. Same
+    meaning either way: write exactly the frames the select filter passed.
+    """
+    return ["-fps_mode" if _ffmpeg_version() >= (5, 0) else "-vsync", "passthrough"]
+
+
 def hardware_decoder():
-    """The value for ffmpeg's -hwaccel, before -i: "auto" (the default) picks a device decoder
-    when the machine has one the codec can use and falls back to software on its own.
-    Hardware decoders emit the same frames and keep decoding off the CPU the model uses.
-    SPYGLASS_FFMPEG_HW=0 (or "software", "none", "false", "no") forces software decoding."""
+    """The value for ffmpeg's -hwaccel, before -i, or None to leave it out.
+
+    Software decoding is the default: asking for hardware is worth it where the machine
+    has a decoder (it keeps decode off the CPU the model uses), but `-hwaccel auto` does
+    not degrade gracefully -- where the device libraries are absent it probes vaapi and
+    aborts the process (libva-drm.so.2 assertion, SIGABRT) instead of falling back, so it
+    cannot be the default. SPYGLASS_FFMPEG_HW=auto (or cuda/vaapi/qsv) opts in;
+    SPYGLASS_FFMPEG_HW=0 (or "software", "none", "false", "no") states the default.
+    """
     raw = os.environ.get("SPYGLASS_FFMPEG_HW", "").strip().lower()
-    return "none" if raw in ("0", "software", "none", "false", "no") else "auto"
+    if raw in ("", "0", "software", "none", "false", "no"):
+        return None
+    return "auto" if raw in ("1", "true", "yes", "on") else raw
 
 
 def extract(video, seconds, target, threads=None):
     """Seek to one timestamp and write the frame on screen there."""
+    decoder = hardware_decoder()
     return subprocess.run(
         ["ffmpeg", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", CONTAINERS,
-         *(["-threads", str(threads)] if threads else ()), "-hwaccel", hardware_decoder(),
+         *(["-threads", str(threads)] if threads else ()), *(["-hwaccel", decoder] if decoder else ()),
          "-ss", str(seconds), "-i", str(video.resolve()),
          "-map", f"0:{STREAM}", "-frames:v", "1", "-q:v", "2", "-y", str(target)],
         capture_output=True, text=True, timeout=120).returncode == 0 and target.exists()
@@ -140,8 +174,14 @@ def frame_times(video, fps):
         data = json.loads(result.stdout)
         avi = data["format"]["format_name"] == "avi"
         clock = "dts_time" if avi else "pts_time"
-        packets = sorted((float(p[clock]), float(p.get("duration_time", 0))) for p in data["packets"]
-                         if clock in p and "D" not in p.get("flags", ""))  # D: decoded but never shown
+        usable = [p for p in data["packets"] if clock in p]
+        shown = [p for p in usable if "D" not in p.get("flags", "")]  # D: decoded but never shown
+        # Some muxers (ffmpeg 4.x among them) flag the final packet discarded, since nothing
+        # follows it -- but that frame is still on screen until it ends, so it does count.
+        # Dropping it loses the last frame of every such video, silently.
+        if usable and (not shown or shown[-1] is not usable[-1]):
+            shown.append(usable[-1])
+        packets = sorted((float(p[clock]), float(p.get("duration_time", 0))) for p in shown)
         times = [t for t, _ in packets]
         start = times[0] if avi and times else float(data["format"].get("start_time", 0))
     except (ValueError, KeyError) as error:
@@ -185,6 +225,7 @@ def one_sample_per_frame(shown, times, spread):
     if spread:
         free = [i for i in range(len(shown)) if i not in chosen]
         starts = [shown[i] for i in free]
+        spares = spares[:len(free)]  # more samples than free frames: the rest would be copies
         for seconds in spares:
             at = bisect_right(starts, seconds)
             if at == len(starts) or (at and seconds - starts[at - 1] <= starts[at] - seconds):
@@ -218,7 +259,8 @@ def _extract_single_pass(video, wanted, targets, duration, by_index=False):
     written = [Path(pattern % k) for k in range(len(unique))]
     workers = ["-threads", str(decode_threads())] if decode_threads() else []
     # -hwaccel comes before -i: it asks the decoder, not the encoder (where it would be ignored).
-    hardware = ["-hwaccel", hardware_decoder()]
+    decoder = hardware_decoder()
+    hardware = ["-hwaccel", decoder] if decoder else []
     for first in range(0, len(unique), BATCH):
         batch = unique[first:first + BATCH]
         if by_index:
@@ -234,7 +276,7 @@ def _extract_single_pass(video, wanted, targets, duration, by_index=False):
              *hardware, *workers, "-i", str(video.resolve()), "-map", f"0:{STREAM}",
              # One output tick per selected frame. On the video's own clock, frames that are close together
              # (or, in AVI, under one per second) can land on the same tick and be dropped.
-             "-vf", f"{filters},settb=1,setpts=N", "-vsync", "passthrough", "-enc_time_base", "1",
+             "-vf", f"{filters},settb=1,setpts=N", *fps_mode_option(), "-enc_time_base", "1",
              "-frames:v", str(len(batch)), "-q:v", "2", "-start_number", str(first), "-y", pattern],
             capture_output=True, text=True, timeout=min(1500, max(180, 2 * duration)))
         if result.returncode != 0 or not all(target.exists() for target in written[first:first + len(batch)]):
