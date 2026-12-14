@@ -206,9 +206,10 @@ const money = (value: string) => {
   if (micro < 1) throw new InvalidArgumentError("Expected a positive dollar amount.");
   return micro;
 };
+/** Never rounded: a printed ceiling must still cover the job when passed to --max-cost. */
 const dollars = (micro: number | null | undefined) =>
   micro === null || micro === undefined ? "$0.00"
-    : `$${(micro / 1_000_000).toFixed(Math.abs(micro) >= 10_000 || micro === 0 ? 2 : 4)}`;
+    : `$${(micro / 1_000_000).toFixed(6).replace(/(\.\d{2,}?)0+$/, "$1")}`;
 type Options = { objects: string; format: string; frames: number; dedup?: number; interval?: number; maxCost?: number; output: string; wait: boolean; discoverFrames: number };
 const fileSpecs = (files: Awaited<ReturnType<typeof collect>>) => files.map(({ name, size }) => ({ name, size }));
 const settings = (files: Awaited<ReturnType<typeof collect>>, o: Options) => ({
