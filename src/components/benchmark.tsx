@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 type Row = { model: string; score: number | null; shape: Cells };
 type Cells = readonly (readonly [number, number])[];
 
-const ROWS: Row[] = [
+export const ROWS: Row[] = [
   { model: "Human", score: 72.8, shape: [[0, 0], [1, 0], [0, 1], [1, 1]] },
   { model: "SAM 3", score: 54.1, shape: [[0, 0], [1, 0], [2, 0], [1, 1]] },
   { model: "OWLv2*", score: 24.6, shape: [[0, 0], [0, 1], [1, 1], [2, 1]] },

@@ -12,8 +12,10 @@ import { HeroScene } from "@/components/hero-scene";
 import { InstallTabs } from "@/components/install-tabs";
 import { LogoMark } from "@/components/logo-mark";
 import { Opening } from "@/components/opening";
+import { ShoreEdge } from "@/components/shore-edge";
 import { ShoreScene } from "@/components/shore-scene";
 import { SiteFooter } from "@/components/site-footer";
+import { Typed } from "@/components/typed";
 import { Why } from "@/components/why";
 
 // Public on purpose: it is in the mail link.
@@ -91,12 +93,16 @@ export default function Home() {
           <h2>Let your agent do the labeling</h2>
           <p>Give it this one line. It reads the instructions, sets up the command and asks before spending your balance.</p>
           <p className="agent">
-            <code>{AGENT_PROMPT}</code>
+            <code>
+              <Typed text={AGENT_PROMPT} />
+            </code>
             <CopyButton text={AGENT_PROMPT} />
           </p>
           <pre>
-            <code>{`$ spyglass annotate ./video.mp4 --objects auto \\
-    --frames 200 --format yolo-seg --max-cost 1.00`}</code>
+            <code>
+              $ <Typed delay={600} text={`spyglass annotate ./video.mp4 --objects auto \\
+    --frames 200 --format yolo-seg --max-cost 1.00`} />
+            </code>
           </pre>
           <p>
             <Link href="/docs/cli-reference">CLI reference</Link> ·{" "}
@@ -131,6 +137,7 @@ export default function Home() {
             )}
           </div>
           <ShoreScene />
+          <ShoreEdge />
         </section>
       </main>
       <SiteFooter logo={<Logo describedBy="define-footer" />} />
