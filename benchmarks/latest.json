@@ -301,11 +301,63 @@
      },
      "cost_usd_estimate_round2_total": 0.126,
      "cost_basis_round2": "four sessions (full 192.6s + focus 59.3s + focus2 64.9s + focus3 91.6s billed estimate) x USD 0.0003108/s Modal list Dec 2026; estimate, not invoice; authorised ~0.10, front ceiling 0.155 not exceeded"
+    },
+    "round3_fp32_selective": {
+     "scope": "6 dense scenes, 10 concepts, serial/batched x bf16/selective-fp32-scoring, one L4 session",
+     "criterion_declared_before_running": {
+      "resolves_max_score_diff": 0.01,
+      "resolves_max_flips": 0,
+      "partial_shrink_factor": 10.0,
+      "rigid_cap_usd": 0.03
+     },
+     "verdict": "no: selective fp32 scoring does not resolve or shrink the divergence",
+     "per_query_vs_serial_bf16": {
+      "batched_bf16": {
+       "score_diff_mean": 0.001468,
+       "score_diff_p95": 0.005615,
+       "score_diff_max": 0.487793,
+       "threshold_flips": "4/12000"
+      },
+      "batched_selective_fp32": {
+       "score_diff_mean": 0.0015,
+       "score_diff_p95": 0.005485,
+       "score_diff_max": 0.48888,
+       "threshold_flips": "6/12000"
+      },
+      "serial_selective_fp32": {
+       "score_diff_mean": 0.00015,
+       "score_diff_p95": 0.000679,
+       "score_diff_max": 0.004326,
+       "threshold_flips": "3/12000"
+      }
+     },
+     "per_query_selective_serial_vs_batched": {
+      "score_diff_max": 0.488609,
+      "threshold_flips": "3/12000"
+     },
+     "matched_class_iou_batched_selective_vs_serial": {
+      "matched_pairs": 284,
+      "unmatched_batched": 4,
+      "matched_min_mask_iou": 0.972222,
+      "matched_mean_mask_iou": 0.998496,
+      "matched_max_score_diff": 0.0126
+     },
+     "mean_ms_per_frame_dense_n10": {
+      "serial_bf16": 822.2,
+      "batched_bf16": 553.0,
+      "batched_selective_fp32": 553.1,
+      "serial_selective_fp32": 807.8,
+      "sample_frames_batched_arms": 12,
+      "sample_frames_serial_arms": 6
+     },
+     "reading": "scoring inputs already arrive fp32 and selective fp32 changes serial scores by at most 0.0043, yet selective serial-vs-batched still diverges 0.489: the batched divergence is already present in the scoring inputs (upstream of dot-product scoring), which faithfully amplifies it. Selective fp32 costs no measurable latency (553.1 vs 553.0 ms) but buys no equivalence. Gate2 stays failed; default stays off. Next diagnostic would be fp32 head with bench LayerNorm patch (designed, not run: did not fit the rigid cap with slack) or the ground-truth quality gate (benchmarks/concept-batch-gt-gate.md, designed, awaiting approval).",
+     "cost_usd_estimate": 0.0258,
+     "cost_basis": "83.1 billed seconds (load 20.89 + fetch 6.68 + compute 25.49 + 30 s scaledown) x US$ 0.0003108/s Modal list Dec 2026; rigid cap US$ 0.03 / 96.5 billed seconds respected; memory not included; estimate, not an invoice"
     }
    },
-   "source": "results/2026-12-14-concept-batch-ab.json + results/2026-12-14-concept-batch-ab-round2.json (+ round2-focus/focus2/focus3 for H2/H3 attempts)",
+   "source": "results/2026-12-14-concept-batch-ab.json + results/2026-12-14-concept-batch-ab-round2.json (+ round2-focus/focus2/focus3 for H2/H3 attempts) + results/2026-12-14-concept-batch-fp32-selective.json",
    "workload": "24 variants of COCO val2017 000000039769 plus 6 densest val2017 images, 2/5/10 concepts, serial vs one grounding pass (chunk=5 arm at 10), two rounds, 60 frames/arm, one container",
-   "caveats": "Round 1 gate FAILED at 5/10 concepts. Round 2 with class+IoU matching: fake IoU-0 pairs gone, unmatched rate and flips pass gate2, but matched min mask IoU (0.972-0.974 < 0.99) and matched max score diff (0.0117-0.0195 > 0.01) still fail at 5/10 \u2014 gate2 FAILED, default stays off. Speedup reconfirmed and extended: 0.97x at 2 (round 1), 1.085x at 3, 1.187x at 4, 1.26x at 5, 1.46x at 10. H2 fp32 not measured (SAM 3 hardcoded bf16 blocks it); H3 localises amplification to dot-product scoring. 20-concept projection ~880 ms/frame is 12.8% ABOVE 10-concept serial 780 ms (round-1 report had the comparison sign wrong): double the concepts for +12.8% time, projection not measurement."
+   "caveats": "Round 1 gate FAILED at 5/10 concepts. Round 2 with class+IoU matching: fake IoU-0 pairs gone, unmatched rate and flips pass gate2, but matched min mask IoU (0.972-0.974 < 0.99) and matched max score diff (0.0117-0.0195 > 0.01) still fail at 5/10 — gate2 FAILED, default stays off. Speedup reconfirmed and extended: 0.97x at 2 (round 1), 1.085x at 3, 1.187x at 4, 1.26x at 5, 1.46x at 10. H2 fp32 not measured (SAM 3 hardcoded bf16 blocks it); H3 localises amplification to dot-product scoring. 20-concept projection ~880 ms/frame is 12.8% ABOVE 10-concept serial 780 ms (round-1 report had the comparison sign wrong): double the concepts for +12.8% time, projection not measurement. Round 3 (selective fp32 dot-product scoring, rigid US$ 0.03 cap, spent US$ 0.0258 estimated): verdict \"no\" against the pre-declared criterion — max per-query diff 0.4889 vs 0.4878 bf16, flips 6/12000; divergence is upstream of scoring. Default stays off."
   }
  },
  "updated": "2026-12-14"

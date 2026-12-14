@@ -1,0 +1,280 @@
+{
+  "operation": "concept_batch_fp32_selective",
+  "measured": "2026-12-14",
+  "code": "perf/concept-batch (PR #38, stacked on PR #36); bench-only selective fp32 scoring, production untouched",
+  "environment": {
+    "provider": "modal",
+    "gpu": "NVIDIA L4",
+    "cpu": 8,
+    "model": "SAM 3 (official, bf16 autocast; selective arms fp32 scoring only)"
+  },
+  "workload": "6 densest COCO val2017 images (round-1 criterion), 10 concepts, four arms serial/batched x bf16/selective-fp32-scoring, probs captured pre-threshold, one latency repeat of each batched arm",
+  "metrics": {
+    "load_seconds": 20.89,
+    "fetch_seconds": 6.68,
+    "dense_images": [
+      {
+        "image_id": 435081,
+        "file_name": "000000435081.jpg",
+        "instance_annotations": 62
+      },
+      {
+        "image_id": 470924,
+        "file_name": "000000470924.jpg",
+        "instance_annotations": 55
+      },
+      {
+        "image_id": 18380,
+        "file_name": "000000018380.jpg",
+        "instance_annotations": 53
+      },
+      {
+        "image_id": 303566,
+        "file_name": "000000303566.jpg",
+        "instance_annotations": 53
+      },
+      {
+        "image_id": 31296,
+        "file_name": "000000031296.jpg",
+        "instance_annotations": 52
+      },
+      {
+        "image_id": 36494,
+        "file_name": "000000036494.jpg",
+        "instance_annotations": 49
+      }
+    ],
+    "rigid_cap_usd": 0.03,
+    "rigid_cap_billed_seconds": 96.5,
+    "criterion_declared_before_running": {
+      "resolves_max_score_diff": 0.01,
+      "resolves_max_flips": 0,
+      "partial_shrink_factor": 10.0,
+      "rigid_cap_usd": 0.03
+    },
+    "compute_seconds": 25.49,
+    "arms": {
+      "serial_bf16": {
+        "chunk": 1,
+        "selective_fp32_scoring": false,
+        "latencies_ms": [
+          831.2277659999978,
+          806.9884080000022,
+          814.4181279999998,
+          810.5697169999999,
+          830.9280220000019,
+          838.7958189999978
+        ],
+        "latency_per_frame": {
+          "sample_frames": 6,
+          "mean_ms": 822.2,
+          "p50_ms": 822.7,
+          "p95_ms": 836.9,
+          "min_ms": 807.0,
+          "max_ms": 838.8
+        }
+      },
+      "batched_bf16": {
+        "chunk": null,
+        "selective_fp32_scoring": false,
+        "latencies_ms": [
+          548.3581909999984,
+          552.2925940000007,
+          548.7824659999987,
+          545.8107400000004,
+          553.4433230000034,
+          560.8979390000002,
+          536.3076259999957,
+          560.3512399999956,
+          550.6955600000013,
+          546.0545090000011,
+          560.1776749999985,
+          572.6007340000052
+        ],
+        "latency_per_frame": {
+          "sample_frames": 12,
+          "mean_ms": 553.0,
+          "p50_ms": 551.5,
+          "p95_ms": 566.2,
+          "min_ms": 536.3,
+          "max_ms": 572.6
+        },
+        "speedup_vs_serial_bf16_mean": 1.487
+      },
+      "batched_selective_fp32": {
+        "chunk": null,
+        "selective_fp32_scoring": true,
+        "latencies_ms": [
+          539.5380090000046,
+          552.2603060000008,
+          550.0095459999983,
+          550.5789469999982,
+          559.0757630000028,
+          562.3150589999995,
+          543.3736410000023,
+          554.6204089999947,
+          549.849726000005,
+          549.1771619999995,
+          560.2804580000011,
+          566.6729779999997
+        ],
+        "latency_per_frame": {
+          "sample_frames": 12,
+          "mean_ms": 553.1,
+          "p50_ms": 551.4,
+          "p95_ms": 564.3,
+          "min_ms": 539.5,
+          "max_ms": 566.7
+        },
+        "selective_observed": {
+          "dot_prod_scoring": {
+            "calls": 6,
+            "input_dtypes": [
+              "torch.bool",
+              "torch.float32"
+            ],
+            "output_dtypes": [
+              "torch.float32"
+            ]
+          }
+        },
+        "selective_observed_warmup": {
+          "dot_prod_scoring": {
+            "calls": 1,
+            "input_dtypes": [
+              "torch.bool",
+              "torch.float32"
+            ],
+            "output_dtypes": [
+              "torch.float32"
+            ]
+          }
+        },
+        "speedup_vs_serial_bf16_mean": 1.487
+      },
+      "serial_selective_fp32": {
+        "chunk": 1,
+        "selective_fp32_scoring": true,
+        "latencies_ms": [
+          820.2443700000047,
+          800.7688829999963,
+          810.6363569999999,
+          804.6408460000052,
+          804.2105179999978,
+          806.3172880000025
+        ],
+        "latency_per_frame": {
+          "sample_frames": 6,
+          "mean_ms": 807.8,
+          "p50_ms": 805.5,
+          "p95_ms": 817.8,
+          "min_ms": 800.8,
+          "max_ms": 820.2
+        },
+        "selective_observed": {
+          "dot_prod_scoring": {
+            "calls": 60,
+            "input_dtypes": [
+              "torch.bool",
+              "torch.float32"
+            ],
+            "output_dtypes": [
+              "torch.float32"
+            ]
+          }
+        }
+      }
+    },
+    "per_query_vs_serial_bf16": {
+      "batched_bf16": {
+        "queries_compared": 12000,
+        "score_diff_mean": 0.001468,
+        "score_diff_p95": 0.005615,
+        "score_diff_max": 0.487793,
+        "queries_in_band_0.4_0.6": 110,
+        "threshold_flips": 4,
+        "flips_with_both_scores_in_band": 2
+      },
+      "batched_selective_fp32": {
+        "queries_compared": 12000,
+        "score_diff_mean": 0.0015,
+        "score_diff_p95": 0.005485,
+        "score_diff_max": 0.48888,
+        "queries_in_band_0.4_0.6": 109,
+        "threshold_flips": 6,
+        "flips_with_both_scores_in_band": 4
+      },
+      "serial_selective_fp32": {
+        "queries_compared": 12000,
+        "score_diff_mean": 0.00015,
+        "score_diff_p95": 0.000679,
+        "score_diff_max": 0.004326,
+        "queries_in_band_0.4_0.6": 107,
+        "threshold_flips": 3,
+        "flips_with_both_scores_in_band": 3
+      }
+    },
+    "per_query_selective_serial_vs_batched": {
+      "queries_compared": 12000,
+      "score_diff_mean": 0.001462,
+      "score_diff_p95": 0.005482,
+      "score_diff_max": 0.488609,
+      "queries_in_band_0.4_0.6": 109,
+      "threshold_flips": 3,
+      "flips_with_both_scores_in_band": 1
+    },
+    "matched_class_iou_vs_serial_bf16": {
+      "batched_bf16": {
+        "detections_serial": 284,
+        "detections_batched": 286,
+        "matched_pairs": 284,
+        "unmatched_serial": 0,
+        "unmatched_batched": 2,
+        "unmatched_rate_vs_serial": 0.007042,
+        "matched_min_mask_iou": 0.972222,
+        "matched_mean_mask_iou": 0.998496,
+        "matched_max_score_diff": 0.0117
+      },
+      "batched_selective_fp32": {
+        "detections_serial": 284,
+        "detections_batched": 288,
+        "matched_pairs": 284,
+        "unmatched_serial": 0,
+        "unmatched_batched": 4,
+        "unmatched_rate_vs_serial": 0.014085,
+        "matched_min_mask_iou": 0.972222,
+        "matched_mean_mask_iou": 0.998496,
+        "matched_max_score_diff": 0.0126
+      },
+      "serial_selective_fp32": {
+        "detections_serial": 284,
+        "detections_batched": 287,
+        "matched_pairs": 284,
+        "unmatched_serial": 0,
+        "unmatched_batched": 3,
+        "unmatched_rate_vs_serial": 0.010563,
+        "matched_min_mask_iou": 1.0,
+        "matched_mean_mask_iou": 1.0,
+        "matched_max_score_diff": 0.0043
+      }
+    },
+    "verdict": {
+      "verdict": "no",
+      "max_diff_batched_bf16": 0.487793,
+      "max_diff_selective_fp32": 0.48888,
+      "shrink_factor": 1.0,
+      "flips_selective_fp32": 6,
+      "criterion_declared_before_running": {
+        "resolves_max_score_diff": 0.01,
+        "resolves_max_flips": 0,
+        "partial_shrink_factor": 10.0,
+        "rigid_cap_usd": 0.03
+      }
+    },
+    "billed_seconds_estimate": 83.1,
+    "cost_usd_estimate": 0.0258,
+    "cost_basis": "Modal list prices Dec 2026 (benchmarks/latest.json): 83.1 billed seconds (load + fetch + compute + 30 s scaledown) x US$ 0.0003108/s; memory not included; estimate, not an invoice",
+    "within_rigid_cap": true
+  },
+  "caveats": "Dense subset only (12k queries): where round 1/2 divergence concentrated, not a production workload. Latency samples are 12 frames for batched arms, 6 for serial arms \u2014 enough to see a large selective overhead, not a speed claim. Gate2 from round 2 stays failed; this round judges the diagnostic."
+}
