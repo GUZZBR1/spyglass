@@ -79,7 +79,16 @@ def submit():
     async def accept(request: Request):
         if not hmac.compare_digest(request.headers.get("authorization", ""), f"Bearer {os.environ['RUNNER_SECRET']}"):
             raise HTTPException(401)
-        call = await Discover().run.spawn.aio(await request.json())
+        # Validate before spawning: a refused payload costs no GPU time and
+        # the API settles its reservation at zero (nothing charged).
+        from spyglass_engine.payload import PayloadError, validate_job
+
+        try:
+            job = validate_job(await request.json(), "discover")
+        except Exception as error:
+            detail = str(error) if isinstance(error, PayloadError) else "payload must be a JSON object"
+            raise HTTPException(400, detail) from error
+        call = await Discover().run.spawn.aio(job)
         return {"call_id": call.object_id}
 
     return web

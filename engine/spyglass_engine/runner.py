@@ -95,7 +95,15 @@ def main():
             if self.headers.get("Authorization") != f"Bearer {secret}":
                 self.send_response(401)
                 return self.end_headers()
-            job = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            from .payload import validate_job
+
+            try:
+                job = validate_job(json.loads(self.rfile.read(int(self.headers["Content-Length"]))), "annotate")
+            except (ValueError, KeyError) as error:  # payload.PayloadError is a ValueError
+                self.send_response(400)
+                self.end_headers()
+                self.wfile.write(str(error).encode())
+                return
             threading.Thread(target=work, args=(job,), daemon=True).start()
             self.send_response(202)
             self.end_headers()
