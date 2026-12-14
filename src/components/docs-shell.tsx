@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { type ReactNode, useEffect, useRef, useSyncExternalStore } from "react";
 import { DocsSearch } from "./docs-search";
+import { LogoMark } from "./logo-mark";
 
 const KEY = "spyglass-docs-theme";
 const EVENT = "spyglass-docs-theme-change";
@@ -32,9 +33,40 @@ const readTheme = (): Theme => {
 };
 const serverTheme = (): Theme => "system";
 
+// The OS setting, read live: a change there re-renders the header. Same query as the CSS for data-theme="system".
+const SYSTEM_DARK = "(prefers-color-scheme: dark)";
+function subscribeSystem(callback: () => void) {
+  const query = window.matchMedia(SYSTEM_DARK);
+  query.addEventListener("change", callback);
+  return () => query.removeEventListener("change", callback);
+}
+const systemIsDark = () => window.matchMedia(SYSTEM_DARK).matches;
+const serverSystemIsDark = () => false;
+
+// Inline icons, drawn in currentColor. Dark theme shows the sun (switch to light), light shows the moon.
+function SunIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" focusable="false">
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
+    </svg>
+  );
+}
+
+function MoonIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden="true" focusable="false">
+      <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+    </svg>
+  );
+}
+
 /** Header of the docs: brand, search, theme switch. Light and dark follow the system unless the reader picks one. */
 export function DocsShell({ children }: { children: ReactNode }) {
   const theme = useSyncExternalStore(subscribe, readTheme, serverTheme);
+  const systemDark = useSyncExternalStore(subscribeSystem, systemIsDark, serverSystemIsDark);
+  // The theme on screen. "system" follows the OS, so the toggle starts from that, not from the stored value.
+  const dark = theme === "dark" || (theme === "system" && systemDark);
   const shell = useRef<HTMLDivElement>(null);
 
   // Anchor offset and search height follow the real header height, which
@@ -51,7 +83,7 @@ export function DocsShell({ children }: { children: ReactNode }) {
   }, []);
 
   const toggle = () => {
-    const next = theme === "dark" ? "light" : "dark";
+    const next: Theme = dark ? "light" : "dark";
     memoryTheme = next;
     try {
       window.localStorage.setItem(KEY, next);
@@ -64,12 +96,17 @@ export function DocsShell({ children }: { children: ReactNode }) {
   return (
     <div className="docs-shell" data-theme={theme} ref={shell}>
       <header className="docs-header">
-        <Link href="/" className="docs-brand">spyglass</Link>
+        <Link href="/" className="docs-brand"><LogoMark width={45} height={30} />spyglass</Link>
         <DocsSearch />
         <div className="docs-header-actions">
-          <Link href="/docs">Docs</Link>
-          <button type="button" onClick={toggle} aria-label="Switch between light and dark">
-            {theme === "dark" ? "Light mode" : "Dark mode"}
+          <button
+            type="button"
+            className="docs-theme"
+            onClick={toggle}
+            aria-label="Switch between light and dark"
+            title={dark ? "Light mode" : "Dark mode"}
+          >
+            {dark ? <SunIcon /> : <MoonIcon />}
           </button>
           <Link href="/#demo" className="docs-request">Request access</Link>
         </div>

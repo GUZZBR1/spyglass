@@ -138,6 +138,9 @@ function highlight(code: string, lang: string): ReactNode[] {
   return code.split(rule.pattern).map((part, n) => (n % 2 === 1 ? <span key={n} className={rule.kind(part)}>{part}</span> : part));
 }
 
+// Shell and plain-text blocks show no language label; the copy button stays.
+const UNLABELED = new Set(["bash", "sh", "text"]);
+
 export function Markdown({ blocks }: { blocks: Block[] }) {
   return (
     <>
@@ -152,10 +155,19 @@ export function Markdown({ blocks }: { blocks: Block[] }) {
             );
           }
           case "code":
+            // A ```tree fence is a picture of files, not something to run: no header and no copy button.
+            if (block.lang === "tree")
+              return (
+                <div key={n} className="docs-code docs-tree">
+                  <pre>
+                    <code>{block.text}</code>
+                  </pre>
+                </div>
+              );
             return (
               <div key={n} className="docs-code">
                 <div className="docs-code-head">
-                  <span>{block.lang}</span>
+                  {!UNLABELED.has(block.lang) && <span>{block.lang}</span>}
                   <CopyButton text={block.text} label="Copy" />
                 </div>
                 <pre>

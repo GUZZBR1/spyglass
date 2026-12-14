@@ -16,10 +16,12 @@ export function DocsPage({ slug }: { slug: string }) {
   return (
     <>
       <article className="docs-body">
-        <p className="docs-crumb">{page.group}</p>
-        <div className="docs-actions">
-          <CopyButton text={source} label="Copy page" />
-          <a href={`/docs/${slug}.md`}>View as Markdown</a>
+        <div className="docs-topline">
+          <p className="docs-crumb">{page.group}</p>
+          <div className="docs-actions">
+            <CopyButton text={source} />
+            <a href={`/docs/${slug}.md`}>View as Markdown</a>
+          </div>
         </div>
         <Markdown blocks={blocks} />
         <nav className="docs-pager" aria-label="Previous and next page">
