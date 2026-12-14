@@ -299,10 +299,6 @@ class Sam3:
         # probs > threshold keep rule exactly, which 4-decimal rounding
         # breaks for detections landing on a threshold.
         # The image embedding is computed once and reused for every concept.
-        import torch
-        from sam3.model import box_ops
-        from sam3.model.data_misc import interpolate
-
         torch = self.torch
         processor = self.processor
         detections = []
