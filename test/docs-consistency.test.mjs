@@ -1,0 +1,51 @@
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import test from "node:test";
+
+// Drift guards for the hand-synced documentation surfaces. The sidebar list in
+// src/lib/docs.ts, the Markdown files under public/docs/, the sitemap, the
+// redirect table in next.config.ts and the two copies of the agent skill are
+// maintained separately; these tests fail when one of them moves without the
+// others. They assert consistency only — page content and rendering are
+// covered elsewhere (or deliberately not at all).
+
+const root = path.join(import.meta.dirname, "..");
+const read = (relative) => readFileSync(path.join(root, relative), "utf8");
+
+function sidebarSlugs() {
+  const source = read("src/lib/docs.ts");
+  return [...source.matchAll(/\{ slug: "([^"]+)", group: "[^"]+" \}/g)].map((match) => match[1]);
+}
+
+function docsFiles(dir = path.join(root, "public", "docs"), prefix = "") {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    if (entry.isDirectory()) return docsFiles(path.join(dir, entry.name), `${prefix}${entry.name}/`);
+    return entry.name.endsWith(".md") ? [`${prefix}${entry.name.slice(0, -3)}`] : [];
+  });
+}
+
+test("sidebar list and public/docs files are the same set", () => {
+  assert.deepEqual([...sidebarSlugs()].sort(), docsFiles().sort());
+});
+
+test("sitemap lists every docs page and no stale ones", () => {
+  const sitemap = read("public/sitemap.xml");
+  const listed = [...sitemap.matchAll(/<loc>https:\/\/[^/]+\/docs\/([^<]+)<\/loc>/g)].map((match) => match[1]);
+  assert.deepEqual(listed.sort(), [...sidebarSlugs()].sort());
+});
+
+test("every redirect destination is a real docs page", () => {
+  const config = read("next.config.ts");
+  const moved = [...config.matchAll(/\["([^"]+)", "([^"]+)"\]/g)];
+  assert.ok(moved.length > 0, "redirect table not found in next.config.ts");
+  const slugs = new Set(sidebarSlugs());
+  for (const [, from, to] of moved) {
+    assert.ok(slugs.has(to), `/docs/${from} redirects to /docs/${to}, which is not a docs page`);
+    assert.ok(!slugs.has(from), `/docs/${from} is both a page and a redirect source`);
+  }
+});
+
+test("public skill copy matches the CLI skill", () => {
+  assert.equal(read("public/skill.md"), read("cli/SKILL.md"));
+});
