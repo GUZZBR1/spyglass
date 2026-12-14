@@ -668,7 +668,7 @@ test("invite in the old credits format is refused, explicit zero grants nothing"
 });
 
 test("credit-era discover settles at 10 credits per frame and never reads as dollars", async () => {
-  const { token, email } = await account("credit-discover", 10);
+  const { token, email } = await account("credit-discover", 10_000);
   const { data: job } = await call("/v1/jobs", { method: "POST", token,
     json: { kind: "discover", files: [{ name: "a.jpg", size: 3 }], frames: 5, max_cost_micro: 250_000 },
     headers: { "idempotency-key": "credit-disc" } });
