@@ -318,7 +318,7 @@ test("the join page is one onboard-your-agent pill that copies the prompt", asyn
   assert.match(copied, /spyglass --version/);
   assert.match(copied, /npx @spyglass-ai\/cli/, "prompt covers npm global bin missing from PATH");
   assert.match(copied, /spyglass join "/);
-  assert.match(copied, /--objects auto --discover-frames 5 --frames 50 --max-cost <approved-cap-usd>/);
+  assert.match(copied, /contextual bootstrap/); assert.doesNotMatch(copied, /Ask the user what dataset/);
   assert.match(elements["onboard-label"].textContent, /Copied/);
   assert.equal(elements.fallback, undefined, "fallback stays hidden when copy succeeds");
   assert.equal(elements.bad, undefined, "valid link must not show the incomplete message");
