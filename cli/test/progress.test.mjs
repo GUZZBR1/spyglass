@@ -291,3 +291,23 @@ test("Ctrl+C gives the cursor back and keeps the signal's exit status", { skip: 
   assert.equal(code, 130, output);
   assert.ok(output.lastIndexOf("\x1b[?25h") > output.lastIndexOf("\x1b[?25l"));
 });
+
+test("a mistake on this machine is reported at once, never retried as a lost connection", async () => {
+  const { home, remove } = await sandbox();
+  try {
+    for (const api of ["example.com", "ftp://localhost"]) {
+      const started = Date.now();
+      const child = spawn(process.execPath, [CLI, "--api", api, "download", "job_1"], { env: { HOME: home, XDG_CONFIG_HOME: home, SPYGLASS_TOKEN: "t" } });
+      let out = "", stderr = "";
+      child.stdout.on("data", (c) => (out += c));
+      child.stderr.on("data", (c) => (stderr += c));
+      const code = await new Promise((resolve) => child.on("close", resolve));
+      assert.equal(code, 2, out + stderr);
+      assert.equal(JSON.parse(out).error.code, "bad_api_url");
+      assert.doesNotMatch(stderr, /job\.reconnecting/);
+      assert.ok(Date.now() - started < 10_000);
+    }
+  } finally {
+    await remove();
+  }
+});

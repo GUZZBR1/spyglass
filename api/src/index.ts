@@ -588,7 +588,8 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     if (kind === "done" && method === "POST") {
       const result = await body<{ report?: { images: number; sampled_frames?: number; produced?: { video_frames?: number; images?: number }; kind?: string; concepts?: Array<Record<string, unknown>> }; error?: string; progress?: unknown }>(request);
       const last = parseProgress(result.progress);
-      if (last) await saveProgress(env, job, last);
+      // Cosmetic: the results are already uploaded, and the runner does not send `done` twice.
+      if (last) await saveProgress(env, job, last).catch((error) => console.error("Could not save final progress:", job.id, String(error)));
       if (result.report) {
         const config = JSON.parse(job.config) as Config;
         if ((result.report.kind ?? config.kind) === "discover") {

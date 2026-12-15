@@ -782,3 +782,21 @@ test("empty discovery is free and consumes the daily quota", async () => {
     json: { report: { kind: "discover", sampled_frames: 1, images: 1, concepts: [], failures: [] } } });
   assert.equal(await balanceMicro(token), before, "no result, no charge");
 });
+
+test("a progress write that fails never stops a job from completing", async () => {
+  const { token } = await account("progress-broken", 5);
+  const { data: job } = await create(token, "p");
+  await upload(token, job.id);
+  await start(token, job.id);
+  const { secret } = lastJob;
+  await call(`/internal/jobs/${job.id}/inputs/a.jpg`, { token: secret });
+  sql(`CREATE TRIGGER break_progress BEFORE UPDATE OF progress ON jobs WHEN NEW.id = '${job.id}' BEGIN SELECT RAISE(ABORT, 'broken'); END`);
+  try {
+    const progress = { stage: "exporting", frames_processed: 1, frames_total: 1, frames_failed: 0 };
+    const done = await call(`/internal/jobs/${job.id}/done`, { method: "POST", token: secret, json: { report: { images: 1 }, progress } });
+    assert.equal(done.status, 200);
+    assert.equal((await call(`/v1/jobs/${job.id}`, { token })).data.state, "completed");
+  } finally {
+    sql("DROP TRIGGER break_progress");
+  }
+});

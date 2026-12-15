@@ -62,7 +62,9 @@ const save = async (api: string, token: string) => {
 const apiUrl = async () => {
   const api = program.opts().api ?? process.env.SPYGLASS_API ?? (await saved()).api;
   if (!api) throw new CliError("No API address. Pass --api <url> or set SPYGLASS_API.", 2, "no_api");
-  const url = new URL(api);
+  let url: URL | undefined;
+  try { url = new URL(api); } catch { /* reported below */ }
+  if (!url || !["https:", "http:"].includes(url.protocol)) throw new CliError(`Invalid API address: ${api}. Use a full URL, such as https://host.`, 2, "bad_api_url");
   if (url.protocol !== "https:" && !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)) throw new CliError("The API must use https.", 2, "insecure_api");
   return url.origin;
 };
@@ -148,8 +150,11 @@ async function request(path: string, init: RequestInit & { duplex?: "half" } = {
   }
   return response;
 }
-const json = async <T>(path: string, data?: unknown, headers: Record<string, string> = {}, anonymous = false) =>
-  (await request(path, data === undefined ? { headers } : { method: "POST", body: JSON.stringify(data), headers: { "content-type": "application/json", ...headers } }, anonymous)).json() as Promise<T>;
+const json = async <T>(path: string, data?: unknown, headers: Record<string, string> = {}, anonymous = false) => {
+  const response = await request(path, data === undefined ? { headers } : { method: "POST", body: JSON.stringify(data), headers: { "content-type": "application/json", ...headers } }, anonymous);
+  // A reply cut off or garbled on the way is a connection problem, not a local one.
+  return await (response.json() as Promise<T>).catch(async (error) => { throw networkError(await apiUrl(), error); });
+};
 
 type Concept = { name: string; categories: Record<string, number>; frames_seen: number; example_phrases: string[]; verified: boolean | null };
 type Job = { progress?: JobSnapshot["progress"]; id: string; state: string; reserved_micro: number; used_micro: number | null;
@@ -318,7 +323,8 @@ async function download(jobId: string, output: string) {
 
 /** A dropped connection or a server error says nothing about the job: ask again. Only reads
  *  are repeated, so this never starts or charges anything. */
-const passing = (error: unknown) => !(error instanceof CliError) || ["network", "internal"].includes(error.code) || /^http_5/.test(error.code);
+/** Worth asking again: the network or the server failed. Anything else would fail the same way. */
+const passing = (error: unknown) => error instanceof CliError && (["network", "internal"].includes(error.code) || /^http_5/.test(error.code));
 
 async function follow(jobId: string, minutes = 90) {
   waiting = jobId;
