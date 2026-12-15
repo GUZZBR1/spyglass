@@ -740,7 +740,121 @@
    "workload": "24 variants of COCO val2017 000000039769 plus 6 densest val2017 images, 2/5/10 concepts, serial vs one grounding pass (chunk=5 arm at 10), two rounds, 60 frames/arm, one container",
    "caveats": "Round 1 gate FAILED at 5/10 concepts. Round 2 with class+IoU matching: fake IoU-0 pairs gone, unmatched rate and flips pass gate2, but matched min mask IoU (0.972-0.974 < 0.99) and matched max score diff (0.0117-0.0195 > 0.01) still fail at 5/10 \u2014 gate2 FAILED, default stays off. Speedup reconfirmed and extended: 0.97x at 2 (round 1), 1.085x at 3, 1.187x at 4, 1.26x at 5, 1.46x at 10. H2 fp32 not measured (SAM 3 hardcoded bf16 blocks it); H3 localises amplification to dot-product scoring. 20-concept projection ~880 ms/frame is 12.8% ABOVE 10-concept serial 780 ms (round-1 report had the comparison sign wrong): double the concepts for +12.8% time, projection not measurement. Round 3 (selective fp32 dot-product scoring, rigid US$ 0.03 cap, spent US$ 0.0258 estimated): verdict \"no\" against the pre-declared criterion \u2014 max per-query diff 0.4889 vs 0.4878 bf16, flips 6/12000; divergence is upstream of scoring. Default stays off. GT quality gate (preliminary, rigid US$ 0.04 cap, spent US$ 0.0306 estimated): PASSED every pre-declared margin on sample50 + dense6; bootstrap precision CI still crosses the margin, so larger independent validation required before enabling by default. Independent 300-image GT validation (rigid US$ 0.10 cap, spent US$ 0.0803 estimated): PASSED every margin, bootstrap CIs inside margins (precision [-0.04,0.09] pp, recall [-0.15,0] pp); dense subset identical TP/FP/FN at 1.31x. Adaptive-by-default prepared, merge/deploy pending Lucas.",
    "review_fix_caveat_2026_12_14": "Gate metrics were rounded before differencing (could approve a 0.5057pp precision drop as -0.500); recorded GT margins were wide (300 imgs: precision +0.01pp, recall -0.05pp) so verdicts are unaffected. Code now keeps full precision until presentation; rigid budget cap enforced by local image prep over HTTPS, preflight refusal, external deadline cancel and in-container watchdog at worst-case rate incl. 16 GiB memory limit; COCO annotations/images fetch over HTTPS only."
+  },
+  "discover_caption_fp16_batch8": {
+   "code": "feat/captioner-fp16-batch8 (this PR); flag SPYGLASS_CAPTION_BATCH, default off",
+   "environment": {
+    "gpu": "Tesla T4 (sm75)",
+    "provider": "kaggle",
+    "model": "SAMTok-v2-2B",
+    "torch": "2.11.0+cu130",
+    "transformers": "5.20.2"
+   },
+   "measured": "2026-12-15",
+   "metrics": {
+    "fp16_batch8_20_seconds": 66.4,
+    "fp16_batch8_seconds_per_frame": 3.32,
+    "bf16_batch1_20_seconds": 748.6,
+    "speedup_fp16_batch8_vs_fp16_batch1": 5.25,
+    "vram_peak_gb_fp16_batch8": 3.9,
+    "equivalence_fp16_batch8_vs_bf16_batch1": {
+     "concept_recall": 0.713,
+     "concept_precision": 0.727,
+     "rare_recall": 0.703,
+     "empty": 0,
+     "max_dup8": 0.024,
+     "token_ratio": 0.976,
+     "predeclared_gate": "recall>=0.85 and precision>=0.85",
+     "gate_passed": false,
+     "head_noun_agreement_exploratory": {
+      "recall": 0.83,
+      "precision": 0.826
+     },
+     "aggregate_union_exploratory": {
+      "recall": 0.774,
+      "precision": 0.774
+     }
+    }
+   },
+   "source": "results/2026-12-15-captioner-fp16-batch8.json",
+   "workload": "20 street-traffic frames (Wikimedia Street_traffic, fps=20/35, scale=1280, thumbnail 1024), 512 max tokens, greedy; plus 8 frames resized to heterogeneous sizes (256-1024 px wide) for padding validation",
+   "caveats": "Equivalence between configurations (exact <p> phrases), not discovery quality against ground truth. fp16 captions name similar objects in different words; the pre-declared exact-phrase gate failed, so the batched fp16 path ships opt-in (default off) pending acceptance of the tradeoff or a quality measure against ground truth. Kaggle T4 timing; production Modal job latency not yet measured (post-merge smoke). No projection of total job time is claimed."
+  },
+  "discover_caption_product_quality": {
+   "caveats": "COCO category ruler: top-10 concepts such as shirt/helmet/pants are real dataset classes but not COCO categories, so top-10 GT recall/precision are low for both arms; the comparison is non-inferiority, not absolute quality. Exact-phrase fp16-vs-bf16 gate remains failed on record (0.713/0.727 vs 0.85). Kaggle T4; production Modal smoke still required before default-on. Kernel wall 945.6 s internal after ~10 min queue.",
+   "code": "feat/captioner-fp16-batch8; flag SPYGLASS_CAPTION_BATCH, default off in code",
+   "environment": {
+    "gpu": "Tesla T4 (sm75)",
+    "model": "SAMTok-v2-2B + GLiNER 2.5 Small",
+    "provider": "kaggle",
+    "torch": "2.11.0+cu130",
+    "transformers": "5.20.2"
+   },
+   "measured": "2026-12-15",
+   "metrics": {
+    "coco_caption_seconds": {
+     "bf16_batch1": 641.3,
+     "fp16_batch8": 111.6,
+     "speedup": 5.75
+    },
+    "coco_gt_all_concepts": {
+     "bf16_batch1": {
+      "concepts": 182,
+      "precision": 0.214,
+      "rare_recall": 0.65,
+      "recall": 0.775
+     },
+     "fp16_batch8": {
+      "concepts": 161,
+      "precision": 0.217,
+      "rare_recall": 0.65,
+      "recall": 0.725
+     }
+    },
+    "coco_gt_top10": {
+     "bf16_batch1": {
+      "covered": [
+       "person",
+       "sink",
+       "chair"
+      ],
+      "precision": 0.3,
+      "recall": 0.075
+     },
+     "fp16_batch8": {
+      "covered": [
+       "person",
+       "sink"
+      ],
+      "precision": 0.2,
+      "recall": 0.05
+     }
+    },
+    "modal_t4_caption_cost_usd_estimate": {
+     "bf16_batch1": 0.0962,
+     "fp16_batch8": 0.0167,
+     "rate": "US$0.000150/s rate card 2026-12-12"
+    },
+    "predeclared_pass": {
+     "all_concepts_recall_noninferiority_0.10": true,
+     "precision_noninferiority_0.10": true,
+     "rare_recall_noninferiority_0.15": true,
+     "speedup_ge_3x": true,
+     "top10_recall_noninferiority_0.10": true
+    },
+    "street_pipeline": {
+     "concept_overlap_precision": 0.859,
+     "concept_overlap_recall": 0.849,
+     "concepts": {
+      "bf16_batch1": 86,
+      "fp16_batch8": 85
+     },
+     "top10_overlap": 8
+    }
+   },
+   "source": "Kaggle kernel guzzbr/spyglass-captioner-product v1 (private); raw results sha256 d048d110de0cc1001ddcab27a5f03962cb1f120304490a22a89764f5a544bc6a verified against kernel log; protocol captioner-product-protocol-2026-12-15.md",
+   "workload": "Full discovery pipeline (caption -> GLiNER spans -> aggregate_span_discoveries -> CLI auto top-10). Stage A: saved raw phrases, same 20 street frames. Stage B: COCO val2017 seed 20261215, 20 images >=3 categories, 40 GT categories, 20 rare (1 image). Concept->COCO mapping fixed in protocol before results."
   }
  },
- "updated": "2026-12-14"
+ "updated": "2026-12-15"
 }

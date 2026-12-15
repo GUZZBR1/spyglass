@@ -9,6 +9,8 @@ Smoke test (costs about a cent):
     modal run discover_app.py --url https://s3.amazonaws.com/images.cocodataset.org/val2017/000000039769.jpg
 """
 
+import os
+
 import modal
 
 image = (
@@ -17,7 +19,12 @@ image = (
     .pip_install("torch==2.10.0", "torchvision==0.25.0", "transformers>=5.6",
                  "accelerate", "pillow", "numpy", "gliner2[local]", "fastapi[standard]==0.119.0",
                  "opencv-python-headless==4.11.0.86")  # same pin as requirements.txt; runner imports must not need it, belt and braces
-    .env({"HF_HOME": "/weights"})
+    # Captioner batching flag is baked at deploy time from the
+    # deployer's environment; unset keeps the legacy bf16 sequential
+    # path (fp16 equivalence gate failed, see spyglass_engine.discover).
+    .env({"HF_HOME": "/weights",
+          "SPYGLASS_CAPTION_BATCH": os.environ.get("SPYGLASS_CAPTION_BATCH", ""),
+          "SPYGLASS_CAPTION_DTYPE": os.environ.get("SPYGLASS_CAPTION_DTYPE", "")})
     .add_local_python_source("spyglass_engine")
 )
 weights = modal.Volume.from_name("spyglass-weights", create_if_missing=True)
@@ -45,6 +52,11 @@ class Discover:
             job,
             caption=lambda image: self.discoverer.caption(image)["phrases"],
             extract=self.extractor.spans,
+            # Batched captioning only when opted in at deploy time
+            # (SPYGLASS_CAPTION_BATCH=1); default is the legacy path.
+            caption_batch=(self.discoverer.caption_batch
+                           if self.discoverer.batch_size > 1 else None),
+            batch_size=self.discoverer.batch_size,
         )
 
     @modal.method()

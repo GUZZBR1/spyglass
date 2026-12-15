@@ -161,6 +161,11 @@ jobs:
         env:
           MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
           MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          # Controlled activation (Lucas, 2026-12-15): fp16 batch-8
+          # captioning on in production while the code default stays
+          # OFF. Set here so automatic deploys cannot silently bake
+          # the flag off again; rollback = set to "0" and redeploy.
+          SPYGLASS_CAPTION_BATCH: "1"
       - name: Record deployment result
         if: always() && steps.record.outputs.id
         env:
