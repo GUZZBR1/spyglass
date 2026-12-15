@@ -272,9 +272,13 @@ async function saveProgress(env: Env, job: Job, next: Progress) {
  * and start an annotate job from the discovery_id alone — no re-upload.
  * An abandoned discovery needs no cleanup state: its flat fee was already
  * settled at completion (standalone price; refunded only when an included
- * discovery is followed by a linked annotate), no reservation is held
- * indefinitely, and the 24-hour retention purge releases the stored inputs
- * and the one-annotate link together.
+ * discovery is followed by a linked annotate), and no reservation is held
+ * indefinitely. Two clocks, kept separate: authorisation to START a new
+ * annotate from a discovery expires 24 hours after the discovery was
+ * created, but the physical inputs live while an annotate authorised in
+ * time is uploading/queued/processing, and are purged only after it ends
+ * plus the retention window. The sweep must never delete inputs out from
+ * under a live linked annotate.
  */
 type Candidate = { name: string; aliases: string[]; categories: Record<string, number>;
   frames_seen: number; example_phrases: string[]; verified: boolean | null; warnings: string[] };
@@ -340,9 +344,14 @@ const suggestedNames = (list: Candidate[]) => list
     || categoryTotal(b) - categoryTotal(a)
     || a.name.localeCompare(b.name))
   .slice(0, LIMITS.concepts).map((c) => c.name);
-/** Experimental sanity ranking B: same eligible set, but warned names sink
- *  below clean ones before frequency counts. It is published alongside
- *  `suggested` for comparison and does NOT replace the current ranking. */
+/** Experimental suggestion: a warnings-first heuristic INSPIRED BY the
+ *  offline sanity ranking B (2026-12-15 experiment), not a reproduction of
+ *  it. B scored frames_seen x2 + verified with penalties (digit, fragment,
+ *  meta/stuff, short-list parts, contained synonyms, category conflict
+ *  >2); this instead sinks every warned name below every clean one before
+ *  frequency counts, and has no category-conflict term. It did not pass
+ *  the experiment's pre-declared bar on its own. Published alongside
+ *  `suggested` for comparison; it does NOT replace the current ranking. */
 const experimentalNames = (list: Candidate[]) => list
   .filter((c) => c.verified !== false)
   .sort((a, b) => a.warnings.length - b.warnings.length
@@ -352,7 +361,8 @@ const experimentalNames = (list: Candidate[]) => list
     || a.name.localeCompare(b.name))
   .slice(0, LIMITS.concepts).map((c) => c.name);
 
-const view = (job: Job) => {
+const ACTIVE_LINK = "('uploading','queued','processing','completed')";
+async function view(env: Env, job: Job) {
   const config = JSON.parse(job.config) as Config;
   const report = job.report ? JSON.parse(job.report) : null;
   const discovery = config.kind === "discover" ? candidates(report) : null;
@@ -367,19 +377,36 @@ const view = (job: Job) => {
     config, report,
     ...(job.progress ? { progress: JSON.parse(job.progress) as Progress } : {}),
     created_at: job.created_at, updated_at: job.updated_at,
-    ...(discovery ? {
-      discovery_id: job.id,
-      // Reusable while its inputs are retained: completed, under 24 hours
-      // old, and not yet scrubbed by the retention purge.
-      reusable: job.state === "completed" && !job.purged_at && job.created_at > now() - RETENTION,
-      expires_at: job.created_at + RETENTION,
-      max_classes: LIMITS.concepts,
-      candidates: discovery,
-      suggested: suggestedNames(discovery),
-      experimental_suggestion: experimentalNames(discovery),
-    } : {}),
+    ...(discovery ? await discoveryState(env, job, discovery) : {}),
   };
-};
+}
+
+/** Real reusability, not just age: a discovery already backing a live or
+ *  completed annotate cannot back another, however young it is. A failed
+ *  or cancelled annotate frees the link for a retry inside the window. */
+async function discoveryState(env: Env, job: Job, discovery: Candidate[]) {
+  const linked = await env.DB.prepare(
+    `SELECT id, state FROM jobs WHERE user_id = ? AND json_extract(config, '$.included_discovery_job') = ? AND state IN ${ACTIVE_LINK} ORDER BY created_at DESC LIMIT 1`)
+    .bind(job.user_id, job.id).first<{ id: string; state: string }>();
+  const reason = job.purged_at ? "purged"
+    : job.state !== "completed" ? "not_completed"
+    : linked ? (linked.state === "completed" ? "linked_annotate_completed" : "linked_annotate_active")
+    : job.created_at <= now() - RETENTION ? "expired" : null;
+  return {
+    discovery_id: job.id,
+    reusable: reason === null,
+    reusable_unavailable_reason: reason,
+    linked_annotate_job_id: linked?.id ?? null,
+    // Authorisation expiry for starting a NEW annotate. Inputs for an
+    // annotate already authorised live until it ends + retention.
+    expires_at: job.created_at + RETENTION,
+    max_classes: LIMITS.concepts,
+    candidates: discovery,
+    suggested: suggestedNames(discovery),
+    experimental_suggestion: experimentalNames(discovery),
+    experimental_suggestion_note: "Warnings-first heuristic inspired by the offline sanity ranking B, not an exact reproduction of it; comparison only, does not replace suggested.",
+  };
+}
 
 async function reconcile(env: Env, job: Job) {
   if (["uploading", "queued", "processing"].includes(job.state) && now() - job.updated_at > (job.state === "queued" ? QUEUE_LIMIT : job.state === "processing" ? PROCESSING_LIMIT : STUCK)) {
@@ -824,9 +851,56 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
       : input);
     if (discovery) config.asset_job = discovery.linked.id;
     const available = await balance(env, me.id);
+    // Budget transparency: final cost, the amount taken upfront, the
+    // balance temporarily required, and any conditional refund are four
+    // different numbers in the discover-then-annotate flow (annotate
+    // US$0.10 after included discovery: US$0.25 upfront, US$0.35 balance
+    // temporarily required across both legs, US$0.25 refunded when the
+    // linked annotate settles, US$0.10 final). max_cost_micro stays the
+    // upfront maximum for THIS job, which is what --max-cost caps.
+    // The classic link (files re-uploaded, --objects auto) prices the same
+    // refund as the discovery_id path.
+    const linkedJob = discovery?.linked ?? (config.included_discovery_job
+      ? await env.DB.prepare("SELECT * FROM jobs WHERE id = ? AND user_id = ?")
+          .bind(config.included_discovery_job, me.id).first<Job>() : null);
+    const linkedIncluded = discovery ? discovery.linkedConfig.included === true
+      : linkedJob && !linkedJob.purged_at
+        ? (JSON.parse(linkedJob.config) as Config).included === true : false;
+    const refundMicro = linkedJob && linkedIncluded
+      && !await env.DB.prepare("SELECT 1 AS x FROM ledger WHERE ref = ? AND kind = 'adjustment'")
+        .bind(`discovery-refund:${linkedJob.id}`).first()
+      ? (linkedJob.used ?? 0) : 0;
+    const standaloneFee = linkedJob && !linkedIncluded ? (linkedJob.used ?? 0) : 0;
+    const budget = config.kind === "discover"
+      ? { upfront_micro: costMicro, upfront_usd: usd(costMicro),
+          conditional_refund_micro: config.included ? costMicro : 0,
+          conditional_refund_usd: usd(config.included ? costMicro : 0),
+          refund_condition: config.included
+            ? "Refunded when a linked annotate job settles (completes, fails, or is cancelled after starting) within the 24-hour authorisation window; not refunded if never annotated or cancelled while uploading. An empty discovery settles at $0."
+            : "Standalone discovery: no refund.",
+          final_cost_micro: config.included ? null : costMicro,
+          final_cost_if_annotated_micro: config.included ? 0 : costMicro,
+          final_cost_if_abandoned_micro: costMicro,
+          temporarily_required_balance_micro: costMicro,
+          temporarily_required_balance_usd: usd(costMicro),
+          note: "Annotating afterwards reserves its own cost before this refund lands, so the full flow temporarily requires this upfront amount plus the annotate estimate; estimate the annotate leg (same input, --objects auto) before starting." }
+      : { upfront_micro: costMicro, upfront_usd: usd(costMicro),
+          conditional_refund_micro: refundMicro, conditional_refund_usd: usd(refundMicro),
+          refund_condition: refundMicro
+            ? "The included discovery fee already paid is refunded when this annotate job settles (completes, fails, or is cancelled after starting); not if cancelled while uploading."
+            : "No discovery refund on this job.",
+          // Whole-flow final cost: with the refund, the discovery fee
+          // cancels and only this annotate leg stands. Without one, a
+          // standalone discovery fee already paid stands on top.
+          final_cost_micro: costMicro + standaloneFee,
+          final_cost_usd: usd(costMicro + standaloneFee),
+          temporarily_required_balance_micro: costMicro,
+          temporarily_required_balance_usd: usd(costMicro),
+          total_temporarily_required_balance_micro: costMicro + refundMicro,
+          total_temporarily_required_balance_usd: usd(costMicro + refundMicro) };
     return Response.json({ max_cost_micro: costMicro, max_cost_usd: usd(costMicro),
       balance_micro: available, balance_usd: usd(available), affordable: available >= costMicro,
-      pricing: PRICING, breakdown, config,
+      pricing: PRICING, breakdown, config, budget,
       ...(discovery ? { discovery_id: discovery.linked.id,
         discovery_included: discovery.linkedConfig.included === true } : {}) });
   }
@@ -836,7 +910,7 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     const job = await ownJob(env, me.id, match[1]);
     if (job.purged_at || (JSON.parse(job.config) as Config).kind !== "discover")
       throw new Fail(404, "not_found", "No such discovery.");
-    return Response.json(view(job));
+    return Response.json(await view(env, job));
   }
 
   if (path === "/v1/jobs" && method === "POST") {
@@ -847,7 +921,7 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     if (!key || key.length > 100) throw new Fail(400, "missing_key", "Send an Idempotency-Key header.");
     const resumeSequence = request.headers.get("x-spyglass-resume-sequence") === "1";
     const existing = await attemptJob(env, me.id, key, resumeSequence);
-    if (existing) return Response.json(view(await reconcile(env, existing)));
+    if (existing) return Response.json(await view(env, await reconcile(env, existing)));
     // Agent-guided path: discovery_id without files reuses the discovery's
     // stored inputs. The config carries both included_discovery_job (the
     // one-live-or-completed-annotate link, enforced atomically below) and
@@ -914,27 +988,39 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
        AND ${spentSince("?5")} + ?14 <= ?6 AND ${spentSince("?7")} + ?14 <= ?8
        AND ${spentGlobalSince("?5")} + ?14 <= ?17 AND ${spentGlobalSince("?7")} + ?14 <= ?18
        AND (SELECT COUNT(*) FROM ledger r WHERE r.user_id = ?1 AND r.kind = 'reservation' AND NOT EXISTS (SELECT 1 FROM ledger c WHERE c.ref = r.ref AND c.kind = 'capture')) < ?9
-       AND NOT ${laterAttempt("?1", "?10", "?11")} AND NOT ${linkTaken("?1", "?15", "?16")} ${includedToday}`)
-      .bind(me.id, costMicro, jobId, at, at - 86400, Number(env.DAILY_UNIT_CAP), at - 30 * 86400, Number(env.MONTHLY_UNIT_CAP), LIMITS.activeJobs, seq.base, seq.attempt, at - 86400, includedDiscoverPerDay(env), units, linkId, refundRef, Number(env.GLOBAL_DAILY_UNIT_CAP ?? 50000), Number(env.GLOBAL_MONTHLY_UNIT_CAP ?? 500000));
+       AND NOT ${laterAttempt("?1", "?10", "?11")} AND NOT ${linkTaken("?1", "?15", "?16")}
+       AND (?15 IS NULL OR EXISTS (SELECT 1 FROM jobs d WHERE d.id = ?15 AND d.user_id = ?1 AND d.state = 'completed' AND d.purged_at IS NULL AND d.created_at > ?19 AND json_extract(d.config, '$.kind') = 'discover')) ${includedToday}`)
+      .bind(me.id, costMicro, jobId, at, at - 86400, Number(env.DAILY_UNIT_CAP), at - 30 * 86400, Number(env.MONTHLY_UNIT_CAP), LIMITS.activeJobs, seq.base, seq.attempt, at - 86400, includedDiscoverPerDay(env), units, linkId, refundRef, Number(env.GLOBAL_DAILY_UNIT_CAP ?? 50000), Number(env.GLOBAL_MONTHLY_UNIT_CAP ?? 500000), at - RETENTION);
     // Both or neither: a batch is one transaction. A repeated key fails the insert and rolls the reservation back.
+    // A discovery-linked annotate is only inserted while the discovery is
+    // still inside its 24-hour authorisation window and unscrubbed, in the
+    // same statement: the retention sweep claims a discovery by scrubbing
+    // it (only when no live asset-linked annotate exists), so exactly one
+    // of {annotate created, discovery purged} can win the race at expiry.
+    const linkGuard = linkId
+      ? ` AND EXISTS (SELECT 1 FROM jobs d WHERE d.id = ?10 AND d.user_id = ?2 AND d.state = 'completed' AND d.purged_at IS NULL AND d.created_at > ?11 AND json_extract(d.config, '$.kind') = 'discover')`
+      : "";
     const insert = env.DB.prepare(
-      `INSERT INTO jobs (id, user_id, request_key, state, config, files, reserved, created_at, updated_at, unit) SELECT ?1, ?2, ?3, 'uploading', ?4, ?5, ?6, ?7, ?7, 'micro_usd' WHERE EXISTS (SELECT 1 FROM ledger WHERE ref = ?1 AND kind = 'reservation') AND NOT ${laterAttempt("?2", "?8", "?9")}`)
-      .bind(jobId, me.id, key, JSON.stringify(config), JSON.stringify(files), costMicro, at, seq.base, seq.attempt);
+      `INSERT INTO jobs (id, user_id, request_key, state, config, files, reserved, created_at, updated_at, unit) SELECT ?1, ?2, ?3, 'uploading', ?4, ?5, ?6, ?7, ?7, 'micro_usd' WHERE EXISTS (SELECT 1 FROM ledger WHERE ref = ?1 AND kind = 'reservation') AND NOT ${laterAttempt("?2", "?8", "?9")}${linkGuard}`)
+      .bind(jobId, me.id, key, JSON.stringify(config), JSON.stringify(files), costMicro, at, seq.base, seq.attempt, ...(linkId ? [linkId, at - RETENTION] : []));
     let reserved: D1Result;
     try {
       [reserved] = await env.DB.batch([reserve, insert]);
     } catch (error) {
       const winner = await attemptJob(env, me.id, key, resumeSequence);
       if (!winner) throw error;
-      return Response.json(view(winner));
+      return Response.json(await view(env, winner));
     }
     if (!reserved.meta.changes) {
       // A later attempt appeared between the check above and the reservation:
       // resume it instead of charging again.
       const later = await attemptJob(env, me.id, key, resumeSequence);
-      if (later) return Response.json(view(await reconcile(env, later)));
+      if (later) return Response.json(await view(env, await reconcile(env, later)));
       if (linkId && await env.DB.prepare(`SELECT 1 AS x WHERE ${linkTaken("?1", "?2", "?3")}`).bind(me.id, linkId, refundRef).first())
         throw new Fail(409, "discovery_link_used", "That discovery is already linked to another annotate job.");
+      if (linkId && !await env.DB.prepare("SELECT 1 AS x FROM jobs WHERE id = ? AND user_id = ? AND state = 'completed' AND purged_at IS NULL AND created_at > ?")
+          .bind(linkId, me.id, now() - RETENTION).first())
+        throw new Fail(400, "bad_discovery_link", "That discovery expired before the annotate job was accepted. Run discovery again.");
       if ((await balance(env, me.id)) < costMicro) throw new Fail(402, "insufficient_balance", `Needs ${dollarsCeil(costMicro)}; balance is ${dollarsFloor(await balance(env, me.id))}.`);
       // The atomic reservation above does not say which limit refused it.
       // Re-read each limit predicate once, after the fact, to name the cause
@@ -991,7 +1077,7 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
         reasons.length ? messages[reasons[0]] : "Too many active jobs, or the service budget is used up for now.",
         reasons.length ? { reason: reasons[0], reasons: [...reasons] } : {});
     }
-    return Response.json(view((await ownJob(env, me.id, jobId))), { status: 201 });
+    return Response.json(await view(env, await ownJob(env, me.id, jobId)), { status: 201 });
   }
   if (path === "/v1/jobs" && method === "GET") {
     // Idempotency lookup without creating: the CLI checks whether a discovery
@@ -1002,13 +1088,13 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
       // Same opt-in sequence resolution as job creation, so a purged early
       // attempt does not hide the paid later attempt this lookup exists to find.
       const row = await attemptJob(env, me.id, requestKey, request.headers.get("x-spyglass-resume-sequence") === "1");
-      return Response.json({ job: row ? view(await reconcile(env, row)) : null });
+      return Response.json({ job: row ? await view(env, await reconcile(env, row)) : null });
     }
     const activeOnly = url.searchParams.get("active") === "1";
     const rows = await env.DB.prepare(activeOnly
       ? "SELECT * FROM jobs WHERE user_id = ? AND purged_at IS NULL AND state IN ('uploading', 'queued', 'processing') ORDER BY created_at DESC LIMIT 100"
       : "SELECT * FROM jobs WHERE user_id = ? AND purged_at IS NULL ORDER BY created_at DESC LIMIT 20").bind(me.id).all<Job>();
-    const jobs = await Promise.all(rows.results.map(async (j) => view(await reconcile(env, j))));
+    const jobs = await Promise.all(rows.results.map(async (j) => view(env, await reconcile(env, j))));
     return Response.json({ jobs: activeOnly ? jobs.filter((j) => ["uploading", "queued", "processing"].includes(j.state)) : jobs });
   }
 
@@ -1023,7 +1109,7 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
       if (action === "result" && method === "GET") throw new Fail(410, "expired", "Results are deleted 24 hours after completion.");
       throw new Fail(404, "not_found", "No such job.");
     }
-    if (!action && method === "GET") return Response.json(view(job));
+    if (!action && method === "GET") return Response.json(await view(env, job));
     if (action === "files") {
       const spec = (JSON.parse(job.files) as FileSpec[]).find((f) => f.name === name);
       if (job.state !== "uploading" || !spec) throw new Fail(409, "not_expected", "This job is not waiting for that file.");
@@ -1078,7 +1164,7 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
       }
     }
     if (action === "start" && method === "POST") {
-      if (job.state !== "uploading") return Response.json(view(job));
+      if (job.state !== "uploading") return Response.json(await view(env, job));
       const files = JSON.parse(job.files) as FileSpec[];
       // A discovery_id annotate uploaded nothing: verify the retained
       // discovery inputs it will read, under the asset_job prefix.
@@ -1099,7 +1185,7 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
         }).catch(() => null);
         if (!response?.ok) await finish(env, job, "failed", 0, { error: "Could not reach the processing service. Nothing was charged." });
       }
-      return Response.json(view(await ownJob(env, me.id, jobId)));
+      return Response.json(await view(env, await ownJob(env, me.id, jobId)));
     }
     if (action === "cancel" && method === "POST") {
       // The customer buys results, not GPU time: cancelling delivers no
@@ -1108,7 +1194,7 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
       const charged = 0;
       if (!(await finish(env, job, "cancelled", charged))) throw new Fail(409, "not_cancellable", `Job is ${job.state}.`);
       ctx.waitUntil(purge(env, `${jobId}/`));
-      return Response.json(view(await ownJob(env, me.id, jobId)));
+      return Response.json(await view(env, await ownJob(env, me.id, jobId)));
     }
     if (action === "result" && method === "GET") {
       if (job.state !== "completed") throw new Fail(409, "not_ready", `Job is ${job.state}.`);
@@ -1129,6 +1215,14 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     }
     if (!action && method === "DELETE") {
       if (!["completed", "failed", "cancelled"].includes(job.state)) throw new Fail(409, "still_running", "Cancel it first.");
+      // A discovery's inputs are a live annotate's inputs while that
+      // annotate is uploading/queued/processing: deleting them here would
+      // strand a job the user already authorised and paid to reserve.
+      const liveLink = await env.DB.prepare(
+        "SELECT id FROM jobs WHERE user_id = ? AND json_extract(config, '$.asset_job') = ? AND state IN ('uploading','queued','processing') LIMIT 1")
+        .bind(me.id, jobId).first<{ id: string }>();
+      if (liveLink) throw new Fail(409, "still_running",
+        `Discovery inputs are in use by annotate job ${liveLink.id}. Wait for it to finish, or cancel it first.`);
       await purge(env, `${jobId}/`);
       return Response.json({ ok: true });
     }
@@ -1164,12 +1258,45 @@ export default {
     // The job row itself is scrubbed into an idempotency tombstone, not deleted:
     // while a later attempt in its sequence may still hold paid results, the
     // original key must keep answering with its terminal state (see attemptJob).
-    const old = await env.DB.prepare("SELECT id FROM jobs WHERE state IN ('completed','failed','cancelled') AND purged_at IS NULL AND updated_at < ? ORDER BY updated_at LIMIT 100")
-      .bind(now() - RETENTION).all<{ id: string }>();
+    // Physical expiry is separate from authorisation expiry: a discovery's
+    // inputs must survive while an annotate authorised inside the 24-hour
+    // window is uploading/queued/processing, and for one retention window
+    // after that annotate ends. Only asset-linked annotates read these
+    // inputs; a classic linked annotate uploaded its own copy.
+    const assetInUse = (id: string, cutoff: string) =>
+      `EXISTS (SELECT 1 FROM jobs a WHERE json_extract(a.config, '$.asset_job') = ${id}
+         AND (a.state IN ('uploading','queued','processing') OR a.updated_at >= ${cutoff}))`;
+    const cutoff = now() - RETENTION;
+    const old = await env.DB.prepare(
+      `SELECT id FROM jobs WHERE state IN ('completed','failed','cancelled') AND purged_at IS NULL AND updated_at < ?
+       AND NOT ${assetInUse("jobs.id", "?")} ORDER BY updated_at LIMIT 100`)
+      .bind(cutoff, cutoff).all<{ id: string }>();
     for (const job of old.results) {
+      // Claim first, atomically: scrubbing to a purge-pending tombstone is
+      // what an annotate creation racing this sweep loses against (its
+      // reservation guard requires an unscrubbed discovery), and the
+      // NOT EXISTS re-check is what the sweep loses against when the
+      // annotate was created first. Files are deleted only after the
+      // claim; a failed delete leaves purge_pending set for the next tick.
+      const claim = await env.DB.prepare(
+        `UPDATE jobs SET config = '{"purge_pending":true}', files = '[]', report = NULL, progress = NULL, callback_hash = NULL, purged_at = ?
+         WHERE id = ? AND state IN ('completed','failed','cancelled') AND purged_at IS NULL AND updated_at < ?
+         AND NOT ${assetInUse("jobs.id", "?")}`)
+        .bind(now(), job.id, cutoff, cutoff).run();
+      if (!claim.meta.changes) continue;
       await purge(env, `${job.id}/`);
-      await env.DB.prepare("UPDATE jobs SET config = '{}', files = '[]', report = NULL, progress = NULL, callback_hash = NULL, purged_at = ? WHERE id = ? AND state IN ('completed','failed','cancelled') AND purged_at IS NULL AND updated_at < ?")
-        .bind(now(), job.id, now() - RETENTION).run();
+      await env.DB.prepare("UPDATE jobs SET config = '{}' WHERE id = ? AND config = '{\"purge_pending\":true}'")
+        .bind(job.id).run();
+    }
+    // Retry file deletion for tombstones claimed by an earlier tick whose
+    // purge did not finish. Deleting an empty prefix is a no-op.
+    const pending = await env.DB.prepare(
+      "SELECT id FROM jobs WHERE purged_at IS NOT NULL AND config = '{\"purge_pending\":true}' ORDER BY purged_at LIMIT 100")
+      .all<{ id: string }>();
+    for (const job of pending.results) {
+      await purge(env, `${job.id}/`);
+      await env.DB.prepare("UPDATE jobs SET config = '{}' WHERE id = ? AND config = '{\"purge_pending\":true}'")
+        .bind(job.id).run();
     }
     // A tombstone is deleted once it has outlived another retention window
     // and no later attempt in its sequence remains; a chain of tombstones

@@ -62,8 +62,9 @@ returns the most dollars the job can cost (video $0.10/min at 1 FPS, images $2 p
 you pay only for processed frames). After a discovery, `spyglass estimate --discovery-id <job>
 --objects "a,b" --json` prices the agent-guided annotate leg with no input. With `--objects auto` it returns `max_cost_usd`, the amount to
 authorize for the whole run, and `net_max_cost_usd`, the net maximum with
-discovery included. Present the net cost and maximum authorized; use
-`max_cost_usd` as the cap. Do not explain internal reservation mechanics. Run it before talking about cost, so the number you
+discovery included. Present the final cost, the upfront amount and the temporarily required balance from the
+estimate `budget` fields — they differ whenever a discovery refund is in play (see the
+agent-guided flow). Use `max_cost_usd` as the cap for that command. Run it before talking about cost, so the number you
 present is real. Whatever sampling you choose here — `--frames`, and `--interval` or `--dedup`
 when you use them, and the `--format` — repeat exactly in the annotate command; the CLI
 defaults differ per run, and an estimate without the format does not validate it.
@@ -85,10 +86,26 @@ discovery, choose the classes, and annotate, all inside the approved cap.
 
 `spyglass discover <input> --max-cost 0.25 --json`
 
-Discovery is included by default: the flat $0.25 is settled when discovery completes and
-refunded when the linked annotate job completes, so the net discovery cost of a finished
-dataset is $0. An abandoned discovery (never annotated) still pays the $0.25.
-`--standalone` opts out of the refund. The output carries:
+Discovery is included by default: the flat $0.25 is taken upfront, settled when discovery
+completes, and refunded when the linked annotate job settles, so the final discovery cost
+of a finished dataset is $0. An abandoned discovery (never annotated) still pays the
+$0.25. `--standalone` opts out of the refund.
+
+Four numbers, kept separate everywhere (estimate `budget` fields): the **final cost**, the
+**upfront amount** taken from balance, the **balance temporarily required**, and the
+**conditional refund**. Example: annotation priced at $0.10 after included discovery —
+discovery takes $0.25 upfront, annotation reserves $0.10 before the refund lands, so $0.35
+of balance is temporarily required, then $0.25 is refunded when the linked annotate settles
+(completes, fails, or is cancelled after starting; not if cancelled while uploading, and
+not if discovery is abandoned) and the final cost is $0.10. `--max-cost` caps the upfront
+amount one command may take: `discover --max-cost 0.25` authorises that upfront fee, and
+`annotate --discovery-id ... --max-cost <cap>` caps the annotate leg with the refund on
+top. Before starting the flow, estimate it whole (`estimate <input> --objects auto` prices
+both legs even if you then choose classes yourself) and do not start if the temporarily
+required total exceeds what the user authorised having taken from balance, even when the
+final cost is lower.
+
+The output carries:
 
 - `discovery_id` — pass it to annotate; the media is reused, nothing uploads again.
 - `candidates[]` — every concept found, with `aliases`, `categories`, `frames_seen`,
@@ -99,11 +116,16 @@ dataset is $0. An abandoned discovery (never annotated) still pays the $0.25.
 - `suggested[]` — the current frequency ranking's top 10 (the same selection
   `--objects auto` makes). Start from it, then apply the objective: drop parts, stuff and
   irrelevant names, prefer the classes the project actually needs.
-- `experimental_suggestion[]` — an experimental sanity ranking that sinks warned names
-  below clean ones. It is published for comparison only and does not replace `suggested`;
-  treat it as a second opinion, not the default.
-- `reusable` and `expires_at` — the discovery and its media are kept for 24 hours. After
-  that, annotate from it fails and discovery must run (and be paid) again.
+- `experimental_suggestion[]` — a warnings-first heuristic inspired by an offline sanity
+  ranking, not an exact reproduction of it (`experimental_suggestion_note` says so). It is
+  published for comparison only and does not replace `suggested`; treat it as a second
+  opinion, not the default.
+- `reusable`, `reusable_unavailable_reason` and `linked_annotate_job_id` — whether this
+  discovery can still back an annotate, and if not, why (`linked_annotate_active`,
+  `linked_annotate_completed`, `expired`, `not_completed`) and which annotate holds it.
+- `expires_at` — authorisation to start a new annotate from this discovery ends 24 hours
+  after creation; after that, discovery must run (and be paid) again. An annotate started
+  in time keeps its inputs until it finishes plus retention, even past `expires_at`.
 
 You may add concepts discovery did not find — the objective or project may name a class the
 sampled frames missed. `--objects` is your final list of at most 10, discovered or not.

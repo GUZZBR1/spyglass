@@ -990,6 +990,8 @@ test("agent-guided: other accounts, unknown and expired discoveries are rejected
   sql(`UPDATE jobs SET created_at = ${old} WHERE id = '${discovery}'`);
   const view = (await call(`/v1/discoveries/${discovery}`, { token: a.token })).data;
   assert.equal(view.reusable, false, "past 24 hours it is no longer reusable");
+  assert.equal(view.reusable_unavailable_reason, "expired");
+  assert.equal(view.linked_annotate_job_id, null);
   assert.equal(view.expires_at, old + 86_400);
   assert.equal((await annotateFrom(a.token, "expired-ann", discovery)).status, 400);
   assert.equal((await call("/v1/estimates", { method: "POST", token: a.token,
@@ -1031,7 +1033,9 @@ test("discover view carries candidates, warnings, suggested and experimental ran
   // Current ranking: frames_seen, verified, category total, name; verified-absent excluded.
   assert.deepEqual(view.suggested,
     ["background", "office chair", "windshield", "bus", "chair", "route 66 sign"]);
-  // Experimental sanity ranking B: warned names sink below clean ones.
+  // Experimental suggestion: warnings-first heuristic inspired by, not a
+  // reproduction of, offline ranking B (frames x2 + verified, penalties).
+  assert.match(view.experimental_suggestion_note, /not an exact reproduction/);
   assert.deepEqual(view.experimental_suggestion,
     ["bus", "chair", "background", "office chair", "windshield", "route 66 sign"]);
   const recovered = await call(`/v1/discoveries/${discovery}`, { token });
@@ -1041,4 +1045,90 @@ test("discover view carries candidates, warnings, suggested and experimental ran
   assert.equal((await call(`/v1/discoveries/${annotate.id}`, { token })).status, 404,
     "the alias only serves discover jobs");
   await cancel(token, annotate.id);
+});
+
+test("retention sweep never deletes discovery inputs under a live linked annotate", async () => {
+  const { token } = await account("retention-race", 10_000);
+  const discovery = await guidedDiscovery(token, "retention-disc");
+  const nowSec = Math.floor(Date.now() / 1000);
+  // Annotate authorised at 23h50, inside the window.
+  sql(`UPDATE jobs SET created_at = ${nowSec - 23 * 3600 - 50 * 60}, updated_at = ${nowSec - 23 * 3600 - 50 * 60} WHERE id = '${discovery}'`);
+  const { data: annotate, status } = await annotateFrom(token, "retention-ann", discovery);
+  assert.equal(status, 201, JSON.stringify(annotate));
+  // Authorisation expiry passes while the annotate is still uploading;
+  // the sweep must keep the physical inputs it will read.
+  const old = nowSec - 90_000;
+  sql(`UPDATE jobs SET created_at = ${old}, updated_at = ${old} WHERE id = '${discovery}'`);
+  assert.equal((await fetch(`${API}/cdn-cgi/local/scheduled`)).status, 200);
+  const view = (await call(`/v1/discoveries/${discovery}`, { token })).data;
+  assert.equal(view.reusable, false);
+  assert.equal(view.reusable_unavailable_reason, "linked_annotate_active");
+  assert.equal(view.linked_annotate_job_id, annotate.id);
+  assert.equal((await call(`/v1/jobs/${discovery}`, { method: "DELETE", token })).status, 409,
+    "manual delete cannot strand the live annotate either");
+  assert.equal((await annotateFrom(token, "retention-ann-2", discovery)).status, 400,
+    "no NEW annotate after authorisation expiry");
+  assert.equal((await start(token, annotate.id)).data.state, "queued", "inputs survived the sweep");
+  const secret = lastJob.secret;
+  assert.equal((await call(`/internal/jobs/${annotate.id}/inputs/a.jpg`, { token: secret })).data, "abc");
+  await call(`/internal/jobs/${annotate.id}/done`, { method: "POST", token: secret, json: { report: { images: 1 } } });
+  // Finished, but retention after finishing has not elapsed: still kept.
+  assert.equal((await fetch(`${API}/cdn-cgi/local/scheduled`)).status, 200);
+  const doneView = (await call(`/v1/discoveries/${discovery}`, { token })).data;
+  assert.equal(doneView.reusable, false);
+  assert.equal(doneView.reusable_unavailable_reason, "linked_annotate_completed");
+  assert.equal(doneView.linked_annotate_job_id, annotate.id);
+  // After the annotate ends plus retention, the sweep may purge.
+  sql(`UPDATE jobs SET updated_at = ${old} WHERE id = '${annotate.id}'`);
+  assert.equal((await fetch(`${API}/cdn-cgi/local/scheduled`)).status, 200);
+  assert.equal((await call(`/v1/jobs/${discovery}`, { token })).status, 404, "purged after finish + retention");
+});
+
+test("reusable reflects the linked annotate, and a cancelled annotate frees it", async () => {
+  const { token } = await account("reusable-state", 10_000);
+  const discovery = await guidedDiscovery(token, "state-disc");
+  let view = (await call(`/v1/discoveries/${discovery}`, { token })).data;
+  assert.equal(view.reusable, true);
+  assert.equal(view.reusable_unavailable_reason, null);
+  assert.equal(view.linked_annotate_job_id, null);
+  const { data: annotate } = await annotateFrom(token, "state-ann", discovery);
+  view = (await call(`/v1/discoveries/${discovery}`, { token })).data;
+  assert.equal(view.reusable, false, "young but already linked");
+  assert.equal(view.reusable_unavailable_reason, "linked_annotate_active");
+  assert.equal(view.linked_annotate_job_id, annotate.id);
+  await cancel(token, annotate.id);
+  view = (await call(`/v1/discoveries/${discovery}`, { token })).data;
+  assert.equal(view.reusable, true, "failed/cancelled frees the link for a retry");
+  assert.equal(view.linked_annotate_job_id, null);
+});
+
+test("estimates separate final cost, upfront, temporarily required balance and refund", async () => {
+  const { token } = await account("budget-fields", 10_000);
+  const included = (await call("/v1/estimates", { method: "POST", token,
+    json: { kind: "discover", included: true, files: [{ name: "a.jpg", size: 3 }] } })).data;
+  assert.equal(included.budget.upfront_micro, 250_000);
+  assert.equal(included.budget.conditional_refund_micro, 250_000);
+  assert.equal(included.budget.final_cost_micro, null, "final depends on annotating or abandoning");
+  assert.equal(included.budget.final_cost_if_annotated_micro, 0);
+  assert.equal(included.budget.final_cost_if_abandoned_micro, 250_000);
+  assert.equal(included.budget.temporarily_required_balance_micro, 250_000);
+  assert.match(included.budget.refund_condition, /cancelled while uploading/);
+  const standalone = (await call("/v1/estimates", { method: "POST", token,
+    json: { kind: "discover", included: false, files: [{ name: "a.jpg", size: 3 }] } })).data;
+  assert.equal(standalone.budget.conditional_refund_micro, 0);
+  assert.equal(standalone.budget.final_cost_micro, 250_000);
+
+  const discovery = await guidedDiscovery(token, "budget-disc");
+  const annotate = (await call("/v1/estimates", { method: "POST", token,
+    json: { discovery_id: discovery, objects: ["bus"] } })).data;
+  assert.equal(annotate.budget.upfront_micro, 2_000, "annotate leg reserved now");
+  assert.equal(annotate.budget.conditional_refund_micro, 250_000);
+  assert.equal(annotate.budget.final_cost_micro, 2_000, "whole-flow final: discovery fee cancels");
+  assert.equal(annotate.budget.temporarily_required_balance_micro, 2_000, "additional balance now");
+  assert.equal(annotate.budget.total_temporarily_required_balance_micro, 252_000,
+    "across both legs, balance temporarily covered upfront + annotate before refund");
+  const classic = (await call("/v1/estimates", { method: "POST", token,
+    json: { files: [{ name: "a.jpg", size: 3 }], objects: ["bus"], included_discovery_job: discovery } })).data;
+  assert.equal(classic.budget.conditional_refund_micro, 250_000, "classic link prices the same refund");
+  assert.equal(classic.budget.final_cost_micro, 2_000);
 });

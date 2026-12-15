@@ -27,6 +27,13 @@ before(async () => {
       if (req.url === "/v1/estimates") {
         const max = body.kind === "discover" ? 250_000 : body.frames * 2_000;
         return json({ max_cost_micro: max, max_cost_usd: max / 1_000_000, balance_micro: balance,
+          ...(body.discovery_id ? { budget: { upfront_micro: max, upfront_usd: max / 1_000_000,
+            conditional_refund_micro: 250_000, conditional_refund_usd: 0.25,
+            refund_condition: "refunded when the linked annotate settles",
+            final_cost_micro: max, final_cost_usd: max / 1_000_000,
+            temporarily_required_balance_micro: max, temporarily_required_balance_usd: max / 1_000_000,
+            total_temporarily_required_balance_micro: max + 250_000,
+            total_temporarily_required_balance_usd: (max + 250_000) / 1_000_000 } } : {}),
           balance_usd: balance / 1_000_000, affordable: balance >= max, config: body,
           breakdown: { video_frames: 0, images: body.kind === "discover" ? 0 : body.frames,
             sampled_frames: body.kind === "discover" ? body.frames : 0, discovery_micro: max && body.kind === "discover" ? max : 0 } });
@@ -125,6 +132,11 @@ test("estimate --objects auto shows discover + annotate + total", async () => {
   assert.equal(data.annotate_max_cost_micro, 60_000);
   assert.equal(data.max_cost_micro, 310_000, "authorized total includes the hold");
   assert.equal(data.max_cost_usd, 0.31);
+  assert.equal(data.budget.upfront_micro, 310_000);
+  assert.equal(data.budget.conditional_refund_micro, 250_000);
+  assert.equal(data.budget.final_cost_micro, 60_000);
+  assert.equal(data.budget.temporarily_required_balance_micro, 310_000);
+  assert.match(data.budget.refund_condition, /cancelled while uploading/);
 });
 
 test("annotate --objects auto discovers, skips verified-absent, annotates within budget", async () => {
@@ -321,4 +333,30 @@ test("annotate input and --discovery-id are mutually exclusive; auto cannot comb
     assert.equal(result.code, 2, args.join(" ") + result.stdout);
     assert.equal(JSON.parse(result.stdout).error.code, "bad_input", args.join(" "));
   }
+});
+
+test("pre-upgrade standalone discover repeats resume instead of re-charging", async () => {
+  // Before included-by-default, plain discover sent included:false; that is
+  // exactly what --standalone sends now, so it seeds the legacy key.
+  const legacy = await run(["discover", input, "--frames", "11", "--max-cost", "0.25", "--standalone"]);
+  assert.equal(legacy.code, 0, legacy.stdout + legacy.stderr);
+  const legacyData = JSON.parse(legacy.stdout);
+  assert.equal(legacyData.config.included, false);
+  const before = jobs.size;
+  const repeat = await run(["discover", input, "--frames", "11", "--max-cost", "0.25"]);
+  assert.equal(repeat.code, 0, repeat.stdout + repeat.stderr);
+  assert.equal(JSON.parse(repeat.stdout).id, legacyData.id, "same paid discovery resumed");
+  assert.equal(JSON.parse(repeat.stdout).config.included, false, "legacy standalone terms kept, visible");
+  assert.equal(jobs.size, before, "no re-execution, no second charge");
+});
+
+test("estimate --discovery-id surfaces final vs upfront vs refund", async () => {
+  const result = await run(["estimate", "--discovery-id", "job_1", "--objects", "bus,car", "--frames", "30"]);
+  const data = JSON.parse(result.stdout);
+  assert.equal(data.budget.final_cost_micro, 60_000);
+  assert.equal(data.budget.conditional_refund_micro, 250_000);
+  assert.equal(data.budget.total_temporarily_required_balance_micro, 310_000);
+  const human = await run(["--no-json", "estimate", "--discovery-id", "job_1", "--objects", "bus,car", "--frames", "30"]);
+  assert.match(human.stdout, /Final cost up to \$0\.06/);
+  assert.match(human.stdout, /temporarily required/);
 });

@@ -24,9 +24,10 @@ spyglass annotate --discovery-id job_x --objects "bus,car" --max-cost 0.50 --out
 
 The discover output carries structured `candidates` (aliases, categories, frames seen,
 example phrases, verified state and advisory warnings), `suggested` (the current top-10
-ranking `--objects auto` uses), `experimental_suggestion` (an experimental sanity ranking
-that sinks warned names; it does not replace `suggested`), `max_classes`, `reusable` and
-`expires_at`. Pick up to 10 classes with your project's context — you may add concepts
+ranking `--objects auto` uses), `experimental_suggestion` (a warnings-first heuristic
+inspired by an offline sanity ranking, not an exact reproduction of it; it does not
+replace `suggested`), `max_classes`, `reusable` with `reusable_unavailable_reason` and
+`linked_annotate_job_id`, and `expires_at`. Pick up to 10 classes with your project's context — you may add concepts
 discovery did not find — then annotate from the `discovery_id` with no input. One discovery
 backs one live or completed annotate job.
 
@@ -45,3 +46,22 @@ spyglass estimate ./video.mp4 --objects auto --frames 500
 ```
 
 The estimate shows the discovery maximum, the labeling maximum, and the total. It uploads nothing.
+
+Four numbers, kept separate everywhere (estimate `budget` fields): the **final cost**, the
+**upfront amount** taken from balance, the **balance temporarily required**, and the
+**conditional refund**. Example: annotation priced at $0.10 after included discovery —
+discovery takes $0.25 upfront, annotation reserves $0.10 before the refund lands, so $0.35
+of balance is temporarily required, then $0.25 is refunded when the linked annotate settles
+(completes, fails, or is cancelled after starting; not if cancelled while uploading, and
+not if discovery is abandoned) and the final cost is $0.10. `--max-cost` caps the upfront
+amount one command may take: `discover --max-cost 0.25` authorises that upfront fee, and
+`annotate --discovery-id ... --max-cost <cap>` caps the annotate leg with the refund on
+top. Before starting the flow, estimate it whole (`estimate <input> --objects auto` prices
+both legs even if you then choose classes yourself) and do not start if the temporarily
+required total exceeds what the user authorised having taken from balance, even when the
+final cost is lower.
+
+`expires_at` is when authorisation to start a new annotate from a discovery ends (24 hours
+after creation). The discovery's inputs themselves live longer when needed: an annotate
+started in time keeps them until it finishes plus the retention window, so a job queued
+near expiry is never stranded by the purge.

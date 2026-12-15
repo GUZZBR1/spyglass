@@ -163,8 +163,10 @@ type Concept = { name: string; categories: Record<string, number>; frames_seen: 
  *  evidence and advisory warnings an agent chooses classes from. */
 type Candidate = Concept & { aliases: string[]; warnings: string[] };
 type Job = { progress?: JobSnapshot["progress"]; id: string; state: string; reserved_micro: number; used_micro: number | null;
-  discovery_id?: string; reusable?: boolean; expires_at?: number; max_classes?: number;
+  discovery_id?: string; reusable?: boolean; reusable_unavailable_reason?: string | null;
+  linked_annotate_job_id?: string | null; expires_at?: number; max_classes?: number;
   candidates?: Candidate[]; suggested?: string[]; experimental_suggestion?: string[];
+  experimental_suggestion_note?: string;
   reserved_usd: number; used_usd: number | null; error: string | null;
   config?: { objects?: string[]; frames?: number } & Record<string, unknown>;
   report: { images: number; objects: number; failures: unknown[]; kind?: string; sampled_frames?: number; caption_failed?: number; near_duplicates_removed?: number; preview?: string | null; concepts?: Concept[]; classes_without_annotations?: string[]; images_without_detections?: string[];
@@ -485,8 +487,20 @@ async function submit(config: object, files: Awaited<ReturnType<typeof collect>>
   return job;
 }
 const jobKey = (parts: unknown[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+/** Four different numbers in the discover-then-annotate flow: what is
+ *  taken upfront, what balance is temporarily required, what is refunded
+ *  conditionally, and the final cost. --max-cost caps the upfront amount
+ *  for one command; the full flow's upfront legs sum before any refund. */
+type Budget = { upfront_micro: number; upfront_usd: number;
+  conditional_refund_micro: number; conditional_refund_usd: number; refund_condition: string;
+  final_cost_micro: number | null; final_cost_usd?: number;
+  final_cost_if_annotated_micro?: number; final_cost_if_abandoned_micro?: number;
+  temporarily_required_balance_micro: number; temporarily_required_balance_usd: number;
+  total_temporarily_required_balance_micro?: number; total_temporarily_required_balance_usd?: number;
+  note?: string };
 type Estimate = { max_cost_micro: number; max_cost_usd: number; balance_micro: number; balance_usd: number;
-  affordable: boolean; breakdown: { video_frames: number; images: number; sampled_frames: number; discovery_micro: number } };
+  affordable: boolean; budget?: Budget;
+  breakdown: { video_frames: number; images: number; sampled_frames: number; discovery_micro: number } };
 const estimate = (config: object) => json<Estimate>("/v1/estimates", config);
 
 /** The discovery job a re-run would resume, if it already exists and is not a
@@ -515,7 +529,11 @@ annotation(program.command("estimate")).action(async (input, o: Options) => {
     const data = await estimate(discoverySettings(o));
     const parts = [data.breakdown.video_frames ? `${data.breakdown.video_frames} video frames` : "",
       data.breakdown.images ? `${data.breakdown.images} images` : ""].filter(Boolean).join(" + ");
-    return print(data, `Up to ${dollarsCeil(data.max_cost_micro)}${parts ? ` (${parts})` : ""} reusing discovery ${o.discoveryId}, no upload. Balance: ${balanceFor(data.balance_micro, data.max_cost_micro)}. You pay only for processed frames.`);
+    const b = data.budget;
+    const money = b && b.conditional_refund_micro
+      ? ` Final cost up to ${dollarsCeil(b.final_cost_micro ?? data.max_cost_micro)}: ${dollarsCeil(b.upfront_micro)} upfront for this annotate leg, ${dollars(b.conditional_refund_micro)} discovery fee refunded when it settles; across both legs ${dollarsCeil(b.total_temporarily_required_balance_micro ?? b.upfront_micro)} of balance was temporarily required.`
+      : b ? ` Final cost up to ${dollarsCeil(b.final_cost_micro ?? data.max_cost_micro)}, all upfront, no refund.` : "";
+    return print(data, `Up to ${dollarsCeil(data.max_cost_micro)}${parts ? ` (${parts})` : ""} reusing discovery ${o.discoveryId}, no upload.${money} Balance: ${balanceFor(data.balance_micro, data.max_cost_micro)}. You pay only for processed frames.`);
   }
   const files = await collect(input);
   if (o.objects.trim() === "auto") {
@@ -524,13 +542,24 @@ annotation(program.command("estimate")).action(async (input, o: Options) => {
       estimate({ ...settings(files, o), objects: ["object"] }), // price does not depend on the names
     ]);
     const total = discover.max_cost_micro + annotate.max_cost_micro;
+    // Same four numbers the agent-guided flow has: this estimate prices
+    // both legs before anything starts, whichever modality follows.
+    const budget: Budget = {
+      upfront_micro: total, upfront_usd: total / 1_000_000,
+      conditional_refund_micro: discover.max_cost_micro,
+      conditional_refund_usd: discover.max_cost_micro / 1_000_000,
+      refund_condition: "Discovery fee refunded when the linked annotate job settles (completes, fails, or is cancelled after starting); not refunded if discovery is abandoned or the annotate is cancelled while uploading. An empty discovery settles at $0.",
+      final_cost_micro: annotate.max_cost_micro, final_cost_usd: annotate.max_cost_micro / 1_000_000,
+      temporarily_required_balance_micro: total, temporarily_required_balance_usd: total / 1_000_000,
+    };
     return print(
       { discover_max_cost_micro: discover.max_cost_micro, annotate_max_cost_micro: annotate.max_cost_micro,
         max_cost_micro: total, max_cost_usd: total / 1_000_000,
         net_max_cost_micro: annotate.max_cost_micro, net_max_cost_usd: annotate.max_cost_micro / 1_000_000,
+        budget,
         balance_micro: discover.balance_micro, balance_usd: discover.balance_usd,
         affordable: discover.balance_micro >= total, breakdown: annotate.breakdown },
-      `Up to ${dollarsCeil(total)} authorized, ${dollarsCeil(annotate.max_cost_micro)} net (discovery included). Balance: ${balanceFor(discover.balance_micro, total)}. You pay only for processed frames.`);
+      `Final cost up to ${dollarsCeil(annotate.max_cost_micro)} (discovery included). Upfront ${dollarsCeil(total)} is temporarily required from balance: ${dollarsCeil(discover.max_cost_micro)} discovery, refunded when the linked annotate settles, plus ${dollarsCeil(annotate.max_cost_micro)} annotation. Balance: ${balanceFor(discover.balance_micro, total)}. You pay only for processed frames.`);
   }
   const data = await estimate(settings(files, o));
   const parts = [data.breakdown.video_frames ? `${data.breakdown.video_frames} video frames` : "",
@@ -572,7 +601,7 @@ program.command("discover")
   .argument("<input>", INPUT)
   .option("--frames <n>", "frames to look at, 1 to 20; discovery is a flat $0.25, refunded when the linked annotate job completes", integer, 20)
   .option("--standalone", "pay the flat $0.25 with no refund: by default discovery is included, so annotating from its discovery_id refunds the fee (an abandoned discovery still pays it)")
-  .option("--max-cost <usd>", "your dollar cap; required in JSON/non-interactive mode, confirmed interactively otherwise", money)
+  .option("--max-cost <usd>", "cap on the upfront amount this command may take (the $0.25 discovery fee, refunded later only if annotated); required in JSON/non-interactive mode, confirmed interactively otherwise", money)
   .option("--no-wait", "submit the job and return at once: the job ID in human mode, the full job object in JSON mode")
   .action(async (input, o: { frames: number; maxCost?: number; wait: boolean; standalone?: boolean }) => {
     requireCapWhenNonInteractive(o.maxCost); // before any download
@@ -585,8 +614,20 @@ program.command("discover")
       const est = await estimate(config);
       return { total: est.max_cost_micro, balance: est.balance_micro };
     });
-    const key = jobKey([config, files.map((f) => [f.source, f.mtime]), cap]);
-    const job = await submit(config, files, key, cap);
+    let key = jobKey([config, files.map((f) => [f.source, f.mtime]), cap]);
+    let submitConfig = config;
+    if (!o.standalone) {
+      // Upgrade compatibility: before included-by-default, a plain
+      // `discover` sent included:false, so its idempotency key hashed a
+      // different config. Repeating that command now must resume the
+      // already-paid standalone discovery, never silently re-run and
+      // re-charge it. The legacy job keeps its standalone terms (no
+      // refund); its config in the output says so.
+      const legacyConfig = discoverSettings(files, o.frames, false);
+      const legacyKey = jobKey([legacyConfig, files.map((f) => [f.source, f.mtime]), cap]);
+      if (await resumableJob(legacyKey)) { submitConfig = legacyConfig; key = legacyKey; }
+    }
+    const job = await submit(submitConfig, files, key, cap);
     if (!o.wait) return print(job, job.id);
     const done = await follow(job.id);
     const concepts = done.report?.concepts ?? [];
@@ -597,6 +638,9 @@ program.command("discover")
       ...(done.suggested ? { suggested: done.suggested } : {}),
       ...(done.experimental_suggestion ? { experimental_suggestion: done.experimental_suggestion } : {}),
       ...(done.reusable !== undefined ? { reusable: done.reusable } : {}),
+      ...(done.reusable_unavailable_reason !== undefined ? { reusable_unavailable_reason: done.reusable_unavailable_reason } : {}),
+      ...(done.linked_annotate_job_id !== undefined ? { linked_annotate_job_id: done.linked_annotate_job_id } : {}),
+      ...(done.experimental_suggestion_note ? { experimental_suggestion_note: done.experimental_suggestion_note } : {}),
       ...(done.expires_at ? { expires_at: done.expires_at } : {}),
       ...(done.max_classes ? { max_classes: done.max_classes } : {}),
       cost_used_micro: done.used_micro, cost_used_usd: done.used_usd };
@@ -644,7 +688,7 @@ async function datasetSummary(done: Job, output: string, o: Options, started: nu
 }
 
 annotation(program.command("annotate"))
-  .option("--max-cost <usd>", "your dollar cap, discovery included; required in JSON/non-interactive mode, confirmed interactively otherwise", money)
+  .option("--max-cost <usd>", "cap on the upfront amount this command may take; with --objects auto it covers discovery plus annotation before the discovery refund, with --discovery-id only the annotate leg (refund on top); required in JSON/non-interactive mode, confirmed interactively otherwise", money)
   .option("--output <dir>", "where to put the dataset", "./dataset")
   .option("--no-wait", "submit the job and return at once: the job ID in human mode, the full job object in JSON mode (with --objects auto, discovery runs first and the object also has discovered_objects)")
   .action(async (input, o: Options) => {
