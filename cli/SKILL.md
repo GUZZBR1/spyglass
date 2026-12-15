@@ -5,7 +5,9 @@ description: Turn images or videos into annotated computer vision datasets (boxe
 
 # spyglass
 
-Install (Node.js 20+): `npm install -g @spyglass-ai/cli`. Docs: https://spyglass-roan.vercel.app/docs.md
+Install the official CLI package (Node.js 20+): `npm install -g @spyglass-ai/cli`.
+Docs: https://spyglass-roan.vercel.app/docs.md · Auth: https://spyglass-roan.vercel.app/docs/authentication.md
+API base: https://api.spyglass-ai.workers.dev
 
 You are running inside the user's project. That project already says what the dataset should be.
 Do not interrogate the user about details you can read or decide. The only questions that are
@@ -34,7 +36,9 @@ them, use them. Three modalities, pick by what the context gives you:
    and it labels up to 10 of the concepts found, chosen by frequency ranking alone.
 
 Discovery captions up to 20 sampled frames and returns concepts with categories and frame
-counts. Pick from the discovered list yourself; never present a form.
+counts. Standalone `discover` is a paid job (flat $0.25 when it finds objects, $0 when it finds
+nothing) that runs only after budget approval. Pick from the discovered list yourself; never
+present a form.
 
 Format: spyglass exports only `coco`, `yolo` and `yolo-seg`. Within those, the project's
 existing format wins over any default — `yolo-seg` if it trains YOLO segmentation, `yolo` for
@@ -173,7 +177,7 @@ more, never for every line, and never invent a percentage or a time left. For ex
 `spyglass — Labeling frames ■■■■■■□□□□ 30/50 · 60%`
 
 Stopping or killing the command does not cancel the job: resume it with the same command, or stop
-it for good with `spyglass cancel <job>`.
+it for good with `spyglass cancel <job>` (cancelling charges $0 in any state).
 
 A `job.reconnecting` line means the connection dropped, not that the job failed: do not start another.
 

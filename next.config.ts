@@ -23,11 +23,11 @@ const nextConfig: NextConfig = {
   },
   async headers() {
     const agents = [
-      { key: "Link", value: '</llms.txt>; rel="llms-txt", </llms-full.txt>; rel="llms-full-txt", </skill.md>; rel="agent-skills", </.well-known/ard.json>; rel="ard"' },
+      { key: "Link", value: '</llms.txt>; rel="llms-txt", </llms-full.txt>; rel="llms-full-txt", </.well-known/agent-skills/index.json>; rel="agent-skills", </.well-known/ard.json>; rel="ard"' },
       { key: "Vary", value: "Accept" },
     ];
     return [
-      { source: "/", headers: [{ key: "Link", value: '</llms.txt>; rel="describedby"; type="text/plain", </index.md>; rel="alternate"; type="text/markdown", </.well-known/ard.json>; rel="ard", </.well-known/api-catalog>; rel="api-catalog", </openapi.json>; rel="service-desc"; type="application/json"' }, { key: "Vary", value: "Accept" }] },
+      { source: "/", headers: [{ key: "Link", value: '</llms.txt>; rel="describedby"; type="text/plain", </index.md>; rel="alternate"; type="text/markdown", </.well-known/ard.json>; rel="ard", </.well-known/api-catalog>; rel="api-catalog", </openapi.json>; rel="service-desc"; type="application/json", </.well-known/agent-skills/index.json>; rel="agent-skills"' }, { key: "Vary", value: "Accept" }] },
       // Public machine-readable API description (OpenAPI) and catalog (RFC 9727):
       // readable cross-origin, no credentials involved.
       { source: "/openapi.json", headers: [{ key: "Content-Type", value: "application/json; charset=utf-8" }, { key: "Access-Control-Allow-Origin", value: "*" }] },
@@ -38,8 +38,9 @@ const nextConfig: NextConfig = {
       { source: "/:file(skill|docs|index|auth|pricing).md", headers: [{ key: "Content-Type", value: "text/markdown; charset=utf-8" }] },
       // Serve the same skill bytes under the media type advertised by the catalogs.
       { source: ARD_SKILL, headers: [{ key: "Content-Type", value: "application/agent-skills+md" }] },
-      { source: "/.well-known/ard.json", headers: [{ key: "Content-Type", value: "application/ard+json; charset=utf-8" }] },
-      { source: "/.well-known/ai-catalog.json", headers: [{ key: "Content-Type", value: "application/ai-catalog+json; charset=utf-8" }] },
+      { source: "/.well-known/agent-skills/index.json", headers: [{ key: "Content-Type", value: "application/json; charset=utf-8" }, { key: "Access-Control-Allow-Origin", value: "*" }] },
+      { source: "/.well-known/ard.json", headers: [{ key: "Content-Type", value: "application/ard+json; charset=utf-8" }, { key: "Access-Control-Allow-Origin", value: "*" }] },
+      { source: "/.well-known/ai-catalog.json", headers: [{ key: "Content-Type", value: "application/ai-catalog+json; charset=utf-8" }, { key: "Access-Control-Allow-Origin", value: "*" }] },
     ];
   },
   // Pages that moved when the docs were reorganized. Old links keep working.
