@@ -38,7 +38,7 @@ spyglass whoami
 spyglass logout
 ```
 
-`whoami` prints the account email. `logout` revokes the token on the server and deletes the local config file.
+`whoami` prints the account email. `logout` revokes only the token it presents on the server and deletes the local config file; it does not revoke other tokens on the account.
 
 ## Use a token in CI
 

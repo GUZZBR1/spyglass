@@ -13,8 +13,9 @@ account.
 
 If the user has not given you an invite link, stop. Point them to the access
 request on the home page, <https://spyglass-roan.vercel.app/>, and do not
-promise that access will be granted or when. Do not invent an invite, an
-account, or another registration route.
+promise that access will be granted or when. Access requests may be closed:
+if the home page says requests are closed, there is no other route and no
+waitlist. Do not invent an invite, an account, or another registration route.
 
 If the user has given you an invite link, opening it shows onboarding
 instructions on the API host. You do not need to open it in a browser to sign
@@ -119,8 +120,9 @@ secret, or scope list to look for. Treat the token like a password:
 
 - Never paste it into source code, a prompt, an issue, a log, or a commit.
 - Never print it to check whether it exists; `spyglass whoami` answers that.
-- If it may have leaked, revoke it with `spyglass logout` (below) and sign
-  in again to get a new one.
+- If it may have leaked, revoke it as described under "Check and revoke"
+  below. Signing in again only adds a new token; it does not revoke the
+  leaked one.
 
 ### Where the token is stored
 
@@ -154,12 +156,19 @@ control and build logs, exactly like any other account secret.
 ```bash
 spyglass whoami    # print the account email
 spyglass balance   # print the balance and pricing
-spyglass logout    # revoke the token on the server, delete the local config
+spyglass logout    # revoke the presented token on the server, delete the local config
 ```
 
-`logout` revokes the token it presents, so that token stops working
-everywhere, not just on this machine. Uninstalling the CLI package does not
-revoke anything; run `logout` first.
+`logout` revokes only the token it presents — the saved local token, or
+`SPYGLASS_TOKEN` when that is set — so that token stops working everywhere,
+not just on this machine. It does not revoke any other token on the account.
+If a leaked token is not the local one (a CI secret or another machine's
+token, say) and you still hold its value, present that value through
+`SPYGLASS_TOKEN` from the secret store and run `logout`; note that `logout`
+also deletes the local config, so sign in again afterwards. If you no longer
+hold the leaked token's value, there is no self-service way to list or revoke
+it: signing in again adds a new token and leaves the leaked one working.
+Uninstalling the CLI package does not revoke anything; run `logout` first.
 
 ## 3. Run a first job within an approved budget
 
@@ -167,8 +176,12 @@ Estimate first. `estimate` uploads nothing and prints the most the job can
 cost:
 
 ```bash
-spyglass estimate ./video.mp4 --objects "person,bicycle" --frames 100 --json
+spyglass estimate ./video.mp4 --objects "person,bicycle" --format <project-format> --frames 100 --json
 ```
+
+Choose `--format` from the project (`coco`, `yolo`, or `yolo-seg`) and
+repeat the input, objects, format, and frame count exactly in the annotate
+command; an estimate without the format does not validate it.
 
 Show the user the plan — what will be uploaded, which objects, how many
 frames, the maximum cost from the estimate, and where the dataset will land —
@@ -176,7 +189,7 @@ and get their approval for that budget and upload. Then annotate with the
 same flags and the approved maximum as the ceiling:
 
 ```bash
-spyglass annotate ./video.mp4 --objects "person,bicycle" --frames 100 --max-cost <approved-max-usd> --output ./dataset --json
+spyglass annotate ./video.mp4 --objects "person,bicycle" --format <project-format> --frames 100 --max-cost <approved-max-usd> --output ./dataset --json
 ```
 
 Never raise `--max-cost` on your own, and never spend more than the user
