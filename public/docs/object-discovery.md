@@ -79,7 +79,7 @@ job and discovery JSON responses use `Cache-Control: no-store`, including the co
 spyglass annotate ./video.mp4 --objects auto --frames 500 --max-cost 1.00
 ```
 
-`--objects auto` runs discovery first, takes the top concepts, and labels the dataset with them. Discovery is included with annotation (up to 20 sampled frames, within a per-account daily limit): the $0.25 is held up front and refunded when the annotation completes, fails, times out, or is cancelled after queueing — but not when it is cancelled while still uploading, because discovery was already delivered, so that run costs $0.25. One `--max-cost` covers hold plus labeling; if it cannot, nothing runs and nothing is charged.
+`--objects auto` runs discovery first, takes the top concepts, and labels the dataset with them. The media is uploaded once, for discovery; the annotation leg reuses the retained inputs server-side, so nothing is uploaded twice. Discovery is included with annotation (up to 20 sampled frames, within a per-account daily limit): the $0.25 is held up front and refunded when the annotation completes, fails, times out, or is cancelled after queueing — but not when it is cancelled while still uploading, because discovery was already delivered, so that run costs $0.25. One `--max-cost` covers hold plus labeling; if it cannot, nothing runs and nothing is charged.
 
 ## Estimate first
 

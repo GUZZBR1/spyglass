@@ -1,7 +1,7 @@
 /** still_running resume, end to end: interrupt the discover -> annotate chain
  *  of `--objects auto` with a short local wait budget (exit 5, job alive on
  *  the server), re-run the SAME command, and prove from server-side counters
- *  that nothing duplicated: one job per kind, one upload per job, one
+ *  that nothing duplicated: one job per kind, one upload in total, one
  *  reservation and one settlement per job, the included-discovery refund
  *  exactly once, and the dataset delivered.
  *
@@ -84,9 +84,17 @@ before(async () => {
         const existing = state.byKey.get(key);
         if (existing) { settle(existing); return json(view(existing)); } // resume: no new job, no new reservation
         const kind = body.kind ?? "annotate";
+        // Mirror the real API: discovery_id becomes the refund link and the
+        // asset source; no files ride on the stored config.
+        const config = body.discovery_id
+          ? { kind, objects: body.objects, format: body.format, frames: body.frames,
+              dedup: body.dedup ?? null, interval: body.interval ?? null,
+              included_discovery_job: body.discovery_id, asset_job: body.discovery_id,
+              discovery_refund_micro: DISCOVER_MICRO }
+          : body;
         const job = { id: `job_${++state.seq}`, kind, state: "uploading",
           reserved: kind === "discover" ? DISCOVER_MICRO : ANNOTATE_MICRO,
-          used: null, config: body, report: null };
+          used: null, config, report: null };
         state.jobs.set(job.id, job); state.byKey.set(key, job);
         state.created[kind]++;
         state.reservations.push({ job: job.id, kind, amount: job.reserved });
@@ -167,10 +175,13 @@ test("interrupt on the discovery leg, re-run same command: chain completes, noth
   assert.deepEqual(summary.discovered_objects, ["cat"]);
   assert.equal(summary.cost_used_micro, ANNOTATE_MICRO);
   assert.equal(delivered("resume-discover"), true);
-  // One job per kind, one upload per job (discovery NOT re-uploaded on resume),
-  // one reservation + one capture per job, discovery refund exactly once.
+  // One job per kind, one upload in total: the annotate leg reuses the
+  // discovery assets (discovery NOT re-uploaded on resume, annotate never
+  // uploaded), one reservation + one capture per job, refund exactly once.
+  assert.equal(state.jobs.get("job_2").config.asset_job, "job_1");
+  assert.equal(state.jobs.get("job_2").config.files, undefined);
   assert.deepEqual(counters(), { created: { discover: 1, annotate: 1 },
-    uploads: { job_1: 1, job_2: 1 },
+    uploads: { job_1: 1 },
     reservations: [`discover:${DISCOVER_MICRO}`, `annotate:${ANNOTATE_MICRO}`],
     captures: [`discover:${DISCOVER_MICRO}`, `annotate:${ANNOTATE_MICRO}`],
     refunds: [DISCOVER_MICRO] });
@@ -186,7 +197,7 @@ test("interrupt on the annotate leg, re-run same command: resumes annotation, no
   assert.equal(error.code, "still_running");
   assert.match(error.message, /re-run the same annotate command/);
   assert.deepEqual(counters(), { created: { discover: 1, annotate: 1 },
-    uploads: { job_1: 1, job_2: 1 },
+    uploads: { job_1: 1 },
     reservations: [`discover:${DISCOVER_MICRO}`, `annotate:${ANNOTATE_MICRO}`],
     captures: [`discover:${DISCOVER_MICRO}`], refunds: [] });
   assert.equal(delivered("resume-annotate"), false);
@@ -201,7 +212,7 @@ test("interrupt on the annotate leg, re-run same command: resumes annotation, no
   // The re-run found the existing annotation by its auto key before any
   // discovery: no second discovery, no re-upload, refund exactly once.
   assert.deepEqual(counters(), { created: { discover: 1, annotate: 1 },
-    uploads: { job_1: 1, job_2: 1 },
+    uploads: { job_1: 1 },
     reservations: [`discover:${DISCOVER_MICRO}`, `annotate:${ANNOTATE_MICRO}`],
     captures: [`discover:${DISCOVER_MICRO}`, `annotate:${ANNOTATE_MICRO}`],
     refunds: [DISCOVER_MICRO] });

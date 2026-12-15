@@ -81,7 +81,8 @@ disclose any semantic compromise and obtain the user's decision before using it.
 3. **Auto** — no usable class list and no specific objective to guide selection, including a
    generic dataset request for a folder containing only videos:
    `annotate <input> --objects auto` with a single `--max-cost` cap. Discovery is included,
-   and it labels up to 10 of the concepts found, chosen by frequency ranking alone.
+   and it labels up to 10 of the concepts found, chosen by frequency ranking alone. The media
+   is uploaded once, for discovery; the annotation leg reuses it server-side.
 
 Discovery captions up to 20 sampled frames and returns concepts with categories and frame
 counts. Standalone `discover` is a paid job (flat $0.25 when it finds objects, $0 when it finds
