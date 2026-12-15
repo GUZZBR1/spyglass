@@ -221,7 +221,8 @@ async function waitForApi(source) {
 }
 
 async function publishedVersion(plan) {
-  for (let attempt = 0; attempt < 8; attempt++) {
+  // Registry propagation regularly takes minutes; 40s failed twice.
+  for (let attempt = 0; attempt < 36; attempt++) {
     const metadata = await registryMetadata();
     const packageVersion = metadata.versions[plan.version];
     if (packageVersion && metadata["dist-tags"].latest === plan.version) {
@@ -231,7 +232,7 @@ async function publishedVersion(plan) {
       }
       return;
     }
-    await setTimeout(5_000);
+    await setTimeout(10_000);
   }
   throw new Error(`npm latest did not converge to ${plan.version}`);
 }
