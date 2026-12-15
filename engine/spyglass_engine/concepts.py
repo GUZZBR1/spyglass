@@ -15,6 +15,19 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+# True synonyms and generic/specific person terms consolidate into one
+# class; near neighbours that train differently (car/truck,
+# person/jacket) stay separate. Deliberately short: a class list is
+# not a thesaurus, and merging distinct objects is worse than listing
+# both. Original names are preserved as aliases for audit. Single source
+# for both aggregation paths (caption phrases and extracted spans): the
+# two must never drift into different class lists for the same input.
+_SYNONYMS = {"man": "person", "men": "person", "woman": "person",
+             "women": "person", "people": "person", "boy": "person",
+             "girl": "person", "child": "person", "children": "person",
+             "bike": "bicycle", "motorbike": "motorcycle",
+             "sofa": "couch", "automobile": "car"}
+
 # Words that can lead a phrase without naming the object.
 _LEAD_DROP = {
     "a", "an", "the", "this", "that", "these", "those", "two", "three",
@@ -262,16 +275,7 @@ def aggregate_discoveries(frames: list[list[str]]) -> list[Concept]:
     seen in a single frame is kept but ranked last: the caller decides the
     cut, we only report the evidence.
     """
-    # True synonyms and generic/specific person terms consolidate into one
-    # class; near neighbours that train differently (car/truck,
-    # person/jacket) stay separate. Deliberately short: a class list is
-    # not a thesaurus, and merging distinct objects is worse than listing
-    # both. Original names are preserved as aliases for audit.
-    synonyms = {"man": "person", "men": "person", "woman": "person",
-                "women": "person", "people": "person", "boy": "person",
-                "girl": "person", "child": "person", "children": "person",
-                "bike": "bicycle", "motorbike": "motorcycle",
-                "sofa": "couch", "automobile": "car"}
+    synonyms = _SYNONYMS
     by_name: dict[str, Concept] = {}
     frames_of: dict[str, set[int]] = {}
     for frame, phrases in enumerate(frames):
@@ -370,16 +374,7 @@ def aggregate_span_discoveries(frames: list[list[Span | str]]) -> list[Concept]:
     "stove top"), the compound wins: it is the more specific name, and it
     keeps the evidence gathered under the bare one.
     """
-    # True synonyms and generic/specific person terms consolidate into one
-    # class; near neighbours that train differently (car/truck,
-    # person/jacket) stay separate. Deliberately short: a class list is
-    # not a thesaurus, and merging distinct objects is worse than listing
-    # both. Original names are preserved as aliases for audit.
-    synonyms = {"man": "person", "men": "person", "woman": "person",
-                "women": "person", "people": "person", "boy": "person",
-                "girl": "person", "child": "person", "children": "person",
-                "bike": "bicycle", "motorbike": "motorcycle",
-                "sofa": "couch", "automobile": "car"}
+    synonyms = _SYNONYMS
     by_name: dict[str, Concept] = {}
     frames_of: dict[str, set[int]] = {}
     for frame, spans in enumerate(frames):
