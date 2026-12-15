@@ -3,8 +3,8 @@ import test from "node:test";
 
 import { SHAPES, createField, seeded } from "../src/components/tetris-field.ts";
 
-const DESKTOP = { cols: 68, rows: 58, left: 4, right: 57, top: 17, layers: 5, maxCells: 160, maxFalling: 3 };
-const MOBILE = { cols: 47, rows: 75, left: 3, right: 44, top: 5, layers: 4, maxCells: 80, maxFalling: 2 };
+const DESKTOP = { cols: 68, rows: 61, bottom: 58, left: 4, right: 57, top: 17, layers: 5, maxCells: 230, maxFalling: 3 };
+const MOBILE = { cols: 47, rows: 77, bottom: 75, left: 3, right: 44, top: 5, layers: 4, maxCells: 110, maxFalling: 2 };
 
 test("seven tetrominoes, each four joined cells in every rotation", () => {
   assert.equal(SHAPES.length, 7);

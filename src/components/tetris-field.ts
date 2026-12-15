@@ -7,12 +7,13 @@
  */
 export type Layout = {
   cols: number;
-  /** The floor. */
+  /** The floor, a few rows below the chart so a thin rim can also form underneath it. */
   rows: number;
-  /** The chart's columns are [left, right), and its roof is at row `top`. */
+  /** The chart's columns are [left, right), its roof is at row `top` and its lower edge at row `bottom`. */
   left: number;
   right: number;
   top: number;
+  bottom: number;
   /** How many layers may pile on the roof before that spot breaks up. */
   layers: number;
   maxCells: number;
@@ -39,7 +40,7 @@ function turn(cells: Cell[]): Cell[] {
   return turned.map(([x, y]) => [x - left, y - top] as const);
 }
 
-/** Every tetromino in its four rotations. */
+/** Every tetromino in its four rotations, in the order I, O, T, S, Z, J, L. */
 export const SHAPES: Cell[][][] = Object.values(BASES).map((base) => {
   const turns = [base];
   while (turns.length < 4) turns.push(turn(turns[turns.length - 1]));
@@ -60,6 +61,9 @@ export type Falling = {
   turnAt: number;
   slideAt: number;
   slide: number;
+  /** Columns it may still skid along the floor after landing, towards `skidDir`. */
+  skid: number;
+  skidDir: number;
 };
 
 export type Burst = { x: number; y: number; tone: number };
@@ -69,7 +73,7 @@ const CLEAR_S = 0.34;
 const SETTLE_S = 0.09;
 
 export function createField(layout: Layout, random: () => number) {
-  const { cols, rows, left, right, top, layers } = layout;
+  const { cols, rows, left, right, top, bottom, layers } = layout;
   const owner = new Int32Array(cols * rows);
   const tones = new Map<number, number>();
   const falling: Falling[] = [];
@@ -86,11 +90,20 @@ export function createField(layout: Layout, random: () => number) {
   const between = (from: number, to: number) => from + random() * (to - from);
   const below = (n: number) => Math.floor(random() * n);
 
-  // The roof is uneven: in some stretches pieces bite one row into the chart's padding.
-  const sink: number[] = [];
-  while (sink.length < cols) sink.push(...Array<number>(3 + below(6)).fill(random() < 0.4 ? 1 : 0));
+  // The protected region has a ragged edge on every side, so nothing reads as a straight line.
+  // Roof and floor: in some stretches pieces bite one row in, in others they stay clear of it.
+  // Sides: a run of rows may sit further out. Never further in than one cell of padding.
+  const runsOf = (length: number, pick: () => number, min: number, spread: number) => {
+    const out: number[] = [];
+    while (out.length < length) out.push(...Array<number>(min + below(spread)).fill(pick()));
+    return out;
+  };
+  const sink = runsOf(cols, () => [-2, -1, -1, 0, 0, 1][below(6)], 2, 5);
+  const lap = runsOf(cols, () => (random() < 0.7 ? 0 : 1), 3, 6);
+  const inL = runsOf(rows, () => -[0, 0, 1, 2, 3][below(5)], 3, 6);
+  const inR = runsOf(rows, () => -[0, 0, 1, 2, 3, 4][below(6)], 3, 6);
 
-  const chart = (x: number, y: number) => x >= left + 1 && x < right - 1 && y >= top + sink[x];
+  const chart = (x: number, y: number) => x >= left + 1 + inL[y] && x < right - 1 - inR[y] && y >= top + sink[x] && y < bottom - 1 + lap[x];
   const solid = (x: number, y: number) => x < 0 || x >= cols || y >= rows || chart(x, y);
   const taken = (x: number, y: number) => y >= 0 && owner[y * cols + x] !== 0;
 
@@ -219,21 +232,26 @@ export function createField(layout: Layout, random: () => number) {
     if (!tries.length) return;
     // Not every move is a good one.
     const choice = random() < 0.3 ? tries[0] : tries.reduce((a, b) => (b.score > a.score ? b : a));
-    const tone = random();
     const turns = random() < 0.45 ? 1 : 0;
     const slide = random() < 0.35 ? (random() < 0.5 ? -1 : 1) : 0;
+    // The pose it appears in differs from the one judged above, so it must be free of the others too.
+    const start = (choice.turns + 4 - turns) % 4;
+    if (!fits(choice.shape, start, choice.x - slide, -3) || !clear(choice.shape, start, choice.x - slide, -3, 0)) return;
     falling.push({
       id: nextId++,
       shape: choice.shape,
-      turns: (choice.turns + 4 - turns) % 4,
+      turns: start,
       x: choice.x - slide,
       y: -3,
       step: 0,
       speed: between(5, 10),
-      tone: tone < 0.34 ? 0 : tone < 0.6 ? 1 : tone < 0.78 ? 2 : tone < 0.91 ? 3 : 4,
+      // The tone is the piece's own shape, so each of the seven keeps its classic color.
+      tone: choice.shape,
       turnAt: turns ? below(Math.max(1, top - 2)) : Infinity,
       slideAt: slide ? below(Math.max(1, top - 1)) : Infinity,
       slide,
+      skid: random() < 0.4 ? 2 + below(7) : 0,
+      skidDir: random() < 0.5 ? -1 : 1,
     });
   };
 
@@ -263,6 +281,15 @@ export function createField(layout: Layout, random: () => number) {
       // Nothing lands on cells that are about to vanish, or on a piece still in the air: it waits.
       if (!fits(piece.shape, piece.turns, piece.x, piece.y + 1)) {
         if (clearing.length) break;
+        // Resting on the floor beside the chart, it can still skid in underneath it.
+        if (piece.skid > 0 && cellsOf(piece).some(([, y]) => y >= bottom - 1)) {
+          piece.skid--;
+          if (fits(piece.shape, piece.turns, piece.x + piece.skidDir, piece.y) && clear(piece.shape, piece.turns, piece.x + piece.skidDir, piece.y, piece.id)) {
+            piece.x += piece.skidDir;
+            piece.step -= 0.6;
+            continue;
+          }
+        }
         return land(piece);
       }
       if (!clear(piece.shape, piece.turns, piece.x, piece.y + 1, piece.id)) break;
@@ -280,13 +307,14 @@ export function createField(layout: Layout, random: () => number) {
     if (focusClock <= 0) {
       // Right gutter, roof or left gutter, never evenly.
       const zone = random();
-      focus = zone < 0.45 ? between(right - 2, cols - 1) : zone < 0.8 ? between(left, right) : between(0, left);
+      focus = zone < 0.3 ? between(right - 2, cols - 1) : zone < 0.5 ? between(left, right) : zone < 0.75 ? between(0, left) : random() < 0.5 ? between(0, left + 2) : between(right - 3, cols - 1);
       focusClock = between(5, 11);
     }
     wait -= dt;
     if (wait <= 0) {
-      if (falling.length < layout.maxFalling) spawn();
-      wait = between(0.4, 1.3);
+      if (falling.length < layout.maxFalling + (count() < 70 ? 2 : 0)) spawn();
+      // Pieces come faster while there is little on screen, so the margin builds up in view.
+      wait = between(0.4, 1.3) * (count() < 70 ? 0.5 : 1);
     }
     if (clearing.length) {
       clearClock -= dt;
