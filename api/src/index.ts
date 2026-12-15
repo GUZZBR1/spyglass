@@ -20,7 +20,9 @@ export interface Env {
   RUNNER_URL: string;
   DISCOVER_URL?: string; // Modal discover submit URL; discover jobs fail cleanly (nothing charged) when unset
   AI?: { run: (model: string, input: unknown) => Promise<unknown> }; // Workers AI binding, Clef-2 verification
-  DAILY_UNIT_CAP: string;
+  DAILY_UNIT_CAP: string; // per account
+  GLOBAL_DAILY_UNIT_CAP?: string; // infrastructure protection, all accounts
+  GLOBAL_MONTHLY_UNIT_CAP?: string;
   MONTHLY_UNIT_CAP: string;
   RESEND_API_KEY?: string;
   MAIL_FROM?: string; // needs a domain verified in Resend
@@ -164,11 +166,25 @@ function producedMicro(config: Config, report: { images: number; produced?: { vi
 }
 
 /** Terminal transition. Only the first caller wins, and it settles the reservation exactly once. */
-async function finish(env: Env, job: Job, state: "completed" | "failed" | "cancelled", used: number, extra: { error?: string; report?: string; units?: number } = {}) {
+async function finish(env: Env, job: Job, state: "completed" | "failed" | "cancelled", used: number, extra: { error?: string; report?: string; units?: number; refundDiscovery?: boolean } = {}) {
   const spent = Math.min(job.reserved, Math.max(0, used));
   const at = now();
   const config = JSON.parse(job.config) as Config;
-  const [changed] = await env.DB.batch([
+  // Cancellation accounting reads the persisted pre-transition state in
+  // the same batch: uploading never dispatched (0 units, no discovery
+  // refund — that would recover a delivered discovery's fee for free);
+  // queued/processing already consumed infrastructure (units count,
+  // discovery refunded). Inserts run first, guarded by the active state;
+  // UNIQUE(ref, kind) keeps settlement exactly-once against a racing finish.
+  const cancelCapture = state === "cancelled"
+    ? [env.DB.prepare("INSERT OR IGNORE INTO ledger (user_id, kind, amount, units, ref, at, unit) SELECT user_id, 'capture', 0, CASE WHEN state = 'uploading' THEN 0 ELSE CAST(json_extract(config, '$.frames') AS INTEGER) END, id, ?, unit FROM jobs WHERE id = ? AND state IN ('uploading','queued','processing')").bind(at, job.id),
+       ...(job.unit === "micro_usd" && config.discovery_refund_micro
+         ? [env.DB.prepare("INSERT OR IGNORE INTO ledger (user_id, kind, amount, units, ref, at, unit) SELECT user_id, 'adjustment', ?, 0, ?, ?, 'micro_usd' FROM jobs WHERE id = ? AND state IN ('queued','processing')")
+             .bind(config.discovery_refund_micro, `discovery-refund:${config.included_discovery_job}`, at, job.id)]
+         : [])]
+    : [];
+  const results = await env.DB.batch([
+    ...cancelCapture,
     env.DB.prepare("UPDATE jobs SET state = ?, used = ?, error = ?, report = ?, updated_at = ? WHERE id = ? AND state IN ('uploading','queued','processing')")
       .bind(state, spent, extra.error ?? null, extra.report ?? null, at, job.id),
     // Guarded by the row above: these only apply to the state and amount that were actually stored.
@@ -177,16 +193,18 @@ async function finish(env: Env, job: Job, state: "completed" | "failed" | "cance
     // never mix in a balance.
     env.DB.prepare("INSERT OR IGNORE INTO ledger (user_id, kind, amount, units, ref, at, unit) SELECT user_id, 'release', reserved - used, 0, id, ?, unit FROM jobs WHERE id = ? AND state IN ('completed','failed','cancelled')").bind(at, job.id),
     env.DB.prepare("INSERT OR IGNORE INTO ledger (user_id, kind, amount, units, ref, at, unit) SELECT user_id, 'capture', 0, ?, id, ?, unit FROM jobs WHERE id = ? AND state IN ('completed','failed','cancelled')").bind(extra.units ?? 0, at, job.id),
-    // Included discovery earns its refund only here, when the linked annotate
-    // job completes. Eligibility and amount were fixed when the job was
+    // Included discovery is refunded here when the linked annotate job
+    // reaches any terminal state: completed (discovery included) or
+    // failed/cancelled (nothing delivered, nothing charged). Eligibility
+    // and amount were fixed when the job was
     // accepted, so neither the 24 hours nor retention can take them back.
     // UNIQUE(ref, kind) makes the refund exactly-once even under retries.
-    ...(state === "completed" && job.unit === "micro_usd" && config.discovery_refund_micro
-      ? [env.DB.prepare("INSERT OR IGNORE INTO ledger (user_id, kind, amount, units, ref, at, unit) SELECT user_id, 'adjustment', ?, 0, ?, ?, 'micro_usd' FROM jobs WHERE id = ? AND state = 'completed'")
+    ...(state !== "cancelled" && job.unit === "micro_usd" && config.discovery_refund_micro
+      ? [env.DB.prepare("INSERT OR IGNORE INTO ledger (user_id, kind, amount, units, ref, at, unit) SELECT user_id, 'adjustment', ?, 0, ?, ?, 'micro_usd' FROM jobs WHERE id = ? AND state IN ('completed','failed')")
           .bind(config.discovery_refund_micro, `discovery-refund:${config.included_discovery_job}`, at, job.id)]
       : []),
   ]);
-  return changed.meta.changes > 0;
+  return results[cancelCapture.length].meta.changes > 0;
 }
 
 const view = (job: Job) => ({
@@ -614,7 +632,11 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
       if (!linked || linked.state !== "completed" || linked.unit !== "micro_usd" ||
           linkedConfig?.kind !== "discover" || !linkedConfig.included || linked.created_at <= now() - 86400)
         throw new Fail(400, "bad_discovery_link", "included_discovery_job must be your completed included discovery from the last 24 hours.");
-      config.discovery_refund_micro = linked.used ?? 0;
+      // A retry after failure/cancellation reuses the discovery; if its
+      // fee was already refunded, this attempt earns no second credit.
+      const refunded = await env.DB.prepare("SELECT 1 AS x FROM ledger WHERE ref = ? AND kind = 'adjustment'")
+        .bind(`discovery-refund:${config.included_discovery_job}`).first();
+      config.discovery_refund_micro = refunded ? 0 : (linked.used ?? 0);
     }
     if (!Number.isInteger(input.max_cost_micro) || costMicro > input.max_cost_micro!)
       throw new Fail(402, "over_max_cost", `This job can cost ${dollarsCeil(costMicro)}, above the authorized maximum.`);
@@ -624,12 +646,13 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     // Caps read the durable ledger, not jobs: retention purges terminal job
     // rows after ~24h, long before the 30-day window closes. A reservation
     // counts its captured units once settled, its reserved units until then.
-    const spentSince = "(SELECT COALESCE(SUM(COALESCE((SELECT c.units FROM ledger c WHERE c.ref = r.ref AND c.kind = 'capture'), r.units)), 0) FROM ledger r WHERE r.kind = 'reservation' AND r.unit = 'micro_usd' AND r.at > ?)";
-    // A discovery backs one annotate job: a live or completed one holds the
-    // link, and the refund row outlives it. Failed and cancelled jobs free it.
+    const spentSince = (at: string) => `(SELECT COALESCE(SUM(COALESCE((SELECT c.units FROM ledger c WHERE c.ref = r.ref AND c.kind = 'capture'), r.units)), 0) FROM ledger r WHERE r.kind = 'reservation' AND r.unit = 'micro_usd' AND r.user_id = ?1 AND r.at > ${at})`;
+    const spentGlobalSince = (at: string) => `(SELECT COALESCE(SUM(COALESCE((SELECT c.units FROM ledger c WHERE c.ref = r.ref AND c.kind = 'capture'), r.units)), 0) FROM ledger r WHERE r.kind = 'reservation' AND r.unit = 'micro_usd' AND r.at > ${at})`;
+    // A discovery backs one live or completed annotate job. Failed and
+    // cancelled attempts free the link for a retry; the refund itself is
+    // exactly-once via UNIQUE(ref, kind), so reuse cannot double-credit.
     const linkTaken = (user: string, link: string, refund: string) =>
-      `(EXISTS (SELECT 1 FROM jobs j WHERE j.user_id = ${user} AND json_extract(j.config, '$.included_discovery_job') = ${link} AND j.state IN ('uploading','queued','processing','completed'))
-        OR EXISTS (SELECT 1 FROM ledger WHERE ref = ${refund} AND kind = 'adjustment'))`;
+      `(EXISTS (SELECT 1 FROM jobs j WHERE j.user_id = ${user} AND json_extract(j.config, '$.included_discovery_job') = ${link} AND j.state IN ('uploading','queued','processing','completed')) OR (${refund} IS NULL AND 0))`;
     const linkId = config.included_discovery_job ?? null;
     const refundRef = linkId && `discovery-refund:${linkId}`;
     // One statement decides: balance, global caps, concurrency, the discovery
@@ -650,10 +673,11 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     const reserve = env.DB.prepare(
       `INSERT INTO ledger (user_id, kind, amount, units, ref, at, unit) SELECT ?1, 'reservation', -?2, ?14, ?3, ?4, 'micro_usd'
        WHERE (SELECT COALESCE(SUM(amount), 0) FROM ledger WHERE user_id = ?1 AND unit = 'micro_usd') >= ?2
-       AND ${spentSince.replace("?", "?5")} + ?14 <= ?6 AND ${spentSince.replace("?", "?7")} + ?14 <= ?8
+       AND ${spentSince("?5")} + ?14 <= ?6 AND ${spentSince("?7")} + ?14 <= ?8
+       AND ${spentGlobalSince("?5")} + ?14 <= ?17 AND ${spentGlobalSince("?7")} + ?14 <= ?18
        AND (SELECT COUNT(*) FROM ledger r WHERE r.user_id = ?1 AND r.kind = 'reservation' AND NOT EXISTS (SELECT 1 FROM ledger c WHERE c.ref = r.ref AND c.kind = 'capture')) < ?9
        AND NOT ${laterAttempt("?1", "?10", "?11")} AND NOT ${linkTaken("?1", "?15", "?16")} ${includedToday}`)
-      .bind(me.id, costMicro, jobId, at, at - 86400, Number(env.DAILY_UNIT_CAP), at - 30 * 86400, Number(env.MONTHLY_UNIT_CAP), LIMITS.activeJobs, seq.base, seq.attempt, at - 86400, includedDiscoverPerDay(env), units, linkId, refundRef);
+      .bind(me.id, costMicro, jobId, at, at - 86400, Number(env.DAILY_UNIT_CAP), at - 30 * 86400, Number(env.MONTHLY_UNIT_CAP), LIMITS.activeJobs, seq.base, seq.attempt, at - 86400, includedDiscoverPerDay(env), units, linkId, refundRef, Number(env.GLOBAL_DAILY_UNIT_CAP ?? 50000), Number(env.GLOBAL_MONTHLY_UNIT_CAP ?? 500000));
     // Both or neither: a batch is one transaction. A repeated key fails the insert and rolls the reservation back.
     const insert = env.DB.prepare(
       `INSERT INTO jobs (id, user_id, request_key, state, config, files, reserved, created_at, updated_at, unit) SELECT ?1, ?2, ?3, 'uploading', ?4, ?5, ?6, ?7, ?7, 'micro_usd' WHERE EXISTS (SELECT 1 FROM ledger WHERE ref = ?1 AND kind = 'reservation') AND NOT ${laterAttempt("?2", "?8", "?9")}`)
@@ -780,10 +804,11 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
       return Response.json(view(await ownJob(env, me.id, jobId)));
     }
     if (action === "cancel" && method === "POST") {
-      // Free while uploading. Once queued the GPU has been called, so the reservation is charged.
-      const charged = job.state === "uploading" ? 0 : job.reserved;
-      const cancelUnits = job.state === "uploading" ? 0 : (JSON.parse(job.config) as Config).frames;
-      if (!(await finish(env, job, "cancelled", charged, { units: cancelUnits }))) throw new Fail(409, "not_cancellable", `Job is ${job.state}.`);
+      // The customer buys results, not GPU time: cancelling delivers no
+      // dataset, so it charges nothing in any state. Units still count
+      // toward caps once processing started, protecting infrastructure.
+      const charged = 0;
+      if (!(await finish(env, job, "cancelled", charged))) throw new Fail(409, "not_cancellable", `Job is ${job.state}.`);
       ctx.waitUntil(purge(env, `${jobId}/`));
       return Response.json(view(await ownJob(env, me.id, jobId)));
     }
