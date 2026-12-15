@@ -120,7 +120,7 @@ test("runner flow charges once for delivered images and deletes inputs", async (
   assert.equal((await cancel(token, job.id)).status, 409);
 });
 
-test("failures are free; cancelling is free before processing and charged after", async () => {
+test("failures and cancellations deliver nothing and cost nothing", async () => {
   const { token } = await account("cancel", 5);
   const first = (await create(token, "1")).data;
   assert.equal((await cancel(token, first.id)).data.used_micro, 0);
@@ -137,8 +137,8 @@ test("failures are free; cancelling is free before processing and charged after"
   await upload(token, third.id);
   await start(token, third.id);
   await call(`/internal/jobs/${third.id}/inputs/a.jpg`, { token: lastJob.secret });
-  assert.equal((await cancel(token, third.id)).data.used_micro, 2000);
-  assert.equal(await balance(token), 4);
+  assert.equal((await cancel(token, third.id)).data.used_micro, 0, "cancelled mid-processing: no dataset, no charge");
+  assert.equal(await balance(token), 5);
 });
 
 test("logout revokes the token", async () => {
@@ -285,13 +285,13 @@ test("the invite page is night-only: the shore is drawn by its own script after 
   assert.doesNotMatch(page, /border-radius:999px/, "the button is not a capsule");
 });
 
-test("cancelling a queued job is charged: the GPU was already called", async () => {
+test("cancelling a queued job is free: nothing was delivered", async () => {
   const { token } = await account("queued", 3);
   const { data: job } = await create(token, "q");
   await upload(token, job.id);
   await start(token, job.id);
-  assert.equal((await cancel(token, job.id)).data.used_micro, 2000);
-  assert.equal(await balance(token), 2);
+  assert.equal((await cancel(token, job.id)).data.used_micro, 0);
+  assert.equal(await balance(token), 3);
 });
 
 test("malformed requests are refused, not crashed on", async () => {
