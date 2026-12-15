@@ -11,7 +11,7 @@ const examples = (lines: string[]) => `\nExamples:\n${lines.map((line) => `  ${l
 /** Command groups in the order they are listed. */
 const GROUPS: [string, string[]][] = [
   ["Start here:", ["join", "estimate", "discover", "annotate"]],
-  ["Check your work:", ["jobs", "status", "download", "cancel"]],
+  ["Check your work:", ["jobs", "status", "evidence", "download", "cancel"]],
   ["Account:", ["balance", "limits", "whoami", "login", "logout", "doctor"]],
 ];
 
@@ -51,6 +51,10 @@ const TEXT: Record<string, { summary: string; description?: string; after?: stri
   },
   jobs: { summary: "your recent jobs" },
   status: { summary: "see where one job is" },
+  evidence: {
+    summary: "the full evidence behind a discovery",
+    description: "Print the detailed evidence recorded for a discovery job: every phrase and span behind its candidates, including what was dropped and why. Costs nothing, works only on your own jobs, and expires with the job's 24-hour retention. The compact summary already rides in discover and status output; ask for this only when you need the whole record, and pipe --json through jq rather than reading it whole.",
+  },
   download: { summary: "download a job's dataset, waiting if it is still running" },
   cancel: { summary: "stop a job: always free, you are never charged for cancelling" },
   balance: { summary: "your dollar balance" },

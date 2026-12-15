@@ -39,7 +39,8 @@ spyglass <command> [options]
 | `annotate <input>` | Uploads, runs the job, and downloads the dataset. |
 | `discover <input>` | Names the objects in sampled frames, without labeling. Flat $0.25, included by default (refunded by a linked annotate). |
 | `jobs` | Lists the 20 most recent jobs. |
-| `status <job>` | Prints the state of a job. |
+| `status <job>` | Prints the state of a job. A discover job also carries `candidates`, `suggested` and compact `evidence`. |
+| `evidence <job>` | Prints the full evidence recorded for a discovery job (raw caption answers, every parsed phrase and span). Free, owner-only, expires with the job's 24-hour retention. Pipe `--json` through `jq` instead of reading it whole. |
 | `download <job>` | Waits for the job, up to 90 minutes (45 before CLI 0.2.1), then downloads the dataset. |
 | `cancel <job>` | Cancels a job. Costs $0 in any state, except that cancelling an `--objects auto` run while uploading keeps the $0.25 discovery hold. |
 
@@ -86,7 +87,7 @@ spyglass discover ./video.mp4 --frames 10 --max-cost 0.25
 
 Discovery is a flat $0.25 per execution when it finds objects, whatever the number of sampled frames, $0 when it finds nothing, and included by default: `annotate --discovery-id <discovery_id> --objects "bus,car"` within 24 hours reuses the uploaded media and refunds the fee when the annotation completes. `--standalone` opts out of the refund; an abandoned discovery still pays the fee. One discovery backs one live or completed annotate job.
 
-With waiting, the output is the job with more fields: `cost_used_micro`, `cost_used_usd`, `concepts` (the names found), `discovery_id`, structured `candidates` (each concept plus `aliases` and advisory `warnings`), `suggested` and `experimental_suggestion` (top-10 name lists; a warnings-first heuristic inspired by an offline sanity ranking, not an exact reproduction, and it does not replace `suggested`), `max_classes`, `reusable` with `reusable_unavailable_reason` and `linked_annotate_job_id`, and `expires_at` (authorisation to start an annotate ends 24 hours after creation; an annotate started in time keeps the inputs until it finishes plus retention). Estimates carry a `budget` object separating final cost, upfront amount, temporarily required balance and conditional refund. `concepts` is ranked by `frames_seen`, highest first. Each concept has:
+With waiting, the output is the job with more fields: `cost_used_micro`, `cost_used_usd`, `concepts` (the names found), `discovery_id`, structured `candidates` (each concept plus `aliases` and advisory `warnings`), `suggested` and `experimental_suggestion` (top-10 name lists; a warnings-first heuristic inspired by an offline sanity ranking, not an exact reproduction, and it does not replace `suggested`), compact `evidence` (transformed span forms per concept, dropped spans with structured reasons, capped parsed phrases without spans, verifier rejections and declared truncation — evidence for the caller's taxonomy decision, never applied to `suggested` or `--objects auto`; the full record is `spyglass evidence <job>`), `max_classes`, `reusable` with `reusable_unavailable_reason` and `linked_annotate_job_id`, and `expires_at` (authorisation to start an annotate ends 24 hours after creation; an annotate started in time keeps the inputs until it finishes plus retention). Estimates carry a `budget` object separating final cost, upfront amount, temporarily required balance and conditional refund. `concepts` is ranked by `frames_seen`, highest first. Each concept has:
 
 - `name`: the object name.
 - `categories`: how many times each category label was given to the name, such as `{"animal": 3}`. It can be empty.

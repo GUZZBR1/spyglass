@@ -77,8 +77,9 @@ Example body:
 |---|---|
 | `POST /v1/jobs` | Creates a job. Same body as an estimate (including `discovery_id` with no `files` for agent-guided annotate), plus `max_cost_micro` (integer microdollars; 1 USD = 1,000,000). Send an `idempotency-key` header; keys match exactly. Retry-sequence clients may add `x-spyglass-resume-sequence: 1` (see [Integration guides](/docs/integration-guides#idempotency-keys)). |
 | `GET /v1/jobs` | The 20 most recent jobs. With `?active=1`, the jobs that are still active. With `?request_key=`, the job for that idempotency key, or `null`. |
-| `GET /v1/jobs/:id` | The state of a job, its report and its error. A discover job also carries `discovery_id`, `candidates` (with evidence), `suggested`, `experimental_suggestion`, `reusable`, `reusable_unavailable_reason`, `linked_annotate_job_id`, `expires_at` and `max_classes`. |
+| `GET /v1/jobs/:id` | The state of a job, its report and its error. A discover job also carries `discovery_id`, `candidates`, `suggested`, `experimental_suggestion`, compact `evidence` (transformed span forms, dropped spans with reasons, parsed phrases without spans, verifier rejections; caps declared in `evidence.truncation`), `reusable`, `reusable_unavailable_reason`, `linked_annotate_job_id`, `expires_at` and `max_classes`. The job list omits `evidence`. |
 | `GET /v1/discoveries/:job_id` | Re-reads a discovery by its `discovery_id`: the same job view, for recovering candidates after a lost discover response. `404` when the id is not your discover job or its inputs were purged. |
+| `GET /v1/jobs/:id/evidence` | The full discovery evidence block verbatim: raw caption answers, every parsed phrase and span per frame, relations and verifier rejections. Owner-only (another account's job is `404`), `cache-control: no-store`, inside the job's 24-hour retention; `410` once purged, `404` when no evidence is stored. Free. The CLI form is `spyglass evidence <job>`. |
 | `PUT /v1/jobs/:id/files/:name` | Uploads a file. The body is the raw file. |
 | `POST /v1/jobs/:id/start` | Starts a job after all its files are uploaded. |
 | `POST /v1/jobs/:id/cancel` | Cancels a job. |

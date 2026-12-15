@@ -201,6 +201,22 @@ The output carries:
   ranking, not an exact reproduction of it (`experimental_suggestion_note` says so). It is
   published for comparison only and does not replace `suggested`; treat it as a second
   opinion, not the default.
+- `evidence` — compact structured evidence beside the candidates, for your taxonomy
+  decision: `concepts.<name>.span_forms` (original forms that were transformed into the
+  concept, e.g. "red traffic light" → "traffic light", with counts and frames),
+  `dropped_spans` (spans that became no concept, with the structured `reason`, e.g.
+  "robot arm" dropped as `part_head` — in a robotics project that may be exactly the
+  class you need), `parsed_phrases_without_spans` (parsed caption phrases nothing was
+  extracted from; capped examples, `truncation.omitted` counts what was left out),
+  `verifier_rejections`, `counts` and any declared `degradation`. It is evidence, not a
+  decision: nothing in it merges, promotes or removes a candidate, and
+  `suggested`/`--objects auto` ignore it. Use it with the project context — promote a
+  dropped part, split by an attribute, merge a subtype — or ignore it when the
+  candidates already fit. The full record (raw caption answers, every parsed phrase and
+  span per frame, plus suggested relations) is on demand and free:
+  `spyglass evidence <discovery_id> --json`, ideally piped through `jq` instead of read
+  whole. Evidence is owner-only and expires with the job's 24-hour retention; older
+  discoveries may carry no `evidence` field at all.
 - `reusable`, `reusable_unavailable_reason` and `linked_annotate_job_id` — whether this
   discovery can still back an annotate, and if not, why (`linked_annotate_active`,
   `linked_annotate_completed`, `expired`, `not_completed`) and which annotate holds it.

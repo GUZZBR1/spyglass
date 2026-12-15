@@ -55,7 +55,7 @@ before(async () => {
         jobs.set(id, job); keys.set(key, id);
         return json(job, 201);
       }
-      const match = req.url.match(/^\/v1\/jobs\/(job_\d+)(\/files\/.+|\/start|\/result(\/.+)?)?$/);
+      const match = req.url.match(/^\/v1\/jobs\/(job_\d+)(\/files\/.+|\/start|\/evidence|\/result(\/.+)?)?$/);
       if (match) {
         const job = jobs.get(match[1]);
         if (match[2]?.startsWith("/files/")) { uploads++; return json({ ok: true }); }
@@ -67,12 +67,22 @@ before(async () => {
             Object.assign(job, { discovery_id: job.id, reusable: true, max_classes: 10,
               expires_at: Math.floor(Date.now() / 1000) + 86_400,
               candidates: concepts.map((c) => ({ ...c, aliases: [], warnings: c.verified === false ? ["unverified"] : [] })),
-              suggested: ["cat", "couch"], experimental_suggestion: ["couch", "cat"] });
+              suggested: ["cat", "couch"], experimental_suggestion: ["couch", "cat"],
+              evidence: { version: 1, counts: { frames: 2, raw_captions: 2, raw_captions_truncated: 0, parsed_phrases: 3, spans: 3, dropped_spans: 1, parsed_phrases_without_spans: 1 },
+                concepts: { cat: { span_forms: [{ form: "two cats", count: 1, frames: [0] }] } },
+                dropped_spans: [{ text: "cat tail", reason: "part_head", count: 1, frames: [1] }],
+                detail: { path: `/v1/jobs/${job.id}/evidence`, cli: `spyglass evidence ${job.id}` } } });
           } else {
             job.used_micro = job.reserved_micro; job.used_usd = job.reserved_usd;
             job.report = { images: job.config.frames, objects: job.config.objects.length, failures: [] };
           }
           return json(job);
+        }
+        if (match[2] === "/evidence") {
+          if (!job?.evidence) return json({ error: { code: "not_found", message: "No evidence is stored for this job." } }, 404);
+          return json({ id: job.id, discovery_id: job.id, evidence: { version: 1,
+            frames: [{ frame: 0, raw_caption: "<p>two cats</p>", parsed_phrases: ["two cats"], spans: [], parsed_phrases_without_spans: [] }],
+            relations: [], verifier_rejections: [], counts: job.evidence.counts } });
         }
         if (match[2] === "/result" && expired.has(job.id)) return json({ error: { code: "expired", message: "expired" } }, 410);
         if (match[2] === "/result") return json({ files: ["report.json"] });
@@ -136,6 +146,28 @@ test("discover prints concepts with categories and verified state", async () => 
   const again = await run(["discover", input, "--frames", "5", "--max-cost", "0.25"]);
   assert.equal(JSON.parse(again.stdout).id, data.id, "same command resumes, never double-bills");
   assert.ok(resumeHeaders.length > 0 && resumeHeaders.every((h) => h === "1"), "CLI opts into sequence resolution on create and lookup");
+});
+
+test("discover carries compact evidence; the evidence command fetches the full block", async () => {
+  const result = await run(["discover", input, "--frames", "6", "--max-cost", "0.25"]);
+  assert.equal(result.code, 0, result.stderr);
+  const data = JSON.parse(result.stdout);
+  assert.deepEqual(data.evidence.concepts.cat.span_forms,
+    [{ form: "two cats", count: 1, frames: [0] }], "compact evidence rides in discover output");
+  assert.deepEqual(data.evidence.dropped_spans,
+    [{ text: "cat tail", reason: "part_head", count: 1, frames: [1] }]);
+  assert.equal(data.evidence.detail.cli, `spyglass evidence ${data.id}`);
+  const detail = await run(["evidence", data.id]);
+  assert.equal(detail.code, 0, detail.stderr);
+  const full = JSON.parse(detail.stdout);
+  assert.equal(full.id, data.id);
+  assert.deepEqual(full.evidence.frames[0].parsed_phrases, ["two cats"],
+    "the evidence command prints the full stored block");
+  const human = await run(["--no-json", "evidence", data.id]);
+  assert.equal(human.code, 0, human.stderr);
+  assert.match(human.stdout, /evidence: 3 parsed phrases, 3 spans, 1 dropped/);
+  const missing = await run(["evidence", "job_999"]);
+  assert.notEqual(missing.code, 0, "unknown job fails instead of inventing evidence");
 });
 
 test("estimate --objects auto shows discover + annotate + total", async () => {
