@@ -267,7 +267,7 @@ Example values, a request over `--max-cost`:
 {
   "error": {
     "code": "over_max_cost",
-    "message": "This job can cost $0.333334, above the authorized maximum.",
+    "message": "This job can cost $0.34, above the authorized maximum.",
     "hint": "The job would exceed --max-cost. Re-estimate, then raise the cap only with the user's approval.",
     "next": "spyglass estimate <input> --objects <list>"
   }

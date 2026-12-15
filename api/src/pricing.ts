@@ -28,7 +28,24 @@ export const PRICING = {
 export const videoFramesMicro = (frames: number) => Math.ceil((frames * 5000) / 3);
 export const imagesMicro = (images: number) => images * PRICING.image_micro;
 export const usd = (micro: number) => micro / 1_000_000;
-/** Display form: $20.00, $0.25, $0.012. Never rounded: a quoted cost must
- *  still cover the job when sent back as the maximum. */
+/* Human display only, always in whole cents; JSON, ledger and prices stay exact
+ * in microdollars. Which way to round depends on what the number promises:
+ *   dollars      nearest cent: settled amounts and balances.
+ *   dollarsCeil  up: estimates, reservations and "needs X". A quoted cost must
+ *                still cover the job when sent back as the maximum.
+ *   dollarsFloor down: a balance that is short, so it never looks like enough.
+ * Same rule as cli/src/index.ts. */
+const CENT = 10_000; // microdollars
+/** Whole cents to text, by integer arithmetic. A non-zero amount that lands on
+ *  zero cents reads "<$0.01", never "$0.00" (which would look free). */
+const centsText = (cents: number, micro: number) => {
+  if (cents === 0 && micro > 0) return "<$0.01";
+  const abs = Math.abs(cents);
+  return `${cents < 0 ? "-" : ""}$${(abs - (abs % 100)) / 100}.${String(abs % 100).padStart(2, "0")}`;
+};
+/** Cents at or below the amount (also for negative amounts). */
+const centsBelow = (micro: number) => (micro - (((micro % CENT) + CENT) % CENT)) / CENT;
 export const dollars = (micro: number) =>
-  `$${usd(micro).toFixed(6).replace(/(\.\d{2,}?)0+$/, "$1")}`;
+  centsText(Math.sign(micro) * centsBelow(Math.abs(micro) + CENT / 2) || 0, micro);
+export const dollarsCeil = (micro: number) => centsText(-centsBelow(-micro) || 0, micro);
+export const dollarsFloor = (micro: number) => centsText(centsBelow(micro), micro);
