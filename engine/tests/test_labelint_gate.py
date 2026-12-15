@@ -248,3 +248,50 @@ def test_segmentation_fixture_rejects_detection_boxes(labelint, tmp_path):
     assert result["blocking"] == []
     with pytest.raises(ValueError, match="expected polygon coordinates"):
         gate.verify_fixture(dataset, "yolo-seg", result)
+
+
+def test_fixture_rejects_coco_bbox_regression(labelint, tmp_path):
+    dataset = gate.make_fixture(tmp_path, "coco")
+    path = dataset / "annotations.json"
+    data = json.loads(path.read_text())
+    box = data["annotations"][0]["bbox"]
+    box[2], box[3] = box[3], box[2]
+    path.write_text(json.dumps(data))
+    result = gate.gate_dataset(dataset, "coco")
+    assert result["blocking"] == []
+    with pytest.raises(ValueError, match="unexpected fixture bbox"):
+        gate.verify_fixture(dataset, "coco", result)
+
+
+def test_fixture_rejects_duplicate_image(labelint, tmp_path):
+    dataset = gate.make_fixture(tmp_path, "yolo")
+    shutil.copyfile(dataset / "images/000000.jpg", dataset / "images/000001.jpg")
+    result = gate.gate_dataset(dataset, "yolo")
+    assert "duplicate-image" in rules(result["quality"])
+    with pytest.raises(ValueError, match="unexpected quality findings"):
+        gate.verify_fixture(dataset, "yolo", result)
+
+
+def test_fixture_rejects_lost_coco_class(labelint, tmp_path):
+    dataset = gate.make_fixture(tmp_path, "coco")
+    path = dataset / "annotations.json"
+    data = json.loads(path.read_text())
+    for ann in data["annotations"]:
+        ann["category_id"] = 1
+    path.write_text(json.dumps(data))
+    result = gate.gate_dataset(dataset, "coco")
+    assert "unused-class" in rules(result["quality"])
+    with pytest.raises(ValueError, match="unexpected quality findings|one annotation per fixture class"):
+        gate.verify_fixture(dataset, "coco", result)
+
+
+def test_fixture_rejects_rectangular_segmentation(labelint, tmp_path):
+    dataset = gate.make_fixture(tmp_path, "yolo-seg")
+    path = dataset / "labels/000000.txt"
+    rows = path.read_text().splitlines()
+    rows[0] = "0 0.20 0.125 0.63 0.125 0.63 0.6125 0.20 0.6125"
+    path.write_text("\n".join(rows) + "\n")
+    result = gate.gate_dataset(dataset, "yolo-seg")
+    assert result["blocking"] == []
+    with pytest.raises(ValueError, match="expected L-shaped fixture polygon"):
+        gate.verify_fixture(dataset, "yolo-seg", result)

@@ -17,6 +17,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      # Export-only subset of engine/requirements*.txt avoids torch and Modal.
+      # Keep shared version pins in sync when the engine requirements change.
       - run: >-
           python -m pip install
           labelint==0.15.0

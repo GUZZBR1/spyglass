@@ -232,6 +232,19 @@ def verify_fixture(dataset, fmt, result):
     if summary["images"] != 3 or summary["annotations"] != 6:
         raise ValueError(f"{fmt}: expected 3 images and 6 annotations, got "
                          f"{summary['images']} images and {summary['annotations']} annotations")
+    if result["quality"]:
+        raise ValueError(f"{fmt}: fixture has unexpected quality findings: "
+                         f"{[issue['rule'] for issue in result['quality']]}")
+    if fmt == "coco":
+        data = json.loads((Path(dataset) / "annotations.json").read_text())
+        expected_boxes = {1: [20, 10, 44, 40], 2: [60, 55, 25, 15]}
+        for image in data["images"]:
+            annotations = [ann for ann in data["annotations"] if ann["image_id"] == image["id"]]
+            if sorted(ann["category_id"] for ann in annotations) != [1, 2]:
+                raise ValueError("coco: expected one annotation per fixture class on each image")
+            for ann in annotations:
+                if ann["bbox"] != expected_boxes[ann["category_id"]]:
+                    raise ValueError(f"coco: unexpected fixture bbox for annotation {ann['id']}")
     if fmt in ("yolo", "yolo-seg"):
         for index in range(3):
             path = Path(dataset) / "labels" / f"{index:06d}.txt"
@@ -242,6 +255,8 @@ def verify_fixture(dataset, fmt, result):
                 coordinates = len(row) - 1
                 if fmt == "yolo-seg" and (coordinates < 6 or coordinates % 2):
                     raise ValueError(f"{fmt}: expected polygon coordinates in {path}")
+                if fmt == "yolo-seg" and row[0] == "0" and coordinates <= 8:
+                    raise ValueError(f"{fmt}: expected L-shaped fixture polygon in {path}")
                 if fmt == "yolo" and coordinates != 4:
                     raise ValueError(f"{fmt}: expected bounding box coordinates in {path}")
 

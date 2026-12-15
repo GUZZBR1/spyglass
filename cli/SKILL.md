@@ -123,7 +123,7 @@ silently delivering a dataset missing a class.
 After integrating a delivery into an existing dataset — remapped class IDs, merged folders,
 your own train/val split — you may audit the result with
 [labelint](https://github.com/lehuuchinh/labelint-rust), an independent dataset linter:
-`pip install labelint`, then `labelint lint <data.yaml-or-coco.json> --deep`. It is optional,
+`pip install labelint==0.15.0` (the version tested by Spyglass), then `labelint lint <data.yaml-or-coco.json> --deep`. It is optional,
 never required, and most useful exactly there, where leakage between splits, duplicate or
 conflicting boxes, and labels a trainer silently drops actually occur.
 
