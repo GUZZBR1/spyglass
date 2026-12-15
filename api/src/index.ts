@@ -367,19 +367,237 @@ const experimentalNames = (list: Candidate[]) => list
     || a.name.localeCompare(b.name))
   .slice(0, LIMITS.concepts).map((c) => c.name);
 
+/**
+ * Evidence phase 1: structured evidence the calling agent can act on.
+ *
+ * Phase 0 preserved the full block in the stored report (`report.evidence`:
+ * raw caption answers and parsed phrases per frame, every span with its
+ * fate, relations, verifier rejections, declared degradation) and exposed
+ * none of it. Phase 1 exposes it in two
+ * tiers, derived at read time from that stored block — no new storage, no
+ * engine change, and jobs stored before this change expose the same shape:
+ *
+ * - Compact, by default: an `evidence` field beside `candidates`/`suggested`
+ *   on every single-job view of a discover job. It carries only the delta
+ *   candidates do not already carry: the span forms that were transformed
+ *   into each concept ("red traffic light" -> "traffic light"), the spans
+ *   that were dropped with their structured reason ("robot arm",
+ *   part_head), capped examples of parsed phrases no span came from,
+ *   verifier rejections summarised, and any degradation the preservation
+ *   itself declared. Raw caption answers stay in the detail tier. Relations stay in the detail tier
+ *   (only their count rides along): a lexical suffix relation is derivable
+ *   from candidate names, and measured on the 20-frame street corpus the
+ *   full relation list alone costs ~590 agent tokens. Caps are declared in
+ *   `truncation`, never silent. The job list omits the field: twenty
+ *   compact blocks would bury the listing they ride on.
+ * - Detailed, on demand: GET /v1/jobs/:id/evidence returns the stored block
+ *   verbatim (hundreds of phrases; the agent asks for it explicitly, e.g.
+ *   `spyglass evidence <job> | jq ...`, instead of paying for it on every
+ *   poll). Owner-only through ownJob, like every job surface.
+ *
+ * Privacy, isolation and retention are inherited, not re-decided: the
+ * phrases describe the owner's own media and return only to the owner's
+ * account; nothing is written to file storage, so there is no downloadable
+ * artifact and no new lifetime. Explicit delete already scrubs
+ * `$.evidence` immediately and the retention sweep tombstones the whole
+ * report, so both tiers die exactly when the stored block does.
+ *
+ * Nothing here feeds ranking: candidates, suggested and the auto selection
+ * are computed exactly as before, from concepts alone. Evidence is
+ * preserved for the agent's taxonomy decision, never applied by us —
+ * dropped spans and transformed forms are shown, not merged, promoted or
+ * removed. Derivation is defensive by contract: a missing block omits the
+ * field (nothing invented for older jobs), and a malformed or truncated
+ * block degrades to `available: false` instead of failing the job view.
+ */
+const EVIDENCE_CAPS = { concepts: 50, span_forms_per_concept: 5, dropped_spans: 50,
+  parsed_phrases_without_spans_examples: 10, verifier_rejections: 50 };
+type EvidenceEntry = { form: string; count: number; frames: number[] };
+
+function compactEvidence(stored: unknown, jobId: string) {
+  const detail = { path: `/v1/jobs/${jobId}/evidence`, cli: `spyglass evidence ${jobId}` };
+  // Absent (pre-evidence job) omits the field; present but malformed must
+  // not look absent — it degrades declared, like any other corrupt block.
+  if (stored == null) return null;
+  if (typeof stored !== "object" || Array.isArray(stored))
+    return { version: 1, available: false, degradation: null, detail,
+      note: "Evidence was recorded in a form this API cannot summarise; the detail endpoint returns it as stored." };
+  const block = stored as Record<string, unknown>;
+  const version = typeof block.version === "number" ? block.version : 1;
+  const degradation = block.degradation && typeof block.degradation === "object"
+    ? block.degradation : null;
+  // Never manufacture an empty summary from corrupt or future-incompatible
+  // frame data. Null phrases/indices are valid when extraction was unknown.
+  const validFrame = (raw: unknown) => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
+    const frame = raw as Record<string, unknown>;
+    if (!Number.isInteger(frame.frame) || (frame.frame as number) < 0 || !Array.isArray(frame.spans)) return false;
+    const parsed = frame.parsed_phrases ?? frame.phrases;
+    if (parsed != null && (!Array.isArray(parsed) || parsed.some((p) => typeof p !== "string"))) return false;
+    const without = frame.parsed_phrases_without_spans ?? frame.phrases_without_spans;
+    if (without != null && (!Array.isArray(without) || !Array.isArray(parsed)
+      || without.some((i) => !Number.isInteger(i) || i < 0 || i >= parsed.length))) return false;
+    return frame.spans.every((span) => {
+      if (!span || typeof span !== "object" || Array.isArray(span)) return false;
+      const item = span as Record<string, unknown>;
+      // Every span has exactly one destination: the concept it fed, or
+      // the structured reason it was dropped. Neither (or both) is
+      // malformed — it must degrade declared, never vanish silently.
+      const fed = typeof item.concept === "string" && item.concept.length > 0;
+      const droppedSpan = typeof item.dropped_reason === "string"
+        && item.dropped_reason.length > 0;
+      return typeof item.text === "string" && fed !== droppedSpan
+        && (item.concept == null || fed)
+        && (item.dropped_reason == null || droppedSpan);
+    });
+  };
+  if (!Array.isArray(block.frames) || (degradation && block.frames.length === 0)
+      || !block.frames.every(validFrame))
+    // Includes the engine's minimal degraded block (frames dropped to stay
+    // inside its size budget, or preservation failed): declared, with the
+    // degradation record carried through, never dressed up as empty.
+    return { version, available: false, degradation, detail,
+      note: "Evidence was recorded in a form this API cannot summarise; the detail endpoint returns it as stored." };
+  const forms = new Map<string, Map<string, EvidenceEntry>>();
+  const dropped = new Map<string, EvidenceEntry & { reason: string }>();
+  const withoutExamples: { frame: number; phrase: string }[] = [];
+  let phrases = 0, spans = 0, droppedTotal = 0, withoutTotal = 0, unknownFrames = 0;
+  let rawCaptions = 0, rawTruncated = 0;
+  const noteFrame = (entry: EvidenceEntry, frame: number) => {
+    entry.count += 1;
+    if (!entry.frames.includes(frame)) entry.frames.push(frame);
+  };
+  for (const rawFrame of block.frames) {
+    const frame = (rawFrame && typeof rawFrame === "object" ? rawFrame : {}) as Record<string, unknown>;
+    const index = Number.isInteger(frame.frame) ? frame.frame as number : 0;
+    // Stored naming distinguishes the raw caption answer from the parsed
+    // phrases extracted from it; the pre-adjustment names are accepted too
+    // so a block stored by either shape summarises the same way.
+    const parsed = frame.parsed_phrases ?? frame.phrases;
+    const framePhrases = Array.isArray(parsed)
+      ? parsed.filter((p): p is string => typeof p === "string") : null;
+    phrases += framePhrases?.length ?? 0;
+    if (typeof frame.raw_caption === "string") rawCaptions += 1;
+    if (frame.raw_caption_truncated === true) rawTruncated += 1;
+    const withoutIndices = frame.parsed_phrases_without_spans ?? frame.phrases_without_spans;
+    if (Array.isArray(withoutIndices) && framePhrases) {
+      for (const at of withoutIndices) {
+        if (!Number.isInteger(at) || !framePhrases[at as number]) continue;
+        withoutTotal += 1;
+        if (withoutExamples.length < EVIDENCE_CAPS.parsed_phrases_without_spans_examples)
+          withoutExamples.push({ frame: index, phrase: framePhrases[at as number] });
+      }
+    } else unknownFrames += 1;
+    for (const rawSpan of Array.isArray(frame.spans) ? frame.spans : []) {
+      const span = (rawSpan && typeof rawSpan === "object" ? rawSpan : {}) as Record<string, unknown>;
+      if (typeof span.text !== "string") continue;
+      spans += 1;
+      if (typeof span.dropped_reason === "string") {
+        droppedTotal += 1;
+        const key = `${span.text.toLowerCase()}\0${span.dropped_reason}`;
+        const entry = dropped.get(key)
+          ?? { form: span.text, reason: span.dropped_reason, count: 0, frames: [] };
+        noteFrame(entry, index);
+        dropped.set(key, entry);
+      } else if (typeof span.concept === "string"
+          && span.text.toLowerCase() !== span.concept.toLowerCase()) {
+        // Only transformed forms: the identical form, aliases and example
+        // phrases are already in candidates, so repeating them would pay
+        // agent tokens for no new information.
+        const byForm = forms.get(span.concept) ?? new Map<string, EvidenceEntry>();
+        const entry = byForm.get(span.text.toLowerCase())
+          ?? { form: span.text, count: 0, frames: [] };
+        noteFrame(entry, index);
+        byForm.set(span.text.toLowerCase(), entry);
+        forms.set(span.concept, byForm);
+      }
+    }
+  }
+  const byCountThenName = (a: EvidenceEntry, b: EvidenceEntry) =>
+    b.count - a.count || a.form.localeCompare(b.form);
+  let formsOmitted = 0;
+  const concepts: Record<string, { span_forms: EvidenceEntry[] }> = {};
+  // Global cap, not just per concept: the compact tier's token budget is
+  // a contract, not a function of how pathological the corpus is. The
+  // most-evidenced concepts stay; omissions are counted, never silent.
+  const orderedConcepts = [...forms.entries()]
+    .map(([name, byForm]) => ({ name, orderedForms: [...byForm.values()].sort(byCountThenName),
+      total: [...byForm.values()].reduce((sum, entry) => sum + entry.count, 0) }))
+    .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
+  const keptConcepts = orderedConcepts.slice(0, EVIDENCE_CAPS.concepts);
+  const conceptsOmitted = orderedConcepts.length - keptConcepts.length;
+  for (const { orderedForms } of orderedConcepts.slice(EVIDENCE_CAPS.concepts))
+    formsOmitted += orderedForms.length;
+  for (const { name, orderedForms } of keptConcepts.sort((a, b) => a.name.localeCompare(b.name))) {
+    formsOmitted += Math.max(0, orderedForms.length - EVIDENCE_CAPS.span_forms_per_concept);
+    concepts[name] = { span_forms: orderedForms.slice(0, EVIDENCE_CAPS.span_forms_per_concept) };
+  }
+  const droppedRanked = [...dropped.values()].sort(byCountThenName)
+    .map(({ form, reason, count, frames }) => ({ text: form, reason, count, frames }));
+  const rejections = (Array.isArray(block.verifier_rejections) ? block.verifier_rejections : [])
+    .flatMap((raw) => {
+      const rejection = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+      const concept = (rejection.concept && typeof rejection.concept === "object"
+        ? rejection.concept : {}) as Record<string, unknown>;
+      if (typeof concept.name !== "string") return [];
+      const checks = (Array.isArray(rejection.checks) ? rejection.checks : [])
+        .map((check) => (check as Record<string, unknown>)?.probability)
+        .filter((p): p is number => typeof p === "number");
+      return [{ name: concept.name,
+        reason: typeof rejection.reason === "string" ? rejection.reason : null,
+        threshold: typeof rejection.threshold === "number" ? rejection.threshold : null,
+        max_probability: checks.length
+          ? checks.reduce((best, p) => Math.max(best, p), checks[0]) : null,
+        candidate_frames: Array.isArray(rejection.candidate_frames)
+          ? rejection.candidate_frames.filter((f) => Number.isInteger(f)) : [] }];
+    });
+  return {
+    version,
+    counts: { frames: block.frames.length, raw_captions: rawCaptions,
+      raw_captions_truncated: rawTruncated, parsed_phrases: phrases, spans,
+      dropped_spans: droppedTotal, parsed_phrases_without_spans: withoutTotal },
+    degradation,
+    concepts,
+    dropped_spans: droppedRanked.slice(0, EVIDENCE_CAPS.dropped_spans),
+    parsed_phrases_without_spans: { total: withoutTotal, unknown_frames: unknownFrames,
+      examples: withoutExamples,
+      truncated: withoutTotal > withoutExamples.length },
+    relations_total: Array.isArray(block.relations) ? block.relations.length : 0,
+    verifier_rejections: rejections.slice(0, EVIDENCE_CAPS.verifier_rejections),
+    truncation: { caps: EVIDENCE_CAPS, omitted: {
+      concepts: conceptsOmitted,
+      span_forms: formsOmitted,
+      dropped_spans: Math.max(0, droppedRanked.length - EVIDENCE_CAPS.dropped_spans),
+      parsed_phrases_without_spans_examples: withoutTotal - withoutExamples.length,
+      verifier_rejections: Math.max(0, rejections.length - EVIDENCE_CAPS.verifier_rejections) } },
+    detail,
+    note: "Evidence, not decisions: transformed forms, dropped spans and parsed phrases without spans are preserved as recorded. Nothing here merges, promotes or removes a candidate; taxonomy is the calling agent's call. Raw captions, full parsed phrases, spans and relations: the detail endpoint.",
+  };
+}
+
 const ACTIVE_LINK = "('uploading','queued','processing','completed')";
-async function view(env: Env, job: Job) {
+// Evidence expires with the discovery report, regardless of an annotate
+// job retaining the discovery's inputs for longer. Check at read time as
+// well as in the sweep, which runs periodically and in bounded batches.
+const evidenceExpired = (job: Job) =>
+  ["completed", "failed", "cancelled"].includes(job.state) && job.updated_at <= now() - RETENTION;
+async function view(env: Env, job: Job, options: { evidence?: boolean } = {}) {
   const config = JSON.parse(job.config) as Config;
   const stored = job.report ? JSON.parse(job.report) : null;
   const discovery = config.kind === "discover" ? candidates(stored) : null;
-  // Evidence phase 0: the stored discover report carries an internal
-  // evidence block (original caption phrases, dropped spans, verifier
-  // rejections). It is preserved for the evidence contract, not exposed:
-  // the public report, candidates and suggested stay exactly as before
-  // until a phase-1 exposure decision. concepts.json never contains it
-  // (rewritten from concepts alone in the done handler).
+  // The stored block itself never rides in the public report (phase 0
+  // contract); phase 1 exposes the compact derivation beside candidates
+  // and the verbatim block only through the detail endpoint.
+  // concepts.json never contains either (rewritten from concepts alone
+  // in the done handler).
   const report = stored && typeof stored === "object" ? { ...stored } : stored;
   if (report) delete report.evidence;
+  let evidence = null;
+  if (discovery && options.evidence !== false && !evidenceExpired(job)) {
+    try { evidence = compactEvidence(stored?.evidence, job.id); }
+    catch { evidence = { version: 1, available: false,
+      detail: { path: `/v1/jobs/${job.id}/evidence`, cli: `spyglass evidence ${job.id}` } }; }
+  }
   return {
     id: job.id, state: job.state, unit: job.unit,
     // Historical credit amounts are never dressed up as dollars.
@@ -392,6 +610,7 @@ async function view(env: Env, job: Job) {
     ...(job.progress ? { progress: JSON.parse(job.progress) as Progress } : {}),
     created_at: job.created_at, updated_at: job.updated_at,
     ...(discovery ? await discoveryState(env, job, discovery) : {}),
+    ...(evidence ? { evidence } : {}),
   };
 }
 
@@ -1163,22 +1382,50 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     const rows = await env.DB.prepare(activeOnly
       ? "SELECT * FROM jobs WHERE user_id = ? AND purged_at IS NULL AND state IN ('uploading', 'queued', 'processing') ORDER BY created_at DESC LIMIT 100"
       : "SELECT * FROM jobs WHERE user_id = ? AND purged_at IS NULL ORDER BY created_at DESC LIMIT 20").bind(me.id).all<Job>();
-    const jobs = await Promise.all(rows.results.map(async (j) => view(env, await reconcile(env, j))));
+    // The list omits compact evidence (see compactEvidence): it is a
+    // single-job surface, fetched with the job it describes.
+    const jobs = await Promise.all(rows.results.map(async (j) =>
+      view(env, await reconcile(env, j), { evidence: false })));
     return Response.json({ jobs: activeOnly ? jobs.filter((j) => ["uploading", "queued", "processing"].includes(j.state)) : jobs });
   }
 
-  if ((match = path.match(/^\/v1\/jobs\/(job_\w+)(?:\/(files|start|cancel|result)(?:\/(.+))?)?$/))) {
+  if ((match = path.match(/^\/v1\/jobs\/(job_\w+)(?:\/(files|start|cancel|result|evidence)(?:\/(.+))?)?$/))) {
     const [, jobId, action, rest] = match;
     const job = await ownJob(env, me.id, jobId);
     const name = rest ? decodeURIComponent(rest) : "";
     // A tombstone is only an idempotency record: the job itself is gone.
-    // Result checks still answer 410 so a client holding a completed
-    // attempt knows its files expired and may start a new attempt.
+    // Result and evidence checks still answer 410 so a client holding a
+    // completed attempt knows its files and evidence expired and may
+    // start a new attempt.
     if (job.purged_at) {
-      if (action === "result" && method === "GET") throw new Fail(410, "expired", "Results are deleted 24 hours after completion.");
+      if ((action === "result" || action === "evidence") && method === "GET")
+        throw new Fail(410, "expired", "Results are deleted 24 hours after completion.");
       throw new Fail(404, "not_found", "No such job.");
     }
     if (!action && method === "GET") return Response.json(await view(env, job));
+    if (action === "evidence" && method === "GET" && !rest) {
+      // Detailed evidence, on demand: the stored block verbatim. Owner-only
+      // by construction (ownJob above: another account's job is a 404,
+      // indistinguishable from missing), no file-storage artifact, and
+      // no-store because it carries the owner's raw caption phrases. It
+      // lives and dies with the stored report: explicit delete scrubs it
+      // immediately, retention tombstones answer 410 above.
+      if ((JSON.parse(job.config) as Config).kind !== "discover")
+        throw new Fail(404, "not_found", "No evidence for this job: evidence is recorded for discover jobs.");
+      if (["uploading", "queued", "processing"].includes(job.state))
+        throw new Fail(409, "not_ready", `Job is ${job.state}.`);
+      if (evidenceExpired(job))
+        throw new Fail(410, "expired", "Evidence expires 24 hours after the discovery ends.");
+      const stored = job.report ? JSON.parse(job.report) : null;
+      if (stored?.evidence == null)
+        throw new Fail(404, "not_found",
+          "No evidence is stored for this job. It may predate evidence recording, or the job was deleted.");
+      if (typeof stored.evidence !== "object" || Array.isArray(stored.evidence))
+        throw new Fail(404, "not_found",
+          "Stored evidence for this job is malformed and cannot be returned.");
+      return Response.json({ id: jobId, discovery_id: jobId, evidence: stored.evidence },
+        { headers: { "cache-control": "no-store" } });
+    }
     if (action === "files") {
       const spec = (JSON.parse(job.files) as FileSpec[]).find((f) => f.name === name);
       if (job.state !== "uploading" || !spec) throw new Fail(409, "not_expected", "This job is not waiting for that file.");
@@ -1294,9 +1541,9 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
         `Discovery inputs are in use by annotate job ${liveLink.id}. Wait for it to finish, or cancel it first.`);
       await purge(env, `${jobId}/`);
       // The rest of the report keeps its existing retention behaviour
-      // (scrubbed by the scheduled sweep), but the internal evidence
-      // block holds the user's raw caption phrases: an explicit delete
-      // removes it now, not at retention.
+      // (scrubbed by the scheduled sweep), but the evidence block holds
+      // the user's raw caption phrases: an explicit delete removes it
+      // now, not at retention, so both evidence tiers stop answering.
       await env.DB.prepare(
         "UPDATE jobs SET report = json_remove(report, '$.evidence') WHERE id = ? AND report IS NOT NULL")
         .bind(jobId).run();
@@ -1309,7 +1556,14 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
 export default {
   async fetch(request, env, ctx) {
     try {
-      return await route(request, env, ctx);
+      const response = await route(request, env, ctx);
+      // Compact evidence is sensitive too, including on recovery and
+      // idempotency views. Protect all job/discovery JSON responses.
+      const path = new URL(request.url).pathname;
+      if (/^\/v1\/(?:jobs|discoveries)(?:\/|$)/.test(path)
+          && response.headers.get("content-type")?.includes("application/json"))
+        response.headers.set("cache-control", "no-store");
+      return response;
     } catch (error) {
       if (error instanceof URIError) error = new Fail(400, "bad_path", "Malformed URL.");
       if (error instanceof Fail) {
@@ -1348,6 +1602,14 @@ export default {
       `EXISTS (SELECT 1 FROM jobs a WHERE json_extract(a.config, '$.asset_job') = ${id}
          AND (a.state IN ('uploading','queued','processing') OR a.updated_at >= ${cutoff}))`;
     const cutoff = now() - RETENTION;
+    // Drop private caption evidence on its own schedule. An asset-linked
+    // annotate may still need the discovery's inputs, but never its evidence.
+    await env.DB.prepare(`UPDATE jobs SET report = json_remove(report, '$.evidence')
+      WHERE id IN (SELECT id FROM jobs WHERE state IN ('completed','failed','cancelled')
+        AND purged_at IS NULL AND updated_at <= ? AND report IS NOT NULL
+        AND json_extract(config, '$.kind') = 'discover'
+        AND json_type(report, '$.evidence') IS NOT NULL ORDER BY updated_at LIMIT 100)`)
+      .bind(cutoff).run();
     const old = await env.DB.prepare(
       `SELECT id FROM jobs WHERE state IN ('completed','failed','cancelled') AND purged_at IS NULL AND updated_at < ?
        AND NOT ${assetInUse("jobs.id", "?")} ORDER BY updated_at LIMIT 100`)

@@ -690,6 +690,51 @@
         ]
       }
     },
+    "/v1/jobs/{id}/evidence": {
+      "get": {
+        "description": "Detailed discovery evidence on demand: the stored block verbatim (raw caption answers, parsed phrases, spans, relations, verifier rejections), instead of paying for hundreds of phrases on every job poll — the compact summary rides in the single-job view as `evidence`. Owner-only: another account's job is indistinguishable from a missing one. Free, `cache-control: no-store`, and inaccessible 24 hours after discovery ends, even if linked inputs are retained: explicit delete removes it immediately when allowed, and a periodic sweep scrubs the stored block. After expiry this returns `410` with code `expired`. `404` when no evidence is stored (annotate job, discovery recorded before evidence existed, or deleted job); `409` while the discovery is still running.",
+        "operationId": "getJobEvidence",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvidenceDetail"
+                }
+              }
+            },
+            "description": "The full evidence block for this discovery."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "410": {
+            "$ref": "#/components/responses/Gone"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "summary": "Get a discovery job's full evidence",
+        "tags": [
+          "Jobs"
+        ]
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/JobId"
+        }
+      ]
+    },
     "/v1/jobs/{id}/result": {
       "get": {
         "description": "Results are deleted 24 hours after completion; after that this returns `410` with code `expired`.",
@@ -1292,6 +1337,253 @@
         ],
         "type": "object"
       },
+      "EvidenceCompact": {
+        "description": "Compact discovery evidence beside candidates on a single-job view (omitted from the job list): only the delta candidates do not carry. Evidence, not decisions — nothing here merges, promotes or removes a candidate, and suggested/auto ranking ignore it. Absent on annotate jobs and on discoveries recorded before evidence existed; `available: false` when the stored block cannot be summarised (the detail endpoint still returns it).",
+        "properties": {
+          "available": {
+            "type": "boolean",
+            "description": "Only present as false when the stored evidence cannot be summarised compactly."
+          },
+          "concepts": {
+            "type": "object",
+            "description": "Per concept, the original span forms that were transformed into it (identical forms, aliases and example phrases are already in candidates). Capped per concept and in total (most-evidenced concepts kept); see truncation.",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "span_forms": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "form": {
+                        "type": "string"
+                      },
+                      "count": {
+                        "type": "integer"
+                      },
+                      "frames": {
+                        "type": "array",
+                        "items": {
+                          "type": "integer"
+                        }
+                      }
+                    },
+                    "required": [
+                      "form",
+                      "count",
+                      "frames"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "span_forms"
+              ]
+            }
+          },
+          "counts": {
+            "type": "object",
+            "properties": {
+              "frames": {
+                "type": "integer"
+              },
+              "raw_captions": {
+                "type": "integer"
+              },
+              "raw_captions_truncated": {
+                "type": "integer"
+              },
+              "parsed_phrases": {
+                "type": "integer"
+              },
+              "spans": {
+                "type": "integer"
+              },
+              "dropped_spans": {
+                "type": "integer"
+              },
+              "parsed_phrases_without_spans": {
+                "type": "integer"
+              }
+            }
+          },
+          "degradation": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true,
+            "description": "Declared by preservation itself when evidence had to be degraded to stay inside its size budget (for example raw caption bodies dropped); null when nothing was dropped."
+          },
+          "detail": {
+            "type": "object",
+            "description": "Where the full evidence block lives.",
+            "properties": {
+              "path": {
+                "type": "string",
+                "example": "/v1/jobs/job_x/evidence"
+              },
+              "cli": {
+                "type": "string",
+                "example": "spyglass evidence job_x"
+              }
+            }
+          },
+          "dropped_spans": {
+            "type": "array",
+            "description": "Spans that became no concept, aggregated with the structured reason that dropped them. Capped; see truncation.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string",
+                  "example": "part_head"
+                },
+                "count": {
+                  "type": "integer"
+                },
+                "frames": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  }
+                }
+              },
+              "required": [
+                "text",
+                "reason",
+                "count",
+                "frames"
+              ]
+            }
+          },
+          "note": {
+            "type": "string"
+          },
+          "parsed_phrases_without_spans": {
+            "type": "object",
+            "properties": {
+              "total": {
+                "type": "integer"
+              },
+              "unknown_frames": {
+                "type": "integer",
+                "description": "Frames where coverage is unknowable (no caption or extraction failed); total counts known phrases only."
+              },
+              "examples": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "frame": {
+                      "type": "integer"
+                    },
+                    "phrase": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "truncated": {
+                "type": "boolean"
+              }
+            }
+          },
+          "relations_total": {
+            "type": "integer",
+            "description": "Suggested relations are in the detailed block only; this counts them."
+          },
+          "truncation": {
+            "type": "object",
+            "description": "Caps are declared, never silent.",
+            "properties": {
+              "caps": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer"
+                }
+              },
+              "omitted": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "verifier_rejections": {
+            "type": "array",
+            "description": "Concepts removed by visual verification. Capped in total; see truncation.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "threshold": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "max_probability": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "candidate_frames": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          },
+          "version": {
+            "type": "integer",
+            "example": 1
+          }
+        },
+        "required": [
+          "version",
+          "detail"
+        ],
+        "type": "object"
+      },
+      "EvidenceDetail": {
+        "description": "The full stored discovery evidence block, verbatim: raw caption answers and parsed phrases per frame, every span with its fate, suggested relations with their basis, verifier rejections with scores, and any declared degradation. Owner-only, inaccessible 24 hours after discovery ends.",
+        "properties": {
+          "id": {
+            "pattern": "^job_\\w+$",
+            "type": "string"
+          },
+          "discovery_id": {
+            "pattern": "^job_\\w+$",
+            "type": "string"
+          },
+          "evidence": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "Versioned evidence block as stored (version 1: frames[] with raw_caption/parsed_phrases/spans, relations[], verifier_rejections[], degradation, counts). Fields may be added within a version; a degraded block is returned as recorded."
+          }
+        },
+        "required": [
+          "id",
+          "evidence"
+        ],
+        "type": "object"
+      },
       "FileSpec": {
         "description": "A media file the job will process. Names must be unique within the job, at most 200 characters, with no path separators and no leading dot; the extension must be jpg, jpeg, png, webp, bmp, mp4, mov, mkv, webm or avi.",
         "properties": {
@@ -1341,6 +1633,10 @@
               "string",
               "null"
             ]
+          },
+          "evidence": {
+            "$ref": "#/components/schemas/EvidenceCompact",
+            "description": "Discover jobs only, single-job views only: compact structured evidence beside candidates. The full block is GET /v1/jobs/{id}/evidence."
           },
           "experimental_suggestion": {
             "description": "Discover jobs: experimental warnings-first ordering of candidate names, for comparison only; it does not replace `suggested`.",

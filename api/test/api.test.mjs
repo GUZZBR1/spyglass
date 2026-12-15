@@ -667,26 +667,34 @@ test("discover standalone is a flat US$0.25, settled once on success", async () 
   assert.ok(files.includes("frames/frame_000.jpg"));
 });
 
-test("evidence is preserved internally, never exposed, and dies with purge", async () => {
-  const { token } = await account("evidence", 1000);
+test("evidence is compact in the job view, detailed on demand, owner-only, and dies with purge", async () => {
+  const { token } = await account("evidence", 2000);
+  const { token: other } = await account("evidence-other", 10);
   const evidence = { version: 1,
     frames: [{ frame: 0,
-      raw_caption: "A street. <p>a silver city bus</p><|mt_start|><|mt_0001|><|mt_end|> and <p>the robot arm</p><|mt_start|><|mt_0002|><|mt_end|>.",
+      raw_caption: "A street. <p>a silver city bus</p> and <p>the robot arm</p>.",
       raw_caption_chars: 118, raw_caption_truncated: false,
-      parsed_phrases: ["a silver city bus", "the robot arm"],
-      spans: [{ text: "robot arm", category: "physical object", phrase_index: 1,
-        normalized: null, concept: null, dropped_reason: "part_head" }],
-      parsed_phrases_without_spans: [] }],
+      parsed_phrases: ["a silver city bus", "the robot arm", "a circular front sign"],
+      spans: [
+        { text: "silver city bus", category: "vehicle", phrase_index: 0,
+          normalized: "city bus", concept: "city bus", dropped_reason: null },
+        { text: "bus", category: "vehicle", phrase_index: 0,
+          normalized: "bus", concept: "bus", dropped_reason: null },
+        { text: "robot arm", category: "physical object", phrase_index: 1,
+          normalized: null, concept: null, dropped_reason: "part_head" }],
+      parsed_phrases_without_spans: [2] }],
     relations: [{ type: "possible_subtype", source: "city bus", target: "bus", basis: "lexical_name_suffix" }],
-    verifier_rejections: [], degradation: null,
+    verifier_rejections: [{ concept: { name: "chicken wing", categories: { food: 1 } },
+      reason: "absent_in_all_checked_frames", threshold: 0.05, candidate_frames: [0],
+      checks: [{ frame: 0, probability: 0.008 }] }],
+    degradation: null,
     counts: { frames: 1, raw_captions: 1, raw_captions_truncated: 0,
-      parsed_phrases: 2, spans: 1, dropped_spans: 1,
-      parsed_phrases_without_spans: 0 } };
+      parsed_phrases: 3, spans: 3, dropped_spans: 1, parsed_phrases_without_spans: 1 } };
   const concepts = [
     { name: "city bus", categories: { vehicle: 1 }, frames_seen: 1, example_phrases: ["silver city bus"], aliases: [], frame_indices: [0] },
     { name: "bus", categories: { vehicle: 1 }, frames_seen: 1, example_phrases: ["bus"], aliases: [], frame_indices: [0] },
   ];
-  const completeDiscovery = async (key) => {
+  const completeDiscovery = async (key, block = evidence, found = concepts) => {
     const { data: job } = await call("/v1/jobs", { method: "POST", token,
       json: { kind: "discover", files: [{ name: "a.jpg", size: 3 }], max_cost_micro: 250_000 },
       headers: { "idempotency-key": key } });
@@ -694,7 +702,8 @@ test("evidence is preserved internally, never exposed, and dies with purge", asy
     await start(token, job.id);
     const secret = lastJob.secret;
     await call(`/internal/jobs/${job.id}/outputs/frames%2Fframe_000.jpg`, { method: "PUT", token: secret, body: "img" });
-    const report = { kind: "discover", sampled_frames: 1, images: 1, concepts, evidence, failures: [] };
+    const report = { kind: "discover", sampled_frames: 1, images: 1, concepts: found,
+      ...(block ? { evidence: block } : {}), failures: [] };
     assert.equal((await call(`/internal/jobs/${job.id}/done`, { method: "POST", token: secret, json: { report } })).status, 200);
     return job.id;
   };
@@ -703,34 +712,213 @@ test("evidence is preserved internally, never exposed, and dies with purge", asy
 
   const id = await completeDiscovery("evidence-1");
   assert.ok(storedEvidence(id).evidence, "evidence is stored with the report");
-  const view = (await call(`/v1/jobs/${id}`, { token })).data;
-  assert.equal(view.report.evidence, undefined, "public report carries no evidence");
+  const viewResponse = await call(`/v1/jobs/${id}`, { token });
+  assert.equal(viewResponse.headers.get("cache-control"), "no-store", "compact evidence is private");
+  const view = viewResponse.data;
+  assert.equal(view.report.evidence, undefined,
+    "the stored block itself never rides in the public report");
   assert.deepEqual(view.report.concepts.map((c) => c.name), ["city bus", "bus"]);
-  assert.deepEqual(view.candidates.map((c) => c.name), ["city bus", "bus"],
-    "candidates unchanged by evidence");
+  // Candidates and both rankings are exactly what they were without
+  // evidence exposure: compact evidence is a sibling field, never an input.
+  assert.deepEqual(view.candidates, [
+    { name: "city bus", aliases: [], categories: { vehicle: 1 }, frames_seen: 1,
+      example_phrases: ["silver city bus"], verified: null, warnings: [] },
+    { name: "bus", aliases: [], categories: { vehicle: 1 }, frames_seen: 1,
+      example_phrases: ["bus"], verified: null, warnings: [] },
+  ], "candidates unchanged by evidence");
   assert.deepEqual(view.suggested, ["bus", "city bus"], "suggested/auto ranking unchanged");
   assert.deepEqual(view.experimental_suggestion, ["bus", "city bus"]);
+  // Compact tier: only the delta candidates do not carry.
+  const compact = view.evidence;
+  assert.equal(compact.version, 1);
+  assert.deepEqual(compact.counts,
+    { frames: 1, raw_captions: 1, raw_captions_truncated: 0, parsed_phrases: 3,
+      spans: 3, dropped_spans: 1, parsed_phrases_without_spans: 1 });
+  assert.equal(compact.degradation, null);
+  assert.deepEqual(compact.concepts,
+    { "city bus": { span_forms: [{ form: "silver city bus", count: 1, frames: [0] }] } },
+    "transformed forms only; the identical bus form is already in candidates");
+  assert.deepEqual(compact.dropped_spans,
+    [{ text: "robot arm", reason: "part_head", count: 1, frames: [0] }]);
+  assert.deepEqual(compact.parsed_phrases_without_spans,
+    { total: 1, unknown_frames: 0,
+      examples: [{ frame: 0, phrase: "a circular front sign" }], truncated: false });
+  assert.equal(compact.relations_total, 1, "relations ride in the detail tier, counted here");
+  assert.deepEqual(compact.verifier_rejections,
+    [{ name: "chicken wing", reason: "absent_in_all_checked_frames", threshold: 0.05,
+       max_probability: 0.008, candidate_frames: [0] }]);
+  assert.deepEqual(compact.truncation.omitted,
+    { concepts: 0, span_forms: 0, dropped_spans: 0,
+      parsed_phrases_without_spans_examples: 0, verifier_rejections: 0 });
+  assert.deepEqual(compact.detail,
+    { path: `/v1/jobs/${id}/evidence`, cli: `spyglass evidence ${id}` });
+  assert.match(compact.note, /not decisions/);
+  // Single-job surfaces carry it; the list does not.
+  const listed = (await call("/v1/jobs", { token })).data.jobs.find((j) => j.id === id);
+  assert.equal(listed.evidence, undefined, "job list omits compact evidence");
+  assert.ok(listed.candidates, "list candidates unchanged");
+  const keyResponse = await call("/v1/jobs?request_key=evidence-1", { token });
+  assert.equal(keyResponse.headers.get("cache-control"), "no-store");
+  const byKey = keyResponse.data.job;
+  assert.deepEqual(byKey.evidence, compact, "idempotency lookup is a single-job view");
+  const aliasResponse = await call(`/v1/discoveries/${id}`, { token });
+  assert.equal(aliasResponse.headers.get("cache-control"), "no-store");
+  const alias = aliasResponse.data;
+  assert.deepEqual(alias.evidence, compact, "discovery recovery alias carries it too");
+
+  // Detailed tier: the stored block verbatim, owner-only, no-store.
+  const detail = await call(`/v1/jobs/${id}/evidence`, { token });
+  assert.equal(detail.status, 200);
+  assert.deepEqual(detail.data.evidence, evidence, "detail returns the stored block verbatim");
+  assert.equal(detail.headers.get("cache-control"), "no-store");
+  assert.equal((await call(`/v1/jobs/${id}/evidence`, { token: other })).status, 404,
+    "another account cannot read the evidence");
+  assert.equal((await call(`/v1/jobs/${id}`, { token: other })).status, 404,
+    "another account cannot read the job either");
+  assert.equal((await call(`/v1/jobs/${id}/evidence`)).status, 401, "evidence needs a token");
   const delivered = await call(`/v1/jobs/${id}/result/concepts.json`, { token });
   assert.equal(delivered.status, 200);
   assert.ok(!JSON.stringify(delivered.data).includes("robot arm"),
     "concepts.json carries no evidence");
 
+  // Caps are declared, never silent: 7 transformed forms and 12 phrases
+  // without spans compact to the caps with the omissions counted.
+  const capped = await completeDiscovery("evidence-capped", { version: 1,
+    frames: [{ frame: 0, raw_caption: null, raw_caption_chars: 9000,
+      raw_caption_truncated: true,
+      parsed_phrases: [...Array(7)].map((_, i) => `phrase ${i}`)
+        .concat([...Array(12)].map((_, i) => `unspanned ${i}`)),
+      spans: [...Array(7)].map((_, i) => ({ text: `shade${i} cat`, category: "animal",
+        phrase_index: i, normalized: "cat", concept: "cat", dropped_reason: null })),
+      parsed_phrases_without_spans: [...Array(12)].map((_, i) => i + 7) }],
+    relations: [], verifier_rejections: [],
+    degradation: { reason: "evidence_size_budget", dropped: ["raw_caption"] },
+    counts: { frames: 1, raw_captions: 0, raw_captions_truncated: 1,
+      parsed_phrases: 19, spans: 7, dropped_spans: 0, parsed_phrases_without_spans: 12 } },
+    [{ name: "cat", categories: { animal: 7 }, frames_seen: 1,
+       example_phrases: ["shade0 cat"], aliases: [], frame_indices: [0] }]);
+  const cappedView = (await call(`/v1/jobs/${capped}`, { token })).data;
+  assert.equal(cappedView.evidence.concepts.cat.span_forms.length, 5);
+  assert.equal(cappedView.evidence.parsed_phrases_without_spans.examples.length, 10);
+  assert.equal(cappedView.evidence.parsed_phrases_without_spans.truncated, true);
+  assert.deepEqual(cappedView.evidence.truncation.omitted,
+    { concepts: 0, span_forms: 2, dropped_spans: 0,
+      parsed_phrases_without_spans_examples: 2, verifier_rejections: 0 });
+  assert.deepEqual(cappedView.evidence.degradation,
+    { reason: "evidence_size_budget", dropped: ["raw_caption"] },
+    "declared degradation rides in the compact tier, not only the detail");
+
+  // A malformed/truncated block degrades, never blocks the job view; the
+  // detail endpoint still returns it as stored.
+  const minimal = { version: 1, frames: [], relations: [], verifier_rejections: [],
+    degradation: { reason: "evidence_size_budget", dropped: ["frames", "relations"] },
+    counts: { frames: 1 } };
+  const truncated = await completeDiscovery("evidence-truncated", minimal);
+  const truncatedView = await call(`/v1/jobs/${truncated}`, { token });
+  assert.equal(truncatedView.status, 200, "evidence failure never blocks delivery");
+  assert.equal(truncatedView.data.evidence.available, false);
+  assert.deepEqual(truncatedView.data.evidence.degradation, minimal.degradation);
+  assert.deepEqual((await call(`/v1/jobs/${truncated}/evidence`, { token })).data.evidence,
+    minimal);
+
+  for (const [key, block] of [
+    ["null-frame", { version: 1, frames: [null] }],
+    ["malformed-spans", { version: 1, frames: [{ frame: 0, parsed_phrases: ["cat"], spans: [null], parsed_phrases_without_spans: [] }] }],
+    ["invalid-index", { version: 1, frames: [{ frame: 0, parsed_phrases: ["cat"], spans: [], parsed_phrases_without_spans: [3] }] }],
+  ]) {
+    const malformed = await completeDiscovery(`evidence-${key}`, block);
+    const response = await call(`/v1/jobs/${malformed}`, { token });
+    assert.equal(response.status, 200, key);
+    assert.equal(response.data.evidence.available, false, key);
+    assert.deepEqual((await call(`/v1/jobs/${malformed}/evidence`, { token })).data.evidence, block);
+  }
+
+  // Malformed roots and destination-less spans degrade declared: stored
+  // evidence that cannot be summarised must not look absent or intact.
+  const rootList = await completeDiscovery("evidence-root-list", [{ version: 1 }]);
+  const rootListView = await call(`/v1/jobs/${rootList}`, { token });
+  assert.equal(rootListView.status, 200);
+  assert.equal(rootListView.data.evidence.available, false,
+    "a list-root block is unavailable evidence, not a pre-evidence job");
+  const rootListDetail = await call(`/v1/jobs/${rootList}/evidence`, { token });
+  assert.equal(rootListDetail.status, 404);
+  assert.match(rootListDetail.data.error.message, /malformed/);
+  const noDestination = await completeDiscovery("evidence-no-destination", { version: 1,
+    frames: [{ frame: 0, parsed_phrases: ["the robot arm"],
+      spans: [{ text: "robot arm", category: "physical object", phrase_index: 0,
+        normalized: null, concept: null, dropped_reason: null }],
+      parsed_phrases_without_spans: [] }],
+    relations: [], verifier_rejections: [], degradation: null });
+  const noDestinationView = await call(`/v1/jobs/${noDestination}`, { token });
+  assert.equal(noDestinationView.status, 200);
+  assert.equal(noDestinationView.data.evidence.available, false,
+    "a span with neither concept nor dropped_reason degrades the block");
+
+  // Global caps: a pathological corpus cannot make the compact tier's
+  // token budget a function of the corpus. 500 transformed concepts and
+  // 100 verifier rejections compact to the declared caps, omissions
+  // counted, and the whole compact block stays small.
+  const pathological = await completeDiscovery("evidence-pathological", { version: 1,
+    frames: [{ frame: 0, raw_caption: null, raw_caption_truncated: false,
+      parsed_phrases: [...Array(500)].map((_, i) => `shade thing${i}`),
+      spans: [...Array(500)].map((_, i) => ({ text: `shade thing${i}`,
+        category: "physical object", phrase_index: i,
+        normalized: `thing${i}`, concept: `thing${i}`, dropped_reason: null })),
+      parsed_phrases_without_spans: [] }],
+    relations: [],
+    verifier_rejections: [...Array(100)].map((_, i) => ({
+      concept: { name: `rejected${i}`, categories: {} },
+      reason: "absent_in_all_checked_frames", threshold: 0.05,
+      candidate_frames: [0], checks: [{ frame: 0, probability: 0.01 }] })),
+    degradation: null },
+    [{ name: "thing0", categories: {}, frames_seen: 1,
+       example_phrases: [], aliases: [], frame_indices: [0] }]);
+  const pathologicalView = (await call(`/v1/jobs/${pathological}`, { token })).data;
+  assert.equal(Object.keys(pathologicalView.evidence.concepts).length, 50);
+  assert.equal(pathologicalView.evidence.verifier_rejections.length, 50);
+  assert.deepEqual(pathologicalView.evidence.truncation.omitted,
+    { concepts: 450, span_forms: 450, dropped_spans: 0,
+      parsed_phrases_without_spans_examples: 0, verifier_rejections: 50 });
+  assert.ok(JSON.stringify(pathologicalView.evidence).length < 25_000,
+    "compact evidence stays inside its token budget on a pathological corpus");
+
+  // Older jobs without a block: field omitted, detail 404, nothing invented.
+  const legacy = await completeDiscovery("evidence-legacy", null);
+  const legacyView = (await call(`/v1/jobs/${legacy}`, { token })).data;
+  assert.equal(legacyView.evidence, undefined);
+  assert.deepEqual(legacyView.candidates.map((c) => c.name), ["city bus", "bus"]);
+  assert.equal((await call(`/v1/jobs/${legacy}/evidence`, { token })).status, 404);
+
+  // Annotate jobs have no evidence tier.
+  const annotate = (await create(token, "evidence-annotate")).data;
+  assert.equal(annotate.evidence, undefined);
+  assert.equal((await call(`/v1/jobs/${annotate.id}/evidence`, { token })).status, 404);
+  await cancel(token, annotate.id);
+
   // Explicit delete removes the raw-caption evidence immediately; the
-  // rest of the report keeps its existing retention behaviour.
+  // rest of the report keeps its existing retention behaviour, and both
+  // evidence tiers stop answering.
   assert.equal((await call(`/v1/jobs/${id}`, { method: "DELETE", token })).status, 200);
   const afterDelete = storedEvidence(id);
   assert.equal(afterDelete.evidence, null, "delete scrubs evidence now");
   assert.equal(afterDelete.has_report, 1, "report itself follows retention, as before");
+  assert.equal((await call(`/v1/jobs/${id}`, { token })).data.evidence, undefined,
+    "compact evidence is gone after delete");
+  assert.equal((await call(`/v1/jobs/${id}/evidence`, { token })).status, 404,
+    "detailed evidence is gone after delete");
   assert.equal((await call(`/v1/jobs/${id}/result`, { token })).status, 410,
     "result files purged on delete");
 
   // Retention sweep: the whole report (evidence included) is scrubbed
-  // and the job prefix purged, exactly like every other report field.
+  // and the job prefix purged, exactly like every other report field;
+  // the detail endpoint answers 410 like result checks do.
   const second = await completeDiscovery("evidence-2");
   assert.ok(storedEvidence(second).evidence);
   sql(`UPDATE jobs SET updated_at = ${Math.floor(Date.now() / 1000) - 4 * 86400} WHERE id = '${second}'`);
   assert.equal((await fetch(`${API}/cdn-cgi/local/scheduled`)).status, 200);
   assert.equal((await call(`/v1/jobs/${second}`, { token })).status, 404);
+  assert.equal((await call(`/v1/jobs/${second}/evidence`, { token })).status, 410,
+    "purged evidence answers expired, like purged results");
   const tombstone = sqlQuery(`SELECT report, purged_at FROM jobs WHERE id = '${second}'`)[0];
   assert.ok(!tombstone || (tombstone.report === null && tombstone.purged_at),
     "retention scrubbed the report that held the evidence");
@@ -1282,11 +1470,22 @@ test("retention sweep never deletes discovery inputs under a live linked annotat
   sql(`UPDATE jobs SET created_at = ${nowSec - 23 * 3600 - 50 * 60}, updated_at = ${nowSec - 23 * 3600 - 50 * 60} WHERE id = '${discovery}'`);
   const { data: annotate, status } = await annotateFrom(token, "retention-ann", discovery);
   assert.equal(status, 201, JSON.stringify(annotate));
+  sql(`UPDATE jobs SET report = json_set(report, '$.evidence', json('{"version":1,"frames":[{"frame":0,"parsed_phrases":["private detail"],"spans":[],"parsed_phrases_without_spans":[0]}]}')) WHERE id = '${discovery}'`);
+  sql(`UPDATE jobs SET created_at = ${nowSec - 100_000}, updated_at = ${nowSec - 86_000} WHERE id = '${discovery}'`);
+  assert.equal((await call(`/v1/jobs/${discovery}/evidence`, { token })).status, 200,
+    "retention is measured from job completion, not creation");
   // Authorisation expiry passes while the annotate is still uploading;
   // the sweep must keep the physical inputs it will read.
   const old = nowSec - 90_000;
   sql(`UPDATE jobs SET created_at = ${old}, updated_at = ${old} WHERE id = '${discovery}'`);
+  assert.equal((await call(`/v1/jobs/${discovery}/evidence`, { token })).status, 410,
+    "expired evidence is inaccessible even before the sweep");
+  assert.equal((await call(`/v1/jobs/${discovery}`, { token })).data.evidence, undefined);
+  assert.equal((await call(`/v1/discoveries/${discovery}`, { token })).data.evidence, undefined);
+  assert.equal((await call("/v1/jobs?request_key=retention-disc", { token })).data.job.evidence, undefined);
   assert.equal((await fetch(`${API}/cdn-cgi/local/scheduled`)).status, 200);
+  assert.equal(sqlQuery(`SELECT json_extract(report, '$.evidence') AS evidence FROM jobs WHERE id = '${discovery}'`)[0].evidence, null,
+    "the sweep scrubs evidence even while the inputs remain linked");
   const view = (await call(`/v1/discoveries/${discovery}`, { token })).data;
   assert.equal(view.reusable, false);
   assert.equal(view.reusable_unavailable_reason, "linked_annotate_active");

@@ -167,6 +167,11 @@ type Job = { progress?: JobSnapshot["progress"]; id: string; state: string; rese
   linked_annotate_job_id?: string | null; expires_at?: number; max_classes?: number;
   candidates?: Candidate[]; suggested?: string[]; experimental_suggestion?: string[];
   experimental_suggestion_note?: string;
+  // Compact discovery evidence (transformed span forms, dropped spans,
+  // phrases without spans, verifier rejections) beside candidates; the
+  // full block is `spyglass evidence <job>`. Shape is the API's contract;
+  // the CLI passes it through untouched.
+  evidence?: Record<string, unknown>;
   reserved_usd: number; used_usd: number | null; error: string | null;
   config?: { objects?: string[]; frames?: number } & Record<string, unknown>;
   report: { images: number; objects: number; failures: unknown[]; kind?: string; sampled_frames?: number; caption_failed?: number; near_duplicates_removed?: number; preview?: string | null; concepts?: Concept[]; classes_without_annotations?: string[]; images_without_detections?: string[];
@@ -811,6 +816,7 @@ program.command("discover")
       ...(done.reusable_unavailable_reason !== undefined ? { reusable_unavailable_reason: done.reusable_unavailable_reason } : {}),
       ...(done.linked_annotate_job_id !== undefined ? { linked_annotate_job_id: done.linked_annotate_job_id } : {}),
       ...(done.experimental_suggestion_note ? { experimental_suggestion_note: done.experimental_suggestion_note } : {}),
+      ...(done.evidence ? { evidence: done.evidence } : {}),
       ...(done.expires_at ? { expires_at: done.expires_at } : {}),
       ...(done.max_classes ? { max_classes: done.max_classes } : {}),
       cost_used_micro: done.used_micro, cost_used_usd: done.used_usd };
@@ -1051,6 +1057,19 @@ program.command("status").argument("<job>", "job id, listed by spyglass jobs").a
   const at = job.progress && job.state === "processing"
     ? `  ${job.progress.stage}${job.progress.frames_total ? ` ${job.progress.frames_processed}/${job.progress.frames_total}` : ""}` : "";
   print(job, `${job.id}  ${job.state}${at}${job.error ? "  " + job.error : ""}`);
+});
+program.command("evidence").argument("<job>", "discovery job id, listed by spyglass jobs").action(async (id) => {
+  // Detailed discovery evidence on demand: the full stored block (every
+  // caption phrase and span), owner-only and inside the same 24-hour
+  // retention as the job. Costs nothing. Pipe it through jq instead of
+  // reading it whole: the compact summary already rides in discover and
+  // status output as `evidence`.
+  const data = await json<{ id: string; evidence: { counts?: Record<string, number> } }>(
+    `/v1/jobs/${encodeURIComponent(id)}/evidence`);
+  const counts = data.evidence?.counts;
+  print(data, counts
+    ? `${data.id}  evidence: ${counts.parsed_phrases ?? counts.phrases ?? 0} parsed phrases, ${counts.spans ?? 0} spans, ${counts.dropped_spans ?? 0} dropped, ${counts.parsed_phrases_without_spans ?? counts.phrases_without_spans ?? 0} parsed phrases without spans. Use --json for the full block.`
+    : `${data.id}  evidence recorded. Use --json for the full block.`);
 });
 program.command("download").argument("<job>", "job id, listed by spyglass jobs").option("--output <dir>", "folder for the dataset; must be empty or new", "./dataset").action(async (id, o) => {
   ui().plan(["label", "export"]);

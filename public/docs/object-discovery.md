@@ -31,6 +31,48 @@ replace `suggested`), `max_classes`, `reusable` with `reusable_unavailable_reaso
 discovery did not find — then annotate from the `discovery_id` with no input. One discovery
 backs one live or completed annotate job.
 
+## Evidence: what did not survive, and why
+
+Discovery is opinionated about infrastructure and flexible about semantics: the
+normalisation that turns caption phrases into candidates (attributes stripped, parts
+dropped, synonyms consolidated) is a fallback for `--objects auto`, not a taxonomy you
+must accept. So the discover output also carries compact structured `evidence` beside
+the candidates:
+
+- `concepts.<name>.span_forms` — the original forms that were transformed into each
+  concept ("red traffic light" → "traffic light", "ceramic capacitor" → "capacitor"),
+  with counts and the frames they were seen in. Only transformed forms ride along;
+  aliases and example phrases are already in `candidates`.
+- `dropped_spans` — spans that became no concept, aggregated with the structured
+  `reason` that dropped them ("robot arm" as `part_head`). A part in one project is
+  the class itself in another; the evidence lets the calling agent decide.
+- `parsed_phrases_without_spans` — parsed caption phrases nothing was extracted from, as capped
+  examples with the total counted. Caps are declared in `truncation` (`caps` and
+  `omitted`), never silent — including global caps on how many concepts and
+  verifier rejections the compact tier carries, so its size is a contract,
+  not a function of the corpus. The full block is always in the detail tier.
+- `verifier_rejections` — concepts removed by visual verification, with the reason,
+  threshold and best probability, instead of vanishing silently.
+- `counts` and `relations_total` — how much evidence there is in all.
+
+Evidence is not a decision: nothing in it merges, promotes or removes a candidate, and
+`suggested` and `--objects auto` are computed exactly as before, ignoring it. The full
+record — raw caption answers, every parsed phrase and span per frame, with suggested relations — is
+available on demand, free, for the job's owner only:
+
+```bash
+spyglass evidence job_x --json | jq '.evidence.frames[0]'
+```
+
+Evidence is accessible for 24 hours after the discovery ends. After that, the detail
+endpoint returns `410` and the compact view omits it even if a linked annotate still
+needs the discovery's inputs. A periodic sweep removes the stored evidence independently
+of those inputs. An allowed explicit job delete removes it immediately, and it is never part of a
+delivered dataset (`concepts.json` carries no evidence). Discoveries recorded before
+evidence existed simply carry no `evidence` field. The job list omits the compact
+field; fetch the single job (`spyglass status <job> --json`) to read it. Successful
+job and discovery JSON responses use `Cache-Control: no-store`, including the compact view.
+
 ## Label without naming
 
 ```bash

@@ -44,6 +44,7 @@ const ALLOWLIST = new Set([
   "post /v1/jobs/{id}/files/{name}",
   "post /v1/jobs/{id}/start",
   "post /v1/jobs/{id}/cancel",
+  "get /v1/jobs/{id}/evidence",
   "get /v1/jobs/{id}/result",
   "get /v1/jobs/{id}/result/{path}",
 ]);
@@ -278,6 +279,7 @@ test("each operation documents exactly the error statuses it can return", () => 
     "post /v1/jobs/{id}/files/{name}": ["400", "401", "404", "409", "429", "500"],
     "post /v1/jobs/{id}/start": ["401", "404", "409", "429", "500"],
     "post /v1/jobs/{id}/cancel": ["401", "404", "409", "429", "500"],
+    "get /v1/jobs/{id}/evidence": ["401", "404", "409", "410", "429", "500"],
     "get /v1/jobs/{id}/result": ["401", "404", "409", "410", "429", "500"],
     // 400: malformed percent-encoding in {path} is Fail(400, "bad_path").
     "get /v1/jobs/{id}/result/{path}": ["400", "401", "404", "409", "410", "429", "500"],
