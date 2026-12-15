@@ -259,6 +259,7 @@ def test_concept_text_cache_is_bounded_across_jobs():
     model.torch = SimpleNamespace(autocast=lambda *a, **k: contextlib.nullcontext(),
                                   inference_mode=contextlib.nullcontext, bfloat16=object())
     model._language = OrderedDict()
+    model._tokenizer = SimpleNamespace(encode=lambda text: text.split())
     model.processor = SimpleNamespace(model=SimpleNamespace(backbone=SimpleNamespace(
         forward_text=lambda concepts, device: encoded.append(concepts[0]) or {"f": FakeTensor()})))
 

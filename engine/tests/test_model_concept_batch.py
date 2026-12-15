@@ -93,6 +93,7 @@ def make_model(chunk):
     model.device = "cuda"  # placement is a no-op off CPU
     model.torch = fake_torch()
     model._language = OrderedDict()
+    model._tokenizer = SimpleNamespace(encode=lambda text: text.split())
     model._dummy_prompt = None
     model._find_stages = {}
     model.concept_batch = chunk
