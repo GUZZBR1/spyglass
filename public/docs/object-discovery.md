@@ -10,7 +10,25 @@ spyglass discover ./video.mp4 --max-cost 0.25
 
 Discovery samples up to 20 frames (about one per minute of video), names the objects in each, and returns the concepts ranked by how many sampled frames they appear in, with their category and example phrases. Ambiguous concepts are verified visually; ones that are not actually present are dropped, and each concept is marked `verified` true or null.
 
-Standalone discovery is a flat $0.25 per execution when it finds objects, sampling up to 20 frames, and $0 when it finds nothing.
+Discovery is a flat $0.25 per execution when it finds objects, sampling up to 20 frames, $0 when it finds nothing, and included by default:
+annotate from the returned `discovery_id` within 24 hours and the fee is refunded, with the
+uploaded media reused (no second upload). `--standalone` pays the fee with no refund; an
+abandoned discovery still pays it.
+
+## Choose the classes yourself (agent-guided)
+
+```bash
+spyglass discover ./video.mp4 --max-cost 0.25 --json
+spyglass annotate --discovery-id job_x --objects "bus,car" --max-cost 0.50 --output ./dataset
+```
+
+The discover output carries structured `candidates` (aliases, categories, frames seen,
+example phrases, verified state and advisory warnings), `suggested` (the current top-10
+ranking `--objects auto` uses), `experimental_suggestion` (an experimental sanity ranking
+that sinks warned names; it does not replace `suggested`), `max_classes`, `reusable` and
+`expires_at`. Pick up to 10 classes with your project's context — you may add concepts
+discovery did not find — then annotate from the `discovery_id` with no input. One discovery
+backs one live or completed annotate job.
 
 ## Label without naming
 

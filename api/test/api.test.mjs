@@ -909,3 +909,136 @@ test("a progress write that fails never stops a job from completing", async () =
     sql("DROP TRIGGER break_progress");
   }
 });
+
+// Agent-guided flow: discover once, choose classes, annotate from the
+// discovery_id with no files and no second upload.
+const guidedDiscovery = async (token, key, { included = true, concepts } = {}) => {
+  const { data: job, status } = await call("/v1/jobs", { method: "POST", token,
+    json: { kind: "discover", included, files: [{ name: "a.jpg", size: 3 }], max_cost_micro: 250_000 },
+    headers: { "idempotency-key": key } });
+  assert.equal(status, 201, JSON.stringify(job));
+  await upload(token, job.id);
+  await start(token, job.id);
+  const done = await call(`/internal/jobs/${job.id}/done`, { method: "POST", token: lastJob.secret,
+    json: { report: { kind: "discover", sampled_frames: 1, images: 1, failures: [],
+      concepts: concepts ?? [{ name: "bus", categories: { vehicle: 1 }, frames_seen: 1, example_phrases: ["a bus"], aliases: [] }] } } });
+  assert.equal(done.status, 200);
+  return job.id;
+};
+const annotateFrom = (token, key, discoveryId, extra = {}) => call("/v1/jobs", { method: "POST", token,
+  json: { discovery_id: discoveryId, objects: ["bus"], max_cost_micro: 10_000, ...extra },
+  headers: { "idempotency-key": key } });
+
+test("agent-guided: annotate from discovery_id reuses inputs, refunds included fee, one annotate per discovery", async () => {
+  const { token } = await account("guided", 10_000);
+  const before = await balanceMicro(token);
+  const discovery = await guidedDiscovery(token, "guided-disc");
+  assert.equal(await balanceMicro(token), before - 250_000, "fee settled at discovery completion");
+
+  const estimate = await call("/v1/estimates", { method: "POST", token,
+    json: { discovery_id: discovery, objects: ["bus", "car"] } });
+  assert.equal(estimate.status, 200, JSON.stringify(estimate.data));
+  assert.equal(estimate.data.max_cost_micro, 2_000, "one retained image, priced without files");
+  assert.equal(estimate.data.discovery_id, discovery);
+  assert.equal(estimate.data.discovery_included, true);
+  assert.equal(estimate.data.config.asset_job, discovery);
+
+  const { data: annotate, status } = await annotateFrom(token, "guided-ann", discovery);
+  assert.equal(status, 201, JSON.stringify(annotate));
+  assert.equal(annotate.config.included_discovery_job, discovery);
+  assert.equal(annotate.config.asset_job, discovery);
+  assert.equal(annotate.config.discovery_refund_micro, 250_000);
+  // No upload happened: start verifies the discovery's retained inputs.
+  assert.equal((await start(token, annotate.id)).data.state, "queued");
+  const secret = lastJob.secret;
+  assert.equal((await call(`/internal/jobs/${annotate.id}/inputs/a.jpg`, { token: secret })).data, "abc",
+    "runner inputs are served from the discovery asset prefix");
+  const second = await annotateFrom(token, "guided-ann-2", discovery);
+  assert.equal(second.status, 409, "one live annotate per discovery");
+  assert.equal(second.data.error.code, "discovery_link_used");
+  await call(`/internal/jobs/${annotate.id}/outputs/images%2F000000.jpg`, { method: "PUT", token: secret, body: "img" });
+  await call(`/internal/jobs/${annotate.id}/done`, { method: "POST", token: secret, json: { report: { images: 1 } } });
+  assert.equal(await balanceMicro(token), before - 2_000, "included discovery refunded; only the image was paid");
+  assert.equal((await annotateFrom(token, "guided-ann-3", discovery)).status, 409,
+    "a completed annotate keeps the link");
+});
+
+test("agent-guided: standalone discovery is reusable without a refund", async () => {
+  const { token } = await account("guided-standalone", 10_000);
+  const before = await balanceMicro(token);
+  const discovery = await guidedDiscovery(token, "standalone-disc", { included: false });
+  // The classic link with re-uploaded files still requires an included discovery.
+  assert.equal((await create(token, "standalone-classic", { included_discovery_job: discovery })).status, 400);
+  const { data: annotate, status } = await annotateFrom(token, "standalone-ann", discovery);
+  assert.equal(status, 201, JSON.stringify(annotate));
+  assert.equal(annotate.config.discovery_refund_micro, 0, "standalone fee is not refunded");
+  assert.equal((await start(token, annotate.id)).data.state, "queued");
+  await call(`/internal/jobs/${annotate.id}/done`, { method: "POST", token: lastJob.secret, json: { report: { images: 1 } } });
+  assert.equal(await balanceMicro(token), before - 250_000 - 2_000, "standalone fee stands, image paid");
+});
+
+test("agent-guided: other accounts, unknown and expired discoveries are rejected", async () => {
+  const [a, b] = [await account("guided-owner", 10_000), await account("guided-stranger", 10_000)];
+  const discovery = await guidedDiscovery(a.token, "owner-disc");
+  assert.equal((await annotateFrom(b.token, "stranger-ann", discovery)).status, 400,
+    "another account's discovery is not reusable");
+  assert.equal((await call(`/v1/discoveries/${discovery}`, { token: b.token })).status, 404);
+  assert.equal((await annotateFrom(a.token, "unknown-ann", "job_doesnotexist")).status, 400);
+  assert.equal((await annotateFrom(a.token, "files-ann", discovery,
+    { files: [{ name: "a.jpg", size: 3 }] })).status, 400, "discovery_id is sent without files");
+  const old = Math.floor(Date.now() / 1000) - 90_000;
+  sql(`UPDATE jobs SET created_at = ${old} WHERE id = '${discovery}'`);
+  const view = (await call(`/v1/discoveries/${discovery}`, { token: a.token })).data;
+  assert.equal(view.reusable, false, "past 24 hours it is no longer reusable");
+  assert.equal(view.expires_at, old + 86_400);
+  assert.equal((await annotateFrom(a.token, "expired-ann", discovery)).status, 400);
+  assert.equal((await call("/v1/estimates", { method: "POST", token: a.token,
+    json: { discovery_id: discovery, objects: ["bus"] } })).status, 400);
+});
+
+test("discover view carries candidates, warnings, suggested and experimental rankings", async () => {
+  const { token } = await account("guided-view", 10_000);
+  const concept = (name, frames_seen, categories, verified = null, extra = {}) =>
+    ({ name, frames_seen, categories, verified, example_phrases: [`a ${name}`], aliases: [], ...extra });
+  const discovery = await guidedDiscovery(token, "view-disc", { concepts: [
+    concept("background", 5, { scene: 5 }),
+    concept("bus", 3, { vehicle: 3 }, true, { aliases: ["coach"] }),
+    concept("chair", 2, { furniture: 2 }),
+    concept("office chair", 4, { furniture: 4 }),
+    concept("windshield", 4, { part: 4 }),
+    concept("and the driver", 1, { person: 1 }, false),
+    concept("route 66 sign", 1, { sign: 1 }),
+  ] });
+  // The verification step normalises verified to true/null and drops
+  // verified-absent concepts, but historical reports can still carry
+  // verified: false; the view must warn on and exclude those.
+  const stored = (await call(`/v1/jobs/${discovery}`, { token })).data.report;
+  stored.concepts.find((c) => c.name === "and the driver").verified = false;
+  sql(`UPDATE jobs SET report = '${JSON.stringify(stored).replaceAll("'", "''")}' WHERE id = '${discovery}'`);
+  const view = (await call(`/v1/jobs/${discovery}`, { token })).data;
+  assert.equal(view.discovery_id, discovery);
+  assert.equal(view.reusable, true);
+  assert.equal(view.expires_at, view.created_at + 86_400);
+  assert.equal(view.max_classes, 10);
+  const byName = Object.fromEntries(view.candidates.map((c) => [c.name, c]));
+  assert.deepEqual(byName.bus.aliases, ["coach"]);
+  assert.deepEqual(byName.bus.warnings, []);
+  assert.deepEqual(byName.background.warnings, ["meta_or_stuff_term"]);
+  assert.deepEqual(byName.windshield.warnings, ["part_term"]);
+  assert.deepEqual(byName["office chair"].warnings, ["contained_duplicate"]);
+  assert.deepEqual(byName["and the driver"].warnings, ["fragment", "unverified"]);
+  assert.deepEqual(byName["route 66 sign"].warnings, ["contains_digit"]);
+  // Current ranking: frames_seen, verified, category total, name; verified-absent excluded.
+  assert.deepEqual(view.suggested,
+    ["background", "office chair", "windshield", "bus", "chair", "route 66 sign"]);
+  // Experimental sanity ranking B: warned names sink below clean ones.
+  assert.deepEqual(view.experimental_suggestion,
+    ["bus", "chair", "background", "office chair", "windshield", "route 66 sign"]);
+  const recovered = await call(`/v1/discoveries/${discovery}`, { token });
+  assert.equal(recovered.status, 200);
+  assert.deepEqual(recovered.data.candidates, view.candidates, "discoveries alias recovers the same view");
+  const { data: annotate } = await annotateFrom(token, "view-ann", discovery);
+  assert.equal((await call(`/v1/discoveries/${annotate.id}`, { token })).status, 404,
+    "the alias only serves discover jobs");
+  await cancel(token, annotate.id);
+});

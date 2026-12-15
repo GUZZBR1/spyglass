@@ -11,7 +11,7 @@
   },
   "discover": {
     "code": 0,
-    "stdout": "{\"id\":\"job_1\",\"state\":\"completed\",\"reserved_micro\":2000,\"used_micro\":2000,\"reserved_usd\":0.002,\"used_usd\":0.002,\"error\":null,\"config\":{\"frames\":1},\"report\":{\"images\":1,\"objects\":2,\"failures\":[],\"preview\":\"preview.jpg\",\"kind\":\"discover\",\"concepts\":[{\"name\":\"cat\",\"categories\":{\"animal\":1},\"frames_seen\":1,\"example_phrases\":[],\"verified\":null}]},\"concepts\":[{\"name\":\"cat\",\"categories\":{\"animal\":1},\"frames_seen\":1,\"example_phrases\":[],\"verified\":null}],\"cost_used_micro\":2000,\"cost_used_usd\":0.002}\n",
+    "stdout": "{\"id\":\"job_1\",\"state\":\"completed\",\"reserved_micro\":2000,\"used_micro\":2000,\"reserved_usd\":0.002,\"used_usd\":0.002,\"error\":null,\"config\":{\"frames\":1},\"report\":{\"images\":1,\"objects\":2,\"failures\":[],\"preview\":\"preview.jpg\",\"kind\":\"discover\",\"concepts\":[{\"name\":\"cat\",\"categories\":{\"animal\":1},\"frames_seen\":1,\"example_phrases\":[],\"verified\":null}]},\"concepts\":[{\"name\":\"cat\",\"categories\":{\"animal\":1},\"frames_seen\":1,\"example_phrases\":[],\"verified\":null}],\"discovery_id\":\"job_1\",\"cost_used_micro\":2000,\"cost_used_usd\":0.002}\n",
     "stderr": "{\"event\":\"job_reserved\",\"job\":\"job_1\",\"max_cost_micro\":2000,\"max_cost_usd\":0.002}\n{\"event\":\"job_state\",\"job\":\"job_1\",\"state\":\"completed\"}\n"
   },
   "annotate": {

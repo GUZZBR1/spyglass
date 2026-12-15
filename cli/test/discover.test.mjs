@@ -8,7 +8,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-let server, api, input, jobs, keys, balance, resumeHeaders, expired;
+let server, api, input, jobs, keys, balance, resumeHeaders, expired, uploads;
 
 const concepts = [
   { name: "cat", categories: { animal: 2 }, frames_seen: 2, example_phrases: ["two cats"], verified: null },
@@ -17,7 +17,7 @@ const concepts = [
 ];
 
 before(async () => {
-  jobs = new Map(); keys = new Map(); balance = 20_000_000; resumeHeaders = []; expired = new Set();
+  jobs = new Map(); keys = new Map(); balance = 20_000_000; resumeHeaders = []; expired = new Set(); uploads = 0;
   server = createServer((req, res) => {
     const json = (body, status = 200) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
     let data = "";
@@ -50,12 +50,16 @@ before(async () => {
       const match = req.url.match(/^\/v1\/jobs\/(job_\d+)(\/files\/.+|\/start|\/result(\/.+)?)?$/);
       if (match) {
         const job = jobs.get(match[1]);
-        if (match[2]?.startsWith("/files/")) return json({ ok: true });
+        if (match[2]?.startsWith("/files/")) { uploads++; return json({ ok: true }); }
         if (match[2] === "/start") {
           job.state = "completed";
           if (job.config.kind === "discover") {
             job.used_micro = job.reserved_micro; job.used_usd = job.reserved_usd;
             job.report = { kind: "discover", sampled_frames: 2, images: 2, concepts, failures: [] };
+            Object.assign(job, { discovery_id: job.id, reusable: true, max_classes: 10,
+              expires_at: Math.floor(Date.now() / 1000) + 86_400,
+              candidates: concepts.map((c) => ({ ...c, aliases: [], warnings: c.verified === false ? ["unverified"] : [] })),
+              suggested: ["cat", "couch"], experimental_suggestion: ["couch", "cat"] });
           } else {
             job.used_micro = job.reserved_micro; job.used_usd = job.reserved_usd;
             job.report = { images: job.config.frames, objects: job.config.objects.length, failures: [] };
@@ -97,6 +101,14 @@ test("discover prints concepts with categories and verified state", async () => 
   assert.equal(result.code, 0, result.stderr);
   const data = JSON.parse(result.stdout);
   assert.deepEqual(data.concepts.map((c) => c.name), ["cat", "chicken wing", "couch"]);
+  assert.equal(data.config.included, true, "discovery is included by default");
+  assert.equal(data.discovery_id, data.id);
+  assert.deepEqual(data.candidates.map((c) => c.name), ["cat", "chicken wing", "couch"]);
+  assert.deepEqual(data.suggested, ["cat", "couch"]);
+  assert.deepEqual(data.experimental_suggestion, ["couch", "cat"]);
+  assert.equal(data.reusable, true);
+  assert.equal(data.max_classes, 10);
+  assert.ok(data.expires_at > Math.floor(Date.now() / 1000));
   assert.equal(data.cost_used_micro, 250_000);
   assert.equal(data.cost_used_usd, 0.25);
   const again = await run(["discover", input, "--frames", "5", "--max-cost", "0.25"]);
@@ -257,4 +269,56 @@ test("historical all-OOM discovery is retried, paid empty discovery is resumed",
     failures: [{ frame: 0, error: "UnidentifiedImageError: cannot identify image file" }] };
   const resumed = await run(["discover", input, "--frames", "8", "--max-cost", "0.25"]);
   assert.equal(JSON.parse(resumed.stdout).id, emptyId, "paid empty result resumes, no second charge");
+});
+
+test("discover --standalone opts out of the included refund; human output names the next step", async () => {
+  const standalone = await run(["discover", input, "--frames", "6", "--max-cost", "0.25", "--standalone"]);
+  assert.equal(standalone.code, 0, standalone.stdout + standalone.stderr);
+  assert.equal(JSON.parse(standalone.stdout).config.included, false);
+  const human = await run(["--no-json", "discover", input, "--frames", "6", "--max-cost", "0.25"]);
+  assert.equal(human.code, 0, human.stdout + human.stderr);
+  assert.match(human.stdout, /spyglass annotate --discovery-id job_\d+ --objects "cat,couch"/);
+  assert.match(human.stdout, /Reusable until/);
+});
+
+test("annotate --discovery-id needs no input and uploads nothing", async () => {
+  const discovered = await run(["discover", input, "--frames", "9", "--max-cost", "0.25"]);
+  assert.equal(discovered.code, 0, discovered.stdout + discovered.stderr);
+  const discoveryId = JSON.parse(discovered.stdout).discovery_id;
+  const output = join(await mkdtemp(join(tmpdir(), "spyglass-cli-out-")), "dataset");
+  const args = ["annotate", "--discovery-id", discoveryId, "--objects", "bus,car",
+    "--frames", "30", "--max-cost", "0.10", "--output", output];
+  const uploadsBefore = uploads;
+  const submitted = await run([...args, "--no-wait"]);
+  assert.equal(submitted.code, 0, submitted.stdout + submitted.stderr);
+  const job = JSON.parse(submitted.stdout);
+  assert.equal(job.discovery_id, discoveryId);
+  assert.equal(job.config.discovery_id, discoveryId);
+  assert.deepEqual(job.config.objects, ["bus", "car"]);
+  assert.equal(job.config.files, undefined, "no file specs: the server reuses the discovery media");
+  const again = await run([...args, "--no-wait"]);
+  assert.equal(JSON.parse(again.stdout).id, job.id, "same command resumes the same job");
+  const done = await run(args);
+  assert.equal(done.code, 0, done.stdout + done.stderr);
+  assert.equal(JSON.parse(done.stdout).discovery_id, discoveryId);
+  assert.equal(uploads, uploadsBefore, "annotate from a discovery uploads nothing");
+});
+
+test("estimate --discovery-id prices the annotate leg without an input", async () => {
+  const result = await run(["estimate", "--discovery-id", "job_1", "--objects", "bus,car", "--frames", "30"]);
+  assert.equal(result.code, 0, result.stdout + result.stderr);
+  assert.equal(JSON.parse(result.stdout).max_cost_micro, 60_000);
+});
+
+test("annotate input and --discovery-id are mutually exclusive; auto cannot combine", async () => {
+  for (const args of [
+    ["annotate", input, "--discovery-id", "job_1", "--objects", "bus", "--max-cost", "0.10"],
+    ["annotate", "--discovery-id", "job_1", "--objects", "auto", "--max-cost", "0.10"],
+    ["annotate", "--objects", "bus", "--max-cost", "0.10"],
+    ["estimate", "--discovery-id", "job_1", "--objects", "auto"],
+  ]) {
+    const result = await run(args);
+    assert.equal(result.code, 2, args.join(" ") + result.stdout);
+    assert.equal(JSON.parse(result.stdout).error.code, "bad_input", args.join(" "));
+  }
 });

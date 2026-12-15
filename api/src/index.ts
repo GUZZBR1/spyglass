@@ -46,7 +46,7 @@ const PROCESSING_LIMIT = 75 * 60; // runner timeout is 60 minutes; allow result 
 const QUEUE_LIMIT = 4 * 3600; // jobs run one at a time, so waiting can be long
 
 type FileSpec = { name: string; size: number };
-type Config = { kind: "annotate" | "discover"; objects: string[]; format: string; frames: number; dedup: number | null; interval: number | null; included?: boolean; images?: number; included_discovery_job?: string; discovery_refund_micro?: number };
+type Config = { kind: "annotate" | "discover"; objects: string[]; format: string; frames: number; dedup: number | null; interval: number | null; included?: boolean; images?: number; included_discovery_job?: string; discovery_refund_micro?: number; asset_job?: string };
 type Job = { id: string; user_id: string; state: string; config: string; files: string; reserved: number; used: number | null; unit: string; error: string | null; report: string | null; progress: string | null; callback_hash: string | null; created_at: number; updated_at: number; purged_at: number | null };
 
 /** Optional structured recovery detail on an error. Additive only: the
@@ -134,7 +134,7 @@ const balance = async (env: Env, userId: string) =>
  * read; `costMicro` is the money. Charging is per produced frame/image
  * (see pricing.ts), displayed to customers as US$0.10/min at 1 FPS.
  */
-function plan(input: { kind?: string; files?: FileSpec[]; objects?: string[]; format?: string; frames?: number; dedup?: number | null; interval?: number | null; included?: boolean; included_discovery_job?: string }) {
+function plan(input: { kind?: string; files?: FileSpec[]; objects?: string[]; format?: string; frames?: number; dedup?: number | null; interval?: number | null; included?: boolean; included_discovery_job?: string; discovery_id?: string }) {
   const files = input.files ?? [];
   if (!Array.isArray(files) || !files.length || files.length > LIMITS.files) throw new Fail(400, "bad_files", `Send 1 to ${LIMITS.files} files.`);
   for (const f of files) {
@@ -265,18 +265,121 @@ async function saveProgress(env: Env, job: Job, next: Progress) {
   await env.DB.prepare("UPDATE jobs SET progress = ? WHERE id = ? AND state IN ('queued','processing')").bind(JSON.stringify(next), job.id).run();
 }
 
-const view = (job: Job) => ({
-  id: job.id, state: job.state, unit: job.unit,
-  // Historical credit amounts are never dressed up as dollars.
-  ...(job.unit === "micro_usd"
-    ? { reserved_micro: job.reserved, used_micro: job.used,
-        reserved_usd: usd(job.reserved), used_usd: job.used === null ? null : usd(job.used) }
-    : { reserved: job.reserved, used: job.used }),
-  error: job.error,
-  config: JSON.parse(job.config), report: job.report ? JSON.parse(job.report) : null,
-  ...(job.progress ? { progress: JSON.parse(job.progress) as Progress } : {}),
-  created_at: job.created_at, updated_at: job.updated_at,
-});
+/**
+ * Agent-guided discovery: a completed discover job is a reusable asset for
+ * 24 hours. Its inputs stay in storage (see the internal done handler), so
+ * an agent can read the candidates, choose classes with the user's context,
+ * and start an annotate job from the discovery_id alone — no re-upload.
+ * An abandoned discovery needs no cleanup state: its flat fee was already
+ * settled at completion (standalone price; refunded only when an included
+ * discovery is followed by a linked annotate), no reservation is held
+ * indefinitely, and the 24-hour retention purge releases the stored inputs
+ * and the one-annotate link together.
+ */
+type Candidate = { name: string; aliases: string[]; categories: Record<string, number>;
+  frames_seen: number; example_phrases: string[]; verified: boolean | null; warnings: string[] };
+
+// Advisory only: warnings never remove a candidate or block an annotate job.
+// They flag names an agent should look at twice before spending a class slot.
+const META_TERMS = ["bounding box", "background", "foreground", "image", "scene", "picture",
+  "photo", "frame", "view", "sky", "ground", "wall", "floor", "surface", "area", "region"];
+const PART_TERMS = ["windshield", "wheel", "tire", "hand", "head", "leg", "arm", "foot",
+  "finger", "mirror", "handle", "roof"];
+const CONTAINED_QUALIFIERS = ["computer", "paper", "office"];
+const hasTerm = (name: string, terms: string[]) =>
+  terms.some((term) => new RegExp(`(^|[^a-z])${term.replace(" ", "\\s+")}([^a-z]|$)`).test(name));
+
+function candidateWarnings(name: string, verified: boolean | null, allNames: string[]): string[] {
+  const lower = name.toLowerCase();
+  const warnings: string[] = [];
+  if (hasTerm(lower, META_TERMS)) warnings.push("meta_or_stuff_term");
+  if (hasTerm(lower, PART_TERMS)) warnings.push("part_term");
+  if (/\d/.test(name)) warnings.push("contains_digit");
+  if (/^and\s/i.test(name)) warnings.push("fragment");
+  if (verified === false) warnings.push("unverified");
+  // "office chair" next to "chair": the qualified name likely duplicates the
+  // contained candidate instead of naming a distinct class.
+  const [first, ...rest] = lower.split(/\s+/);
+  if (CONTAINED_QUALIFIERS.includes(first) && rest.length &&
+      allNames.some((other) => other !== lower && other === rest.join(" ")))
+    warnings.push("contained_duplicate");
+  return warnings;
+}
+
+/** Structured candidates from a discover report, normalised so older reports
+ *  missing fields still produce the full shape. */
+function candidates(report: { concepts?: Array<Record<string, unknown>> } | null): Candidate[] {
+  const concepts = Array.isArray(report?.concepts) ? report.concepts : [];
+  const names = concepts.map((c) => String(c?.name ?? "").toLowerCase());
+  return concepts.filter((c) => typeof c?.name === "string" && c.name).map((c) => {
+    const verified = c.verified === true ? true : c.verified === false ? false : null;
+    const categories: Record<string, number> = {};
+    if (c.categories && typeof c.categories === "object")
+      for (const [group, count] of Object.entries(c.categories as Record<string, unknown>))
+        if (typeof count === "number" && Number.isFinite(count)) categories[group] = count;
+    return {
+      name: c.name as string,
+      aliases: Array.isArray(c.aliases) ? c.aliases.filter((a): a is string => typeof a === "string") : [],
+      categories,
+      frames_seen: Number.isInteger(c.frames_seen) ? c.frames_seen as number : 0,
+      example_phrases: Array.isArray(c.example_phrases)
+        ? c.example_phrases.filter((p): p is string => typeof p === "string") : [],
+      verified,
+      warnings: candidateWarnings(c.name as string, verified, names),
+    };
+  });
+}
+
+const categoryTotal = (c: Candidate) => Object.values(c.categories).reduce((x, y) => x + y, 0);
+/** The current ranking, exactly the CLI --objects auto sort: verified-absent
+ *  excluded, then frames_seen, verified, category evidence, name. */
+const suggestedNames = (list: Candidate[]) => list
+  .filter((c) => c.verified !== false)
+  .sort((a, b) => b.frames_seen - a.frames_seen
+    || Number(b.verified === true) - Number(a.verified === true)
+    || categoryTotal(b) - categoryTotal(a)
+    || a.name.localeCompare(b.name))
+  .slice(0, LIMITS.concepts).map((c) => c.name);
+/** Experimental sanity ranking B: same eligible set, but warned names sink
+ *  below clean ones before frequency counts. It is published alongside
+ *  `suggested` for comparison and does NOT replace the current ranking. */
+const experimentalNames = (list: Candidate[]) => list
+  .filter((c) => c.verified !== false)
+  .sort((a, b) => a.warnings.length - b.warnings.length
+    || Number(b.verified === true) - Number(a.verified === true)
+    || b.frames_seen - a.frames_seen
+    || categoryTotal(b) - categoryTotal(a)
+    || a.name.localeCompare(b.name))
+  .slice(0, LIMITS.concepts).map((c) => c.name);
+
+const view = (job: Job) => {
+  const config = JSON.parse(job.config) as Config;
+  const report = job.report ? JSON.parse(job.report) : null;
+  const discovery = config.kind === "discover" ? candidates(report) : null;
+  return {
+    id: job.id, state: job.state, unit: job.unit,
+    // Historical credit amounts are never dressed up as dollars.
+    ...(job.unit === "micro_usd"
+      ? { reserved_micro: job.reserved, used_micro: job.used,
+          reserved_usd: usd(job.reserved), used_usd: job.used === null ? null : usd(job.used) }
+      : { reserved: job.reserved, used: job.used }),
+    error: job.error,
+    config, report,
+    ...(job.progress ? { progress: JSON.parse(job.progress) as Progress } : {}),
+    created_at: job.created_at, updated_at: job.updated_at,
+    ...(discovery ? {
+      discovery_id: job.id,
+      // Reusable while its inputs are retained: completed, under 24 hours
+      // old, and not yet scrubbed by the retention purge.
+      reusable: job.state === "completed" && !job.purged_at && job.created_at > now() - RETENTION,
+      expires_at: job.created_at + RETENTION,
+      max_classes: LIMITS.concepts,
+      candidates: discovery,
+      suggested: suggestedNames(discovery),
+      experimental_suggestion: experimentalNames(discovery),
+    } : {}),
+  };
+};
 
 async function reconcile(env: Env, job: Job) {
   if (["uploading", "queued", "processing"].includes(job.state) && now() - job.updated_at > (job.state === "queued" ? QUEUE_LIMIT : job.state === "processing" ? PROCESSING_LIMIT : STUCK)) {
@@ -336,6 +439,33 @@ async function ownJob(env: Env, userId: string, jobId: string) {
   const job = await env.DB.prepare("SELECT * FROM jobs WHERE id = ? AND user_id = ?").bind(jobId, userId).first<Job>();
   if (!job) throw new Fail(404, "not_found", "No such job.");
   return reconcile(env, job);
+}
+
+/**
+ * Agent-guided annotate/estimate: `discovery_id` with no files reuses the
+ * caller's own completed discover job from the last 24 hours. The server
+ * injects that job's file specs and points the new config at its stored
+ * inputs (`asset_job`), so nothing is uploaded twice. Another account's
+ * discovery, an unknown id, a non-discover job, an unfinished one and an
+ * expired one all fail the same way: the lookup is scoped to the caller,
+ * so existence never leaks across accounts. Returns null when the request
+ * carries no discovery_id (the classic files path, unchanged).
+ */
+async function resolveDiscovery(env: Env, userId: string,
+    input: { kind?: string; files?: FileSpec[]; discovery_id?: string }) {
+  if (input.discovery_id === undefined) return null;
+  const bad = () => new Fail(400, "bad_discovery_link",
+    "discovery_id must be your completed discovery from the last 24 hours, sent without files.");
+  if (typeof input.discovery_id !== "string" || !/^job_\w+$/.test(input.discovery_id)) throw bad();
+  if ((input.kind ?? "annotate") !== "annotate") throw bad();
+  if (Array.isArray(input.files) && input.files.length) throw bad();
+  const linked = await env.DB.prepare("SELECT * FROM jobs WHERE id = ? AND user_id = ?")
+    .bind(input.discovery_id, userId).first<Job>();
+  const linkedConfig = linked && !linked.purged_at ? JSON.parse(linked.config) as Config : null;
+  if (!linked || linked.state !== "completed" || linked.unit !== "micro_usd" ||
+      linkedConfig?.kind !== "discover" || linked.created_at <= now() - RETENTION)
+    throw bad();
+  return { linked, linkedConfig, files: JSON.parse(linked.files) as FileSpec[] };
 }
 
 async function abortMultipartUploads(env: Env, prefix: string) {
@@ -603,7 +733,12 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     const name = rest ? decodeURIComponent(rest) : "";
     if (kind === "inputs" && method === "GET") {
       await env.DB.prepare("UPDATE jobs SET state = 'processing', updated_at = ? WHERE id = ? AND state = 'queued'").bind(now(), jobId).run();
-      const object = await env.FILES.get(`${jobId}/in/${name}`);
+      // An annotate job started from a discovery_id uploaded nothing: its
+      // inputs live under the discovery job's prefix (config.asset_job,
+      // set by the server only after ownership checks).
+      const assetJob = (JSON.parse(job.config) as Config).asset_job;
+      const object = await env.FILES.get(`${jobId}/in/${name}`)
+        ?? (assetJob ? await env.FILES.get(`${assetJob}/in/${name}`) : null);
       if (!object) throw new Fail(404, "not_found", "No such input.");
       return new Response(object.body);
     }
@@ -658,7 +793,13 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
         await finish(env, job, "completed", spent, { report: JSON.stringify(result.report), units: producedUnits });
       }
       else await finish(env, job, "failed", 0, { error: String(result.error ?? "Processing failed.").slice(0, 500) });
-      ctx.waitUntil(purge(env, `${jobId}/in/`));
+      // Discover inputs are NOT purged here: they are the reusable asset an
+      // agent-guided annotate job reads for up to 24 hours, after which the
+      // scheduled retention purge removes them. Annotate inputs are purged
+      // as before — under the annotate job's own prefix only, never the
+      // discovery's, so a failed annotate retry can still reuse them.
+      if ((JSON.parse(job.config) as Config).kind !== "discover")
+        ctx.waitUntil(purge(env, `${jobId}/in/`));
       return Response.json({ ok: true });
     }
   }
@@ -676,11 +817,26 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     return Response.json({ balance_micro: balanceMicro, balance_usd: usd(balanceMicro), unit: "micro_usd", pricing: PRICING, history: history.results });
   }
   if (path === "/v1/estimates" && method === "POST") {
-    const { config, costMicro, breakdown } = plan(await body(request));
+    const input = await body<Parameters<typeof plan>[0]>(request);
+    const discovery = await resolveDiscovery(env, me.id, input);
+    const { config, costMicro, breakdown } = plan(discovery
+      ? { ...input, files: discovery.files, included_discovery_job: discovery.linked.id }
+      : input);
+    if (discovery) config.asset_job = discovery.linked.id;
     const available = await balance(env, me.id);
     return Response.json({ max_cost_micro: costMicro, max_cost_usd: usd(costMicro),
       balance_micro: available, balance_usd: usd(available), affordable: available >= costMicro,
-      pricing: PRICING, breakdown, config });
+      pricing: PRICING, breakdown, config,
+      ...(discovery ? { discovery_id: discovery.linked.id,
+        discovery_included: discovery.linkedConfig.included === true } : {}) });
+  }
+  // Recovery alias: an agent that lost the discover response (interruption,
+  // restarted session) re-reads its candidates by discovery_id.
+  if ((match = path.match(/^\/v1\/discoveries\/(job_\w+)$/)) && method === "GET") {
+    const job = await ownJob(env, me.id, match[1]);
+    if (job.purged_at || (JSON.parse(job.config) as Config).kind !== "discover")
+      throw new Fail(404, "not_found", "No such discovery.");
+    return Response.json(view(job));
   }
 
   if (path === "/v1/jobs" && method === "POST") {
@@ -692,19 +848,33 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     const resumeSequence = request.headers.get("x-spyglass-resume-sequence") === "1";
     const existing = await attemptJob(env, me.id, key, resumeSequence);
     if (existing) return Response.json(view(await reconcile(env, existing)));
-    const { files, config, units, costMicro } = plan(input);
+    // Agent-guided path: discovery_id without files reuses the discovery's
+    // stored inputs. The config carries both included_discovery_job (the
+    // one-live-or-completed-annotate link, enforced atomically below) and
+    // asset_job (where the runner's inputs are served from).
+    const discovery = await resolveDiscovery(env, me.id, input);
+    const { files, config, units, costMicro } = plan(discovery
+      ? { ...input, files: discovery.files, included_discovery_job: discovery.linked.id }
+      : input);
+    if (discovery) config.asset_job = discovery.linked.id;
     if (config.included_discovery_job) {
-      const linked = await env.DB.prepare("SELECT * FROM jobs WHERE id = ? AND user_id = ?")
+      const linked = discovery?.linked ?? await env.DB.prepare("SELECT * FROM jobs WHERE id = ? AND user_id = ?")
         .bind(config.included_discovery_job, me.id).first<Job>();
-      const linkedConfig = linked ? JSON.parse(linked.config) as Config : null;
+      const linkedConfig = discovery?.linkedConfig
+        ?? (linked && !linked.purged_at ? JSON.parse(linked.config) as Config : null);
+      // The classic link (files uploaded again, --objects auto) still
+      // requires an included discovery. The discovery_id path may also
+      // reuse a standalone discovery — it just earns no refund, because
+      // the fee was the standalone price, already settled.
       if (!linked || linked.state !== "completed" || linked.unit !== "micro_usd" ||
-          linkedConfig?.kind !== "discover" || !linkedConfig.included || linked.created_at <= now() - 86400)
+          linkedConfig?.kind !== "discover" || (!discovery && !linkedConfig.included) ||
+          linked.created_at <= now() - RETENTION)
         throw new Fail(400, "bad_discovery_link", "included_discovery_job must be your completed included discovery from the last 24 hours.");
       // A retry after failure/cancellation reuses the discovery; if its
       // fee was already refunded, this attempt earns no second credit.
       const refunded = await env.DB.prepare("SELECT 1 AS x FROM ledger WHERE ref = ? AND kind = 'adjustment'")
         .bind(`discovery-refund:${config.included_discovery_job}`).first();
-      config.discovery_refund_micro = refunded ? 0 : (linked.used ?? 0);
+      config.discovery_refund_micro = linkedConfig.included && !refunded ? (linked.used ?? 0) : 0;
     }
     if (!Number.isInteger(input.max_cost_micro) || costMicro > input.max_cost_micro!)
       throw new Fail(402, "over_max_cost", `This job can cost ${dollarsCeil(costMicro)}, above the authorized maximum.`);
@@ -910,7 +1080,14 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     if (action === "start" && method === "POST") {
       if (job.state !== "uploading") return Response.json(view(job));
       const files = JSON.parse(job.files) as FileSpec[];
-      for (const f of files) if ((await env.FILES.head(`${jobId}/in/${f.name}`))?.size !== f.size) throw new Fail(409, "missing_upload", `Not uploaded: ${f.name}`);
+      // A discovery_id annotate uploaded nothing: verify the retained
+      // discovery inputs it will read, under the asset_job prefix.
+      const assetJob = (JSON.parse(job.config) as Config).asset_job;
+      for (const f of files)
+        if ((await env.FILES.head(`${assetJob ?? jobId}/in/${f.name}`))?.size !== f.size)
+          throw new Fail(409, "missing_upload", assetJob
+            ? `Discovery input no longer retained: ${f.name}. Run discovery again.`
+            : `Not uploaded: ${f.name}`);
       const secret = id("run");
       const claimed = await env.DB.prepare("UPDATE jobs SET state = 'queued', callback_hash = ?, updated_at = ? WHERE id = ? AND state = 'uploading'").bind(await sha(secret), now(), jobId).run();
       if (claimed.meta.changes) {
