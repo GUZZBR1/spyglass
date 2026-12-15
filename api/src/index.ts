@@ -49,8 +49,21 @@ type FileSpec = { name: string; size: number };
 type Config = { kind: "annotate" | "discover"; objects: string[]; format: string; frames: number; dedup: number | null; interval: number | null; included?: boolean; images?: number; included_discovery_job?: string; discovery_refund_micro?: number };
 type Job = { id: string; user_id: string; state: string; config: string; files: string; reserved: number; used: number | null; unit: string; error: string | null; report: string | null; progress: string | null; callback_hash: string | null; created_at: number; updated_at: number; purged_at: number | null };
 
+/** Optional structured recovery detail on an error. Additive only: the
+ *  {error:{code,message}} shape clients already parse never changes. */
+type FailDetail = {
+  /** Why a limit refused the request, when the server knows (see limit_reached). */
+  reason?: string;
+  /** Every limit found exhausted, when more than one applies. */
+  reasons?: string[];
+  /** Seconds until a retry can succeed, only when the window is known. */
+  retry_after_seconds?: number;
+  /** Response headers to send with the error (Retry-After, RateLimit-*). */
+  headers?: Record<string, string>;
+};
+
 class Fail extends Error {
-  constructor(public status: number, public code: string, message: string) { super(message); }
+  constructor(public status: number, public code: string, message: string, public detail: FailDetail = {}) { super(message); }
 }
 
 const now = () => Math.floor(Date.now() / 1000);
@@ -65,10 +78,32 @@ const body = async <T>(request: Request): Promise<T> => {
 };
 
 async function rateLimit(env: Env, key: string, max: number) {
-  // Prefix the minute so pruning is reliable for every scope (user, IP, or result download).
+  // Fixed one-minute windows aligned to the clock: the counter key carries
+  // the minute, so the reset is derivable without storing it. Prefixing the
+  // minute also keeps pruning reliable for every scope (user, IP, download).
+  const startedMs = Date.now();
+  const minute = Math.floor(startedMs / 60_000);
   const row = await env.DB.prepare("INSERT INTO hits (key, n) VALUES (?, 1) ON CONFLICT(key) DO UPDATE SET n = n + 1 RETURNING n")
-    .bind(`${Math.floor(now() / 60)}:${key}`).first<{ n: number }>();
-  if (row!.n > max) throw new Fail(429, "rate_limited", "Too many requests. Wait a minute.");
+    .bind(`${minute}:${key}`).first<{ n: number }>();
+  if (row!.n > max) {
+    // Seconds until this window rolls over, from the same clock reading that
+    // picked the window. RateLimit-Limit/-Remaining/-Reset is the widely
+    // deployed de-facto trio, not the current IETF draft
+    // (draft-ietf-httpapi-ratelimit-headers, which since its -08 revision
+    // defines RateLimit + RateLimit-Policy structured fields instead); the
+    // trio stays for the clients that already read it. RateLimit-Reset and
+    // Retry-After are both delta-seconds here.
+    const retryAfter = Math.min(60, Math.max(1, Math.ceil(((minute + 1) * 60_000 - startedMs) / 1000)));
+    throw new Fail(429, "rate_limited", "Too many requests. Wait a minute.", {
+      retry_after_seconds: retryAfter,
+      headers: {
+        "retry-after": String(retryAfter),
+        "ratelimit-limit": String(max),
+        "ratelimit-remaining": "0",
+        "ratelimit-reset": String(retryAfter),
+      },
+    });
+  }
 }
 
 async function user(request: Request, env: Env) {
@@ -731,7 +766,60 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
       if (linkId && await env.DB.prepare(`SELECT 1 AS x WHERE ${linkTaken("?1", "?2", "?3")}`).bind(me.id, linkId, refundRef).first())
         throw new Fail(409, "discovery_link_used", "That discovery is already linked to another annotate job.");
       if ((await balance(env, me.id)) < costMicro) throw new Fail(402, "insufficient_balance", `Needs ${dollarsCeil(costMicro)}; balance is ${dollarsFloor(await balance(env, me.id))}.`);
-      throw new Fail(429, "limit_reached", "Too many active jobs, or the service budget is used up for now.");
+      // The atomic reservation above does not say which limit refused it.
+      // Re-read each limit predicate once, after the fact, to name the cause
+      // for the client. This read decides nothing (the reservation already
+      // failed closed), so a race here can only omit or add a reason, never
+      // admit a job. The two global caps are diagnosed separately only so
+      // the ranking below stays honest (a full global month outranks a
+      // daily cap); they collapse into service_budget before anything
+      // leaves the server, so neither the shared budget nor which global
+      // window is full is exposed. No retry_after_seconds:
+      // these are rolling 24h/30d windows and job lifetimes, with no single
+      // reset instant to promise.
+      const diag = await env.DB.prepare(
+        `SELECT (${spentSince("?3")} + ?2 > ?4) AS daily_cap,
+                (${spentSince("?5")} + ?2 > ?6) AS monthly_cap,
+                (${spentGlobalSince("?3")} + ?2 > ?7) AS global_daily,
+                (${spentGlobalSince("?5")} + ?2 > ?8) AS global_monthly,
+                ((SELECT COUNT(*) FROM ledger r WHERE r.user_id = ?1 AND r.kind = 'reservation'
+                  AND NOT EXISTS (SELECT 1 FROM ledger c WHERE c.ref = r.ref AND c.kind = 'capture')) >= ?9) AS active_jobs,
+                (?12 = 'discover' AND (SELECT COUNT(*) FROM jobs j WHERE j.user_id = ?1 AND j.created_at > ?10
+                  AND json_extract(j.config, '$.kind') = 'discover'
+                  AND (json_extract(j.config, '$.included') = 1
+                       OR j.state IN ('uploading', 'queued', 'processing')
+                       OR COALESCE(json_array_length(json_extract(j.report, '$.concepts')), 1) = 0)) >= ?11) AS discovery_quota`)
+        .bind(me.id, units, at - 86400, Number(env.DAILY_UNIT_CAP), at - 30 * 86400, Number(env.MONTHLY_UNIT_CAP),
+          Number(env.GLOBAL_DAILY_UNIT_CAP ?? 50000), Number(env.GLOBAL_MONTHLY_UNIT_CAP ?? 500000),
+          LIMITS.activeJobs, at - 86400, includedDiscoverPerDay(env), config.kind)
+        .first<{ daily_cap: number; monthly_cap: number; global_daily: number; global_monthly: number; active_jobs: number; discovery_quota: number }>();
+      // Longest-clearing limit first: it is the one that decides when a
+      // retry can succeed, so it becomes the primary reason. The global
+      // caps rank by their own window (month before day) and only then
+      // collapse into the single public service_budget reason, so a full
+      // global month is never masked by a daily cap promising a shorter
+      // wait than the block will actually last.
+      const ranked: [string, number | undefined][] = [
+        ["monthly_cap", diag?.monthly_cap],
+        ["service_budget", diag?.global_monthly],
+        ["daily_cap", diag?.daily_cap],
+        ["discovery_quota", diag?.discovery_quota],
+        ["service_budget", diag?.global_daily],
+        ["active_jobs", diag?.active_jobs],
+      ];
+      const reasons = [...new Set(ranked.filter(([, hit]) => hit).map(([name]) => name))];
+      // Windows roll (24h / 30d), they do not reset at midnight: say so
+      // instead of promising "tomorrow".
+      const messages: Record<string, string> = {
+        active_jobs: "Too many active jobs. Wait for one to finish, or cancel one.",
+        discovery_quota: "Daily discovery quota reached. Capacity returns as the last 24 hours roll forward.",
+        daily_cap: "Daily usage limit reached. Capacity returns as the last 24 hours roll forward.",
+        monthly_cap: "Monthly usage limit reached. Capacity returns as the last 30 days roll forward.",
+        service_budget: "The service budget is used up for now. Try again later.",
+      };
+      throw new Fail(429, "limit_reached",
+        reasons.length ? messages[reasons[0]] : "Too many active jobs, or the service budget is used up for now.",
+        reasons.length ? { reason: reasons[0], reasons: [...reasons] } : {});
     }
     return Response.json(view((await ownJob(env, me.id, jobId))), { status: 201 });
   }
@@ -877,7 +965,11 @@ export default {
       return await route(request, env, ctx);
     } catch (error) {
       if (error instanceof URIError) error = new Fail(400, "bad_path", "Malformed URL.");
-      if (error instanceof Fail) return Response.json({ error: { code: error.code, message: error.message } }, { status: error.status });
+      if (error instanceof Fail) {
+        const { headers, ...fields } = error.detail;
+        return Response.json({ error: { code: error.code, message: error.message, ...fields } },
+          { status: error.status, ...(headers && { headers }) });
+      }
       console.error(error instanceof Error ? error.stack : error);
       return Response.json({ error: { code: "internal", message: "Internal error." } }, { status: 500 });
     }
