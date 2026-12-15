@@ -122,7 +122,7 @@ const json = async <T>(path: string, data?: unknown, headers: Record<string, str
 type Concept = { name: string; categories: Record<string, number>; frames_seen: number; example_phrases: string[]; verified: boolean | null };
 type Job = { id: string; state: string; reserved_micro: number; used_micro: number | null;
   reserved_usd: number; used_usd: number | null; error: string | null;
-  config?: { objects?: string[] } & Record<string, unknown>;
+  config?: { objects?: string[]; frames?: number } & Record<string, unknown>;
   report: { images: number; objects: number; failures: unknown[]; kind?: string; sampled_frames?: number; caption_failed?: number; near_duplicates_removed?: number; preview?: string | null; concepts?: Concept[] } | null };
 
 const MAX_BYTES = 2 * 1024 ** 3;
@@ -440,7 +440,10 @@ async function datasetSummary(done: Job, output: string, o: Options, started: nu
   const elapsed = Math.round((Date.now() - started) / 1000);
   const delivered = done.report!.images;
   const removed = done.report!.near_duplicates_removed ?? 0;
-  const summary = { ...done, output, format: o.format, requested_frames: o.frames,
+  // Planned total is the job config: for photos the API plans one output
+  // per photo regardless of the video --frames cap.
+  const requested = done.config?.frames ?? o.frames;
+  const summary = { ...done, output, format: o.format, requested_frames: requested,
     delivered_frames: delivered, similar_frames_removed: removed,
     preview: done.report!.preview ? `${output}/${done.report!.preview}` : null,
     cost_used_micro: done.used_micro, cost_used_usd: done.used_usd,
@@ -449,7 +452,7 @@ async function datasetSummary(done: Job, output: string, o: Options, started: nu
   const duration = elapsed >= 60 ? `${Math.floor(elapsed / 60)}m ${elapsed % 60}s` : `${elapsed}s`;
   const human = [
     "Dataset ready",
-    `Frames: ${delivered} delivered of ${o.frames} requested${removed ? ` (${removed} similar removed)` : ""}`,
+    `Frames: ${delivered} delivered of ${requested} requested${removed ? ` (${removed} similar removed)` : ""}`,
     `Format: ${o.format}  Objects: ${done.report!.objects}  Time: ${duration}`,
     `Cost: ${dollars(done.used_micro)}${balance ? `  Balance: ${dollars(balance.balance_micro)}` : ""}`,
     ...(summary.preview ? [`Preview: ${summary.preview}`] : []),
