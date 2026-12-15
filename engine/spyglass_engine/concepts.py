@@ -255,50 +255,6 @@ def phrase_concepts(phrase: str) -> list[str]:
     return concepts
 
 
-# Explicit, validated equivalences only: qualified name -> surviving class.
-# Measured 2026-12-15 on street traffic: 304/339 bus boxes duplicated a
-# city-bus box at IoU>0.7 — same vehicles, two classes. That evidence covers
-# "city bus" alone. A generic qualifier rule also merged "city hall" into
-# "hall" (a building is not a room) and invented "urban bus"/"municipal bus"
-# equivalences nobody observed, so pairs enter here one at a time, with
-# evidence, like the refinements in aggregate_span_discoveries.
-_EQUIVALENTS = {"city bus": "bus"}
-
-
-def _merge_equivalents(concepts: list[Concept]) -> list[Concept]:
-    """Fold validated equivalent names into their surviving class.
-
-    The survivor keeps all the evidence: the union of frame indices (a
-    shared frame counts once), frames_seen recomputed from that union, and
-    category counts summed. Taking the larger total instead understated
-    frequency and dropped the merged name's frames and categories, which
-    verification and auto-selection read. Original name kept as alias.
-    """
-    by_name = {c.name: c for c in concepts}
-    merged = []
-    for concept in concepts:
-        target = by_name.get(_EQUIVALENTS.get(concept.name, ""))
-        if target is not None and target is not concept:
-            target.frame_indices = sorted(
-                set(target.frame_indices) | set(concept.frame_indices))
-            if target.frame_indices:
-                target.frames_seen = len(target.frame_indices)
-            else:
-                target.frames_seen = max(target.frames_seen, concept.frames_seen)
-            for category, count in concept.categories.items():
-                target.categories[category] = \
-                    target.categories.get(category, 0) + count
-            if concept.name not in target.aliases:
-                target.aliases.append(concept.name)
-            target.aliases.extend(a for a in concept.aliases if a not in target.aliases)
-            for phrase in concept.example_phrases:
-                if phrase not in target.example_phrases and len(target.example_phrases) < 3:
-                    target.example_phrases.append(phrase)
-        else:
-            merged.append(concept)
-    return sorted(merged, key=lambda c: (-c.frames_seen, c.name))
-
-
 def aggregate_discoveries(frames: list[list[str]]) -> list[Concept]:
     """Aggregate per-frame phrases into concepts ranked by frame frequency.
 
@@ -333,7 +289,7 @@ def aggregate_discoveries(frames: list[list[str]]) -> list[Concept]:
     for name, concept in by_name.items():
         concept.frame_indices = sorted(frames_of[name])
         concept.frames_seen = len(concept.frame_indices)
-    return _merge_equivalents(list(by_name.values()))
+    return sorted(by_name.values(), key=lambda c: (-c.frames_seen, c.name))
 
 
 # --- Span cleanup -------------------------------------------------------
@@ -445,6 +401,8 @@ def aggregate_span_discoveries(frames: list[list[Span | str]]) -> list[Concept]:
             if span not in concept.example_phrases \
                     and len(concept.example_phrases) < 3:
                 concept.example_phrases.append(span)
+    # Keep subtype labels such as "city bus" alongside "bus": the names
+    # become detector prompts, and co-occurrence does not identify an instance.
     # Only explicit refinements suppress the bare name: "coffee" and
     # "coffee table" are different objects, "stove" and "stove top" are not.
     refinements = {"stove": "stove top"}
@@ -461,4 +419,4 @@ def aggregate_span_discoveries(frames: list[list[Span | str]]) -> list[Concept]:
     for name, concept in by_name.items():
         concept.frame_indices = sorted(frames_of[name])
         concept.frames_seen = len(concept.frame_indices)
-    return _merge_equivalents(list(by_name.values()))
+    return sorted(by_name.values(), key=lambda c: (-c.frames_seen, c.name))

@@ -298,49 +298,31 @@ def test_aggregate_frame_indices_include_synonym_frames_and_bus_survives():
     assert not any(name.endswith(" bu") for name in by_name)
 
 
-def test_validated_equivalent_merge_only():
+def test_caption_bus_subtypes_keep_separate_frame_evidence():
     concepts = aggregate_discoveries(
-        [["a city bus", "a bus", "a police car", "a car", "a school bus",
-          "a double-decker bus", "a traffic light", "a light"]])
-    names = {c.name for c in concepts}
-    assert "city bus" not in names and "bus" in names
-    assert {"police car", "car", "school bus", "double-decker bus",
-            "traffic light", "light"} <= names
+        [["a bus on the street"], ["a city bus on the street", "a bus"],
+         ["a city bus", "a school bus"]])
+    by_name = {c.name: c for c in concepts}
+    assert {name: c.frame_indices for name, c in by_name.items()} == {
+        "bus": [0, 1], "city bus": [1, 2], "school bus": [2]}
+    assert {name: c.frames_seen for name, c in by_name.items()} == {
+        "bus": 2, "city bus": 2, "school bus": 1}
 
 
-def test_merged_equivalent_keeps_union_of_frames_and_categories():
-    # Exclusive frames: evidence under both names survives the merge.
+def test_span_bus_subtypes_keep_separate_frame_evidence():
     concepts = aggregate_span_discoveries(
-        [[Span("bus", "vehicle")], [Span("city bus", "vehicle")],
-         [Span("city bus", "vehicle")]])
-    assert [c.name for c in concepts] == ["bus"]
-    bus = concepts[0]
-    assert bus.frame_indices == [0, 1, 2]
-    assert bus.frames_seen == 3
-    assert bus.categories == {"vehicle": 3}
-    assert bus.aliases == ["city bus"]
-    # Shared frame counts once in the union; occurrences still sum.
-    concepts = aggregate_span_discoveries(
-        [[Span("bus", "vehicle"), Span("city bus", "vehicle")],
-         [Span("city bus", "vehicle")]])
-    bus = concepts[0]
-    assert bus.frame_indices == [0, 1]
-    assert bus.frames_seen == 2
-    assert bus.categories == {"vehicle": 3}
-
-
-def test_aggregate_discoveries_merged_class_keeps_all_frames():
-    concepts = aggregate_discoveries(
-        [["a bus on the street"], ["a city bus on the street"],
-         ["a city bus on the street"]])
-    assert [c.name for c in concepts] == ["bus"]
-    assert concepts[0].frame_indices == [0, 1, 2]
-    assert concepts[0].frames_seen == 3
+        [[Span("bus", "vehicle")],
+         [Span("bus", "vehicle"), Span("city bus", "vehicle")],
+         [Span("city bus", "vehicle"), Span("school bus", "vehicle")]])
+    by_name = {c.name: c for c in concepts}
+    assert {name: c.frame_indices for name, c in by_name.items()} == {
+        "bus": [0, 1], "city bus": [1, 2], "school bus": [2]}
+    assert {name: c.categories for name, c in by_name.items()} == {
+        "bus": {"vehicle": 2}, "city bus": {"vehicle": 2}, "school bus": {"vehicle": 1}}
+    assert all(not c.aliases for c in concepts)
 
 
 def test_city_hall_and_hall_stay_separate():
-    # Dropping "city" changes the object: a building is not a room. Only
-    # validated pairs merge, so unobserved bus variants stay separate too.
     concepts = aggregate_span_discoveries(
         [[Span("city hall", "building")], [Span("hall", "room")],
          [Span("urban bus", "vehicle")], [Span("municipal bus", "vehicle")],

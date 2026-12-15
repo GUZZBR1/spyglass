@@ -54,31 +54,57 @@ def test_discover_job_samples_captions_and_aggregates(tmp_path):
     assert {c["name"] for c in saved["concepts"]} == set(by_name)
 
 
-def test_discover_job_frame_failure_does_not_sink_job(tmp_path):
+def test_discover_job_frame_failures_keep_stage_timings(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
     from PIL import Image
 
+    from spyglass_engine import discover
     from spyglass_engine.concepts import Span
-    from spyglass_engine.discover import discover
 
     inputs = tmp_path / "in"
     inputs.mkdir()
-    for name in ("a.jpg", "b.jpg"):
+    for name in ("a.jpg", "b.jpg", "c.jpg", "d.jpg"):
         Image.new("RGB", (32, 32), "blue").save(inputs / name)
-    calls = {"n": 0}
+    elapsed_ms = 0
+    frame = -1
+    monkeypatch.setattr(discover, "time",
+                        SimpleNamespace(monotonic=lambda: elapsed_ms / 1000))
 
     def caption(image):
-        calls["n"] += 1
-        if calls["n"] == 1:
+        nonlocal elapsed_ms, frame
+        frame += 1
+        elapsed_ms += 12_000 if frame == 0 else 4
+        if frame == 0:
             raise RuntimeError("caption exploded")
         return ["a dog"]
 
-    report = discover(inputs, tmp_path / "out", caption=caption,
-                      extract=lambda phrases: [Span("a dog", "animal")],
-                      max_frames=20)
-    assert report["sampled_frames"] == 2
-    assert [c["name"] for c in report["concepts"]] == ["dog"]
-    assert len(report["failures"]) == 1
-    assert "caption exploded" in report["failures"][0]["error"]
+    def extract(phrases):
+        nonlocal elapsed_ms
+        elapsed_ms += 8_000 if frame == 1 else 4
+        if frame == 1:
+            raise RuntimeError("extract exploded")
+        return [Span("a dog", "animal")]
+
+    report = discover.discover(inputs, tmp_path / "out", caption=caption,
+                               extract=extract, max_frames=20)
+    assert report["sampled_frames"] == 4
+    assert report["caption_failed"] == 2
+    assert [(c["name"], c["frame_indices"]) for c in report["concepts"]] == [
+        ("dog", [2, 3]),
+    ]
+    assert [(f["frame"], f["error"]) for f in report["failures"]] == [
+        (0, "RuntimeError: caption exploded"), (1, "RuntimeError: extract exploded"),
+    ]
+    assert report["timings"] == {
+        "select_seconds": 0,
+        "aggregate_seconds": 0,
+        "total_seconds": 20.02,
+        "caption_seconds": 12.01,
+        "extract_seconds": 8.01,
+        "caption_per_frame": [12, 0, 0, 0],
+        "extract_per_frame": [None, 8, 0, 0],
+    }
 
 
 def _truncated_jpeg(path):
@@ -122,6 +148,12 @@ def test_discover_truncated_image_is_not_counted(tmp_path):
     assert [c["name"] for c in report["concepts"]] == ["cat"]
     assert len(report["failures"]) == 1
     assert report["failures"][0]["source"] == "a.jpg"
+    failed_index = report["failures"][0]["frame"]
+    for stage in ("caption", "extract"):
+        durations = report["timings"][f"{stage}_per_frame"]
+        assert len(durations) == len(report["frames"])
+        assert durations[failed_index] is None
+        assert durations[1 - failed_index] is not None
 
 
 def test_discover_no_decodable_frame_fails_without_charge(tmp_path):
