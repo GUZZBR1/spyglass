@@ -161,7 +161,7 @@ def _prefetch(selected, depth, with_model_input, byte_budget=None):
             work.put(done)
 
 
-def _preview(output, records, concepts, count=6):
+def _preview(output, records, concepts, fmt='coco', count=6):
     """Contact sheet of evenly spaced frames with exported annotations
     drawn on: representative, not best-of, so quality problems show.
     Reuses detections already computed; no extra inference."""
@@ -185,18 +185,40 @@ def _preview(output, records, concepts, count=6):
             frame = opened.convert("RGB")
         scale = min(thumb_w / width, thumb_h / height)
         frame = frame.resize((max(1, round(width * scale)), max(1, round(height * scale))))
-        overlay = np.asarray(frame).astype(np.float32)
+        # Draw only what was exported: COCO keeps the full mask, YOLO-seg
+        # keeps the largest contour polygon (dropped detections vanish),
+        # YOLO detection exports boxes only.
+        from . import export as _export
+
+        visible = []
         for d in detections:
-            mask = d.get("mask")
-            if mask is None:
+            if fmt == "yolo-seg":
+                points, _dropped = _export.polygon(d["mask"])
+                if points is None:
+                    continue
+                visible.append((d, points))
+            else:
+                visible.append((d, None))
+        overlay = np.asarray(frame).astype(np.float32)
+        for d, points in visible:
+            if fmt == "yolo":
                 continue
+            if points is not None:
+                mask_img = Image.new("L", (width, height), 0)
+                ImageDraw.Draw(mask_img).polygon(
+                    [(points[i], points[i + 1]) for i in range(0, len(points), 2)], fill=255)
+                mask = np.asarray(mask_img) > 127
+            else:
+                mask = d.get("mask")
+                if mask is None:
+                    continue
             small = np.asarray(Image.fromarray((mask > 0).astype(np.uint8) * 255)
                                .resize(frame.size)) > 127
             color = np.array(palette[d["class_id"] % len(palette)], dtype=np.float32)
             overlay[small] = overlay[small] * 0.55 + color * 0.45
         frame = Image.fromarray(overlay.astype(np.uint8))
         draw = ImageDraw.Draw(frame)
-        for d in detections:
+        for d, _points in visible:
             x0, y0, x1, y1 = [v * scale for v in d["box"]]
             color = palette[d["class_id"] % len(palette)]
             draw.rectangle([x0, y0, x1, y1], outline=color, width=2)
@@ -315,7 +337,7 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
         ] + ([f"{lossy} instances lost parts or were skipped in polygon export."] if lossy else []),
     }
     preview_started = time.monotonic()
-    preview = _preview(output, records, concepts)
+    preview = _preview(output, records, concepts, fmt)
     report["preview"] = preview
     report["preview_seconds"] = round(time.monotonic() - preview_started, 3)
     report["preview_bytes"] = (output / preview).stat().st_size if preview else 0
