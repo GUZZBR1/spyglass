@@ -328,6 +328,12 @@ async function main() {
   if (command !== "prepare") throw new Error("Usage: node scripts/cli-release.mjs <prepare|publish> <output-dir>");
   const metadata = await registryMetadata();
   const plan = await planRelease(git("rev-parse", "HEAD"), metadata, (version) => github(`releases/tags/${tag(version)}`));
+  if (process.env.GITHUB_EVENT_NAME && process.env.GITHUB_EVENT_NAME !== "workflow_run") {
+    // Recovery-only runs must not pack (or fail on) the next candidate:
+    // a broken unpublished package cannot block reconciling a published one.
+    delete plan.next;
+    if (plan.mode === "publish") plan.mode = "skip";
+  }
   console.log(`CLI release plan: ${JSON.stringify(plan)}`);
   if (plan.mode !== "skip") {
     mkdirSync(output, { recursive: true });
