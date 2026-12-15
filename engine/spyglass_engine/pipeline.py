@@ -218,8 +218,13 @@ def _preview(output, records, concepts, fmt='coco', count=6):
             overlay[small] = overlay[small] * 0.55 + color * 0.45
         frame = Image.fromarray(overlay.astype(np.uint8))
         draw = ImageDraw.Draw(frame)
-        for d, _points in visible:
-            x0, y0, x1, y1 = [v * scale for v in d["box"]]
+        for d, points in visible:
+            if points is not None:  # YOLO-seg exports the polygon, not the model box
+                xs, ys = points[0::2], points[1::2]
+                box = [min(xs), min(ys), max(xs), max(ys)]
+            else:
+                box = d["box"]
+            x0, y0, x1, y1 = [v * scale for v in box]
             color = palette[d["class_id"] % len(palette)]
             draw.rectangle([x0, y0, x1, y1], outline=color, width=2)
             draw.text((x0 + 2, max(0, y0 - 12)), concepts[d["class_id"]], fill=color)

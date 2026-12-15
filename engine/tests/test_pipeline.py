@@ -701,3 +701,6 @@ def test_preview_yolo_seg_shows_only_exported_polygons(tmp_path):
     # exported region centre ~(93, 75) is tinted.
     assert (pixels[202, 277] > 240).all(), "dropped region must not be coloured"
     assert not (pixels[75, 93] > 240).all(), "exported region is coloured"
+    # Box derives from the exported polygon (ends x=39,y=29 -> 146,108
+    # scaled), not the model box (78,58): below/right of it stays white.
+    assert (pixels[150, 200] > 240).all(), "no box extending over the dropped region"
