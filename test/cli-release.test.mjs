@@ -55,6 +55,10 @@ test("CLI release plans follow package changes and recover a partial publish", a
     "cli/README.md": "example",
   });
   assert.equal((await planRelease(example, metadata, missingRelease)).version, "0.4.3");
+  const body = commit("docs(cli): describe major releases\n\nBREAKING CHANGE: example\n\nThis is a body example.", {
+    "cli/README.md": "another example",
+  });
+  assert.equal((await planRelease(body, metadata, missingRelease)).version, "0.4.3");
   const lockfile = commit("chore(deps): update CLI dependency", { "cli/package-lock.json": "{}" });
   assert.equal((await planRelease(lockfile, metadata, missingRelease)).version, "0.4.3");
 
@@ -78,7 +82,7 @@ test("CLI release plans follow package changes and recover a partial publish", a
   assert.equal(recovery.integrity, "sha512-test");
   assert.equal(recovery.next.version, "1.0.0");
   for (const trailer of [
-    "BREAKING CHANGE: update the client\nThe old option is no longer accepted.",
+    "BREAKING CHANGE:  update the client\nThe old option is no longer accepted.",
     "Refs #84\nBREAKING-CHANGE: update the client",
   ]) {
     git("checkout", "--quiet", "--detach", feature);

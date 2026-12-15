@@ -33,28 +33,25 @@ const compareVersions = (a, b) => {
 
 function hasBreakingFooter(message) {
   let fence;
-  let footer = false;
-  let blank = false;
-  for (const line of message.split("\n").slice(1)) {
+  const lines = message.split("\n").map((line) => {
     const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
     if (fence) {
       if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) {
         fence = undefined;
       }
-    } else if (marker) {
-      fence = marker[1];
-    } else {
-      // A footer block starts after a blank line. Values may span multiple
-      // unindented lines, and reference trailers can use the " #" separator.
-      const trailer = /^(BREAKING[ -]CHANGE|[\w-]+)(?:: | #)(\S.*)$/.exec(line);
-      if (trailer && (blank || footer)) {
-        if (/^BREAKING[ -]CHANGE: /.test(line)) return true;
-        footer = true;
-      }
+      return "[Markdown example]";
     }
-    blank = !line.trim();
-  }
-  return false;
+    if (!marker) return line;
+    fence = marker[1];
+    return "[Markdown example]";
+  });
+  // The footer occupies the last paragraph. Its values may span multiple
+  // lines without indentation. A reference trailer can use the " #" separator.
+  const paragraphs = lines.join("\n").trimEnd().split(/\n[ \t]*\n/);
+  if (paragraphs.length < 2) return false;
+  const footer = paragraphs.at(-1);
+  const trailer = /^(?:BREAKING[ -]CHANGE|[\w-]+)(?:: | #)[ \t]*\S/;
+  return trailer.test(footer) && /^BREAKING[ -]CHANGE: [ \t]*\S/m.test(footer);
 }
 
 export function releaseChanges(base, head) {
