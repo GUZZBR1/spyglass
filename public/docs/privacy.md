@@ -34,7 +34,7 @@ Do not upload patient information, or other data you are not allowed to share. s
 
 ## Tokens and local config
 
-The server stores a SHA-256 hash of your token, not the token itself. See [Authentication](/docs/authentication) and [auth.md](/auth.md).
+The server stores a SHA-256 hash of your token, not the token itself. See [Authentication](/docs/authentication).
 
 On your machine, `spyglass join` and `spyglass login` save the API address and the token in `~/.config/spyglass/config.json`, created with permissions `0600` so only your user can read it. `spyglass logout` revokes the token on the server and deletes the local config file. See [Configuration](/docs/configuration).
 

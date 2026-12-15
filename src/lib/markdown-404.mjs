@@ -106,7 +106,7 @@ This page does not exist. If you are an agent, start from one of these:
 
 - [llms.txt](/llms.txt): index of the documentation
 - [skill.md](/skill.md): how an agent sets up and uses spyglass
-- [auth.md](/auth.md): authentication for agents
+- [Authentication](/docs/authentication.md): authentication for agents
 - [Documentation](/docs): the docs index
 - [Home](/): what spyglass is and how to get access
 `;

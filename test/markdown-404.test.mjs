@@ -103,7 +103,7 @@ test("the rewrite pattern negotiates exactly like the parser", () => {
 });
 
 test("the 404 body is Markdown with the agent entry points", async () => {
-  for (const link of ["](/llms.txt)", "](/skill.md)", "](/auth.md)", "](/docs)", "](/)"]) {
+  for (const link of ["](/llms.txt)", "](/skill.md)", "](/docs/authentication.md)", "](/docs)", "](/)"]) {
     assert.ok(MARKDOWN_404_BODY.includes(link), `missing link ${link}`);
   }
   const response = markdown404Response();
@@ -191,7 +191,7 @@ test("the privacy page states facts and invents no contact", () => {
   assert.doesNotMatch(privacy, /[Nn]o contact email is published/);
   assert.doesNotMatch(privacy, /Inputs are deleted after processing\./);
   assert.doesNotMatch(privacy, /[\w.+-]+@[\w-]+\.[\w.]+/, "privacy page must not publish an invented email");
-  for (const link of ["](/docs/concepts)", "](/docs/faq)", "](/docs/authentication)", "](/auth.md)", "](/)"]) {
+  for (const link of ["](/docs/concepts)", "](/docs/faq)", "](/docs/authentication)", "](/)"]) {
     assert.ok(privacy.includes(link), `privacy page is missing link ${link}`);
   }
 });

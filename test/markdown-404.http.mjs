@@ -41,7 +41,7 @@ test("unknown paths answer Markdown 404 only when Markdown is asked for", { time
     assert.equal(response.status, 404, pathname);
     assert.equal(response.headers.get("content-type")?.split(";")[0], "text/markdown", pathname);
     const body = await response.text();
-    for (const link of ["](/llms.txt)", "](/skill.md)", "](/auth.md)", "](/docs)", "](/)"]) {
+    for (const link of ["](/llms.txt)", "](/skill.md)", "](/docs/authentication.md)", "](/docs)", "](/)"]) {
       assert.ok(body.includes(link), `${pathname} body is missing ${link}`);
     }
   }
