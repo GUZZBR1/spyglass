@@ -195,10 +195,30 @@ def _wrap_legend_text(draw, text, max_width):
 
 
 
-def _preview(output, records, concepts, fmt='coco', count=6):
+def _preview_label(source, timestamp):
+    """Panel caption: where this frame came from. A still image has no
+    timestamp, so it is just its name."""
+    if timestamp is None:
+        return str(source)
+    return f"{source} @ {timestamp:.1f}s"
+
+
+def _preview(output, records, concepts, fmt='coco', count=6, labels=None):
     """Contact sheet of evenly spaced frames with exported annotations
     drawn on: representative, not best-of, so quality problems show.
-    Reuses detections already computed; no extra inference."""
+    Reuses detections already computed; no extra inference.
+
+    Layout follows the thumbs instead of forcing them into fixed slots:
+    each row is as tall as its tallest thumb (plus a caption strip under
+    every thumb naming its source and timestamp), rows are only as wide
+    as the panels in them, and a shorter row is centred. A fixed
+    480x300 slot left the uncovered remainder as a dark band that merged
+    across the row and read as a black panel (measured 2026-12-15:
+    101 of 300 px per row on a 2558x1062 source); background now appears
+    only as the thin grid gap, the caption strips, and the genuine
+    aspect difference inside a mixed row. `labels` is parallel to
+    `records`, (source, timestamp) per record; without it the exported
+    file name captions the panel."""
     import colorsys
 
     import numpy as np
@@ -208,12 +228,11 @@ def _preview(output, records, concepts, fmt='coco', count=6):
         return None
     picks = sorted({round(i * (len(records) - 1) / max(1, min(count, len(records)) - 1))
                     for i in range(min(count, len(records)))}) if len(records) > 1 else [0]
-    thumb_w, thumb_h, cols = 480, 300, 3
-    rows = (len(picks) + cols - 1) // cols
-    sheet = Image.new("RGB", (cols * thumb_w, rows * thumb_h), (24, 24, 24))
+    thumb_w, thumb_h = 480, 300
     palette = [tuple(int(c * 255) for c in colorsys.hsv_to_rgb(i / max(1, len(concepts)), 0.75, 0.95))
                for i in range(len(concepts))]
-    for slot, index in enumerate(picks):
+    panels = []
+    for index in picks:
         path, width, height, detections = records[index]
         with Image.open(output / path) as opened:
             frame = opened.convert("RGB")
@@ -261,25 +280,62 @@ def _preview(output, records, concepts, fmt='coco', count=6):
             x0, y0, x1, y1 = [v * scale for v in box]
             color = palette[d["class_id"] % len(palette)]
             draw.rectangle([x0, y0, x1, y1], outline=color, width=1)
-        sheet.paste(frame, ((slot % cols) * thumb_w, (slot // cols) * thumb_h))
+        source, timestamp = labels[index] if labels else (path.rsplit("/", 1)[-1], None)
+        panels.append((frame, _preview_label(source, timestamp)))
+    # Exact grid for the picks: no empty slot. Four panels go 2x2 rather
+    # than 3+1, five go 3+2 with the short row centred below.
+    cols = 2 if len(panels) == 4 else min(3, len(panels))
+    gap, caption_h, min_panel_w = 4, 18, 160
+    # A panel is its thumb plus the caption strip under it. The minimum
+    # width only bites on extreme portrait thumbs, whose caption would
+    # otherwise have nowhere to sit; the thumb centres in the panel.
+    panel_w = [max(frame.width, min_panel_w) for frame, _ in panels]
+    panel_h = [frame.height + caption_h for frame, _ in panels]
+    rows = [range(start, min(start + cols, len(panels))) for start in range(0, len(panels), cols)]
+    row_w = [sum(panel_w[i] for i in row) + gap * (len(row) - 1) for row in rows]
+    row_h = [max(panel_h[i] for i in row) for row in rows]
+    sheet = Image.new("RGB", (max(row_w), sum(row_h) + gap * (len(rows) - 1)), (24, 24, 24))
+    draw = ImageDraw.Draw(sheet)
+    y = 0
+    for row, width, height in zip(rows, row_w, row_h, strict=True):
+        x = (sheet.width - width) // 2
+        for i in row:
+            frame, caption = panels[i]
+            # Centre the whole panel (thumb + caption) in the row, so a
+            # shorter thumb in a mixed-aspect row floats mid-row instead
+            # of leaving one merged band under the row.
+            top = y + (height - panel_h[i]) // 2
+            left = x + (panel_w[i] - frame.width) // 2
+            sheet.paste(frame, (left, top))
+            # A hairline edge: a genuinely black frame stays black, but
+            # its boundary against the sheet background is visible.
+            draw.rectangle([left, top, left + frame.width - 1, top + frame.height - 1],
+                           outline=(90, 90, 90))
+            text = caption
+            while text and draw.textbbox((0, 0), text)[2] > panel_w[i] - 8:
+                text = text[:-4].rstrip() + "..." if len(text) > 4 else ""
+            draw.text((x + 4, top + frame.height + 4), text, fill=(230, 230, 230))
+            x += panel_w[i] + gap
+        y += height + gap
     # External legend instead of per-box labels: with many classes the
     # repeated names made the sheet unreadable (measured 2026-12-15).
-    # Four columns, names wrapped to the column width and rows as tall as
-    # their tallest entry, so a long name stays inside its own column.
-    col_w = sheet.width // 4
-    measure = ImageDraw.Draw(sheet)
-    wrapped = [_wrap_legend_text(measure, name, col_w - 32) for name in concepts]
+    # Up to four columns, fewer when the sheet is narrow (a single
+    # portrait panel), names wrapped to the column width and rows as
+    # tall as their tallest entry, so a long name stays in its column.
+    legend_cols = max(1, min(4, len(concepts), sheet.width // 240))
+    col_w = sheet.width // legend_cols
+    wrapped = [_wrap_legend_text(draw, name, col_w - 32) for name in concepts]
     line_h = 14
-    row_heights = [max(len(lines) for lines in wrapped[i:i + 4]) * line_h + 4
-                   for i in range(0, len(wrapped), 4)]
+    row_heights = [max(len(lines) for lines in wrapped[i:i + legend_cols]) * line_h + 4
+                   for i in range(0, len(wrapped), legend_cols)]
     legend_h = 6 + sum(row_heights) + 2
     full = Image.new("RGB", (sheet.width, sheet.height + legend_h), (24, 24, 24))
     full.paste(sheet, (0, 0))
     draw = ImageDraw.Draw(full)
     row_y = sheet.height + 6
     for row, row_h in enumerate(row_heights):
-        for col in range(4):
-            i = row * 4 + col
+        for col in range(legend_cols):
+            i = row * legend_cols + col
             if i >= len(concepts):
                 break
             x = 8 + col * col_w
@@ -454,7 +510,8 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
     # never discard annotations, manifest and report that already exist.
     # Deliver with preview: null and a structured, truncated error instead.
     try:
-        preview = _preview(output, records, concepts, fmt)
+        preview = _preview(output, records, concepts, fmt,
+                           labels=[(entry["source"], entry["timestamp"]) for entry in entries])
     except Exception as error:
         preview = None
         report["preview_error"] = {"type": type(error).__name__,
