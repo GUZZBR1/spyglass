@@ -525,7 +525,11 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
             if not detections:
                 empty.append(f"images/{name}.jpg")
             for d in detections:
-                counts[concepts[d["class_id"]]] += 1
+                # An out-of-range class_id must not crash here: it is written
+                # as-is and the structural self-validation below blocks the
+                # delivery with a named error instead of an IndexError.
+                if 0 <= d["class_id"] < len(concepts):
+                    counts[concepts[d["class_id"]]] += 1
             notify("labeling", number + 1, total, frames_failed)
 
         notify("exporting", total, total, frames_failed)
@@ -636,6 +640,20 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
     except OSError:
         report["preview_bytes"] = 0
     export.write_json(output / "report.json", report)
+    # Structural self-validation of the written dataset, read back from
+    # disk, before anything is delivered: a corrupt artifact must fail the
+    # job here (the runner uploads only after annotate returns, and a
+    # failed job is not charged) instead of reaching the customer. The
+    # block lands in report.json either way, so a local run can inspect
+    # exactly what was rejected. Statistical warnings never block.
+    from .validate import DatasetValidationError, validate_dataset
+
+    validation = validate_dataset(output)
+    report["validation"] = validation
+    report["seconds_total"] = round(report["seconds_total"] + validation["duration_seconds"], 2)
+    export.write_json(output / "report.json", report)
+    if validation["status"] != "passed":
+        raise DatasetValidationError(validation)
     return report
 
 

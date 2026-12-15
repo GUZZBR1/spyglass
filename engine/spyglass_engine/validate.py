@@ -1,0 +1,567 @@
+"""Structural self-validation of a written dataset, before delivery.
+
+The validator reads the files actually on disk (images, annotations or
+labels, manifest.json, report.json) — never the in-memory structures that
+produced them — so a regression anywhere between inference and export is
+caught by an independent read. It is deterministic, CPU-only and uses no
+model: semantic quality (is this really the requested object?) is
+explicitly out of scope and declared as not validated.
+
+Two levels, deliberately separated:
+
+- Structural integrity (blocking): referenced files exist, IDs are unique
+  and references resolve, class IDs are in range, coordinates are finite
+  and valid, boxes are non-degenerate, RLE masks and polygons are valid,
+  and counts agree across the annotation files, manifest and report.
+  A failure here means the artifact itself is corrupt; the job fails and
+  nothing is delivered or charged.
+- Statistical quality (warnings only): empty images, classes without
+  annotations, class imbalance, exact-duplicate image files, boxes
+  extending past the image edge. Negative images, rare classes and a
+  dataset with zero detections are legitimate and never block delivery.
+"""
+
+import hashlib
+import json
+import math
+import re
+import time
+from collections import Counter
+from pathlib import Path
+
+from PIL import Image
+
+FORMATS = ("coco", "yolo", "yolo-seg")
+_MAX_ISSUES = 100
+_EPS = 1e-6
+
+
+class DatasetValidationError(RuntimeError):
+    """The written dataset failed structural validation; do not deliver it."""
+
+    def __init__(self, validation):
+        self.validation = validation
+        codes = ", ".join(sorted({error["code"] for error in validation["errors"]}))
+        super().__init__(f"dataset failed structural validation: {codes}")
+
+
+class _Issues:
+    def __init__(self):
+        self.errors = []
+        self.warnings = []
+        self._error_total = 0
+
+    def error(self, code, message):
+        self._error_total += 1
+        if len(self.errors) < _MAX_ISSUES:
+            self.errors.append({"code": code, "message": message})
+
+    def warning(self, code, message):
+        if len(self.warnings) < _MAX_ISSUES:
+            self.warnings.append({"code": code, "message": message})
+
+    def finish(self):
+        if self._error_total > len(self.errors):
+            self.errors.append({"code": "errors_truncated",
+                                "message": f"{self._error_total} structural errors in total; "
+                                           f"only the first {_MAX_ISSUES} are listed"})
+
+
+def _is_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _load_json(path, issues):
+    try:
+        value = json.loads(path.read_text())
+    except FileNotFoundError:
+        issues.error("missing_file", f"{path.name} is missing")
+        return None
+    except (OSError, ValueError) as error:
+        issues.error("unreadable_json", f"{path.name} cannot be parsed: {error}")
+        return None
+    if not isinstance(value, dict):
+        issues.error("invalid_json", f"{path.name} must contain a JSON object")
+        return None
+    return value
+
+
+def _safe_relative(output, relative):
+    """Path inside output for a dataset-relative name, or None if it escapes."""
+    if not isinstance(relative, str) or not relative:
+        return None
+    path = (output / relative).resolve()
+    return path if path.is_relative_to(output.resolve()) else None
+
+
+def _check_box(box, width, height, where, issues, beyond):
+    """COCO/manifest pixel box [x, y, w, h] or [x0, y0, x1, y1] already normalised to xywh."""
+    if not (isinstance(box, list) and len(box) == 4 and all(_is_number(v) for v in box)):
+        issues.error("invalid_box", f"{where}: box must be four finite numbers, got {box!r}")
+        return
+    x, y, w, h = box
+    if w <= 0 or h <= 0:
+        issues.error("degenerate_box", f"{where}: box has non-positive area (w={w}, h={h})")
+    if x < -_EPS or y < -_EPS or x + w > width + _EPS or y + h > height + _EPS:
+        beyond.append(where)
+
+
+def _rle_runs(counts):
+    """Run lengths of a COCO RLE mask, or None when the encoding is invalid.
+
+    Decodes only the run lengths — never the bitmap — so validating a mask
+    costs O(runs), not O(pixels). The compressed string form is the COCO
+    differential variable-length encoding pycocotools writes.
+    """
+    if isinstance(counts, list):
+        return counts if all(_is_int(c) and c >= 0 for c in counts) else None
+    if not isinstance(counts, str) or not counts:
+        return None
+    runs, position = [], 0
+    while position < len(counts):
+        value, shift = 0, 0
+        while True:
+            if position >= len(counts):
+                return None
+            chunk = ord(counts[position]) - 48
+            position += 1
+            if chunk < 0 or chunk > 0x7F:
+                return None
+            value |= (chunk & 0x1F) << shift
+            shift += 5
+            if not chunk & 0x20:
+                if chunk & 0x10:
+                    value |= -1 << shift
+                break
+        if len(runs) > 2:
+            value += runs[-2]
+        if value < 0:
+            return None
+        runs.append(value)
+    return runs
+
+
+def _check_rle(segmentation, width, height, area, where, issues):
+    if not isinstance(segmentation, dict):
+        issues.error("invalid_rle", f"{where}: segmentation must be an RLE object")
+        return
+    size = segmentation.get("size")
+    if size != [height, width]:
+        issues.error("invalid_rle", f"{where}: RLE size {size!r} does not match image {width}x{height}")
+        return
+    runs = _rle_runs(segmentation.get("counts"))
+    if runs is None:
+        issues.error("invalid_rle", f"{where}: RLE counts cannot be decoded")
+        return
+    if sum(runs) != width * height:
+        issues.error("invalid_rle",
+                     f"{where}: RLE runs sum to {sum(runs)}, image has {width * height} pixels")
+        return
+    foreground = sum(runs[1::2])
+    if foreground == 0:
+        issues.error("empty_mask", f"{where}: mask has no foreground pixels")
+    elif _is_number(area) and area != foreground:
+        issues.error("area_mismatch", f"{where}: area {area} does not match mask pixels {foreground}")
+
+
+def _check_polygon(points, width, height, where, issues):
+    """Flat [x1, y1, x2, y2, ...] pixel polygon (COCO list segmentation)."""
+    if not (isinstance(points, list) and len(points) >= 6 and len(points) % 2 == 0
+            and all(_is_number(v) for v in points)):
+        issues.error("invalid_polygon", f"{where}: polygon needs at least 3 finite points")
+        return
+    pairs = list(zip(points[0::2], points[1::2], strict=True))
+    if len(set(pairs)) < 3:
+        issues.error("invalid_polygon", f"{where}: polygon has fewer than 3 distinct points")
+    if any(not (-_EPS <= x <= width + _EPS and -_EPS <= y <= height + _EPS) for x, y in pairs):
+        issues.error("invalid_polygon", f"{where}: polygon point outside the image")
+    area2 = abs(sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(pairs, pairs[1:] + pairs[:1], strict=True)))
+    if area2 == 0:
+        issues.error("invalid_polygon", f"{where}: polygon has zero area")
+
+
+def _manifest_images(output, manifest, classes, issues, beyond):
+    """Per-image facts from manifest.json, cross-checked against the files on disk."""
+    entries = manifest.get("images")
+    if not isinstance(entries, list) or not entries:
+        issues.error("invalid_manifest", "manifest.json images must be a non-empty list")
+        return []
+    images, seen = [], set()
+    for entry in entries:
+        if not isinstance(entry, dict):
+            issues.error("invalid_manifest", f"manifest image entry is not an object: {entry!r}")
+            continue
+        name = entry.get("image")
+        if name in seen:
+            issues.error("duplicate_image", f"manifest lists {name} more than once")
+            continue
+        seen.add(name)
+        width, height = entry.get("width"), entry.get("height")
+        if not (_is_int(width) and width > 0 and _is_int(height) and height > 0):
+            issues.error("invalid_dimensions", f"{name}: manifest dimensions {width}x{height} are invalid")
+            continue
+        path = _safe_relative(output, name)
+        if path is None:
+            issues.error("unsafe_path", f"manifest image path escapes the dataset: {name!r}")
+            continue
+        if not path.is_file():
+            issues.error("missing_image", f"referenced image {name} does not exist")
+        else:
+            try:
+                with Image.open(path) as opened:
+                    actual = opened.size
+                    opened.verify()
+                if actual != (width, height):
+                    issues.error("dimension_mismatch",
+                                 f"{name}: file is {actual[0]}x{actual[1]}, manifest says {width}x{height}")
+            except Exception as error:
+                issues.error("unreadable_image", f"{name}: cannot be read as an image ({error})")
+        objects = entry.get("objects")
+        if not isinstance(objects, list):
+            issues.error("invalid_manifest", f"{name}: manifest objects must be a list")
+            objects = []
+        for obj in objects:
+            if not isinstance(obj, dict) or not _is_int(obj.get("class_id")) \
+                    or not 0 <= obj["class_id"] < len(classes):
+                issues.error("invalid_class_id",
+                             f"{name}: manifest object class_id {obj.get('class_id') if isinstance(obj, dict) else obj!r} "
+                             f"is outside 0..{len(classes) - 1}")
+                continue
+            if "score" in obj and not (_is_number(obj["score"]) and 0 <= obj["score"] <= 1):
+                issues.error("invalid_score", f"{name}: score {obj['score']!r} is not a finite number in 0..1")
+            box = obj.get("box_xyxy")
+            if isinstance(box, list) and len(box) == 4 and all(_is_number(v) for v in box):
+                _check_box([box[0], box[1], box[2] - box[0], box[3] - box[1]], width, height,
+                           f"{name} manifest object", issues, beyond)
+            else:
+                issues.error("invalid_box", f"{name}: manifest box_xyxy must be four finite numbers")
+        images.append({"name": name, "path": path, "width": width, "height": height,
+                       "objects": len(objects),
+                       "per_class": Counter(o["class_id"] for o in objects
+                                            if isinstance(o, dict) and _is_int(o.get("class_id"))
+                                            and 0 <= o["class_id"] < len(classes))})
+    on_disk = {f"images/{p.name}" for p in (output / "images").glob("*") if p.is_file()} \
+        if (output / "images").is_dir() else set()
+    for extra in sorted(on_disk - seen):
+        issues.error("unlisted_image", f"{extra} is on disk but not in manifest.json")
+    return images
+
+
+def _check_coco(output, classes, images, issues, beyond):
+    coco = _load_json(output / "annotations.json", issues)
+    if coco is None:
+        return None
+    categories = coco.get("categories")
+    if not isinstance(categories, list):
+        issues.error("invalid_coco", "annotations.json categories must be a list")
+        return None
+    category_ids = [c.get("id") if isinstance(c, dict) else None for c in categories]
+    if len(set(category_ids)) != len(category_ids) or not all(_is_int(i) for i in category_ids):
+        issues.error("duplicate_category_id", f"COCO category IDs are not unique integers: {category_ids}")
+    names = [c.get("name") if isinstance(c, dict) else None for c in categories]
+    if names != classes:
+        issues.error("class_mismatch", f"COCO categories {names} do not match manifest classes {classes}")
+    # class index of each category, by position: category_id -> manifest class order
+    class_of = {cid: index for index, cid in enumerate(category_ids) if _is_int(cid)}
+
+    coco_images = coco.get("images")
+    if not isinstance(coco_images, list):
+        issues.error("invalid_coco", "annotations.json images must be a list")
+        return None
+    by_id, file_names = {}, []
+    for image in coco_images:
+        if not isinstance(image, dict) or not _is_int(image.get("id")):
+            issues.error("invalid_coco", f"COCO image entry has no integer id: {image!r}")
+            continue
+        if image["id"] in by_id:
+            issues.error("duplicate_image_id", f"COCO image ID {image['id']} appears more than once")
+            continue
+        by_id[image["id"]] = image
+        file_names.append(image.get("file_name"))
+    if len(set(file_names)) != len(file_names):
+        issues.error("duplicate_image", "COCO file_name values are not unique")
+    manifest_by_name = {image["name"]: image for image in images}
+    if set(file_names) != set(manifest_by_name):
+        issues.error("image_mismatch", "COCO images do not match the manifest image set")
+    for image in by_id.values():
+        entry = manifest_by_name.get(image.get("file_name"))
+        if entry and (image.get("width"), image.get("height")) != (entry["width"], entry["height"]):
+            issues.error("dimension_mismatch",
+                         f"{image.get('file_name')}: COCO dimensions "
+                         f"{image.get('width')}x{image.get('height')} != manifest {entry['width']}x{entry['height']}")
+
+    annotations = coco.get("annotations")
+    if not isinstance(annotations, list):
+        issues.error("invalid_coco", "annotations.json annotations must be a list")
+        return None
+    seen_ids, per_image, per_class = set(), Counter(), Counter()
+    for ann in annotations:
+        if not isinstance(ann, dict):
+            issues.error("invalid_coco", f"COCO annotation is not an object: {ann!r}")
+            continue
+        where = f"COCO annotation {ann.get('id')}"
+        if not _is_int(ann.get("id")) or ann["id"] in seen_ids:
+            issues.error("duplicate_annotation_id", f"{where}: annotation IDs must be unique integers")
+        seen_ids.add(ann.get("id"))
+        image = by_id.get(ann.get("image_id"))
+        if image is None:
+            issues.error("invalid_image_ref", f"{where}: image_id {ann.get('image_id')!r} does not exist")
+            continue
+        if ann.get("category_id") not in class_of:
+            issues.error("invalid_category_ref",
+                         f"{where}: category_id {ann.get('category_id')!r} does not exist")
+            continue
+        entry = manifest_by_name.get(image.get("file_name"))
+        width, height = (entry["width"], entry["height"]) if entry else (image.get("width"), image.get("height"))
+        if not (_is_int(width) and _is_int(height)):
+            continue
+        per_image[image["file_name"]] += 1
+        per_class[class_of[ann["category_id"]]] += 1
+        _check_box(ann.get("bbox"), width, height, where, issues, beyond)
+        if not (_is_number(ann.get("area")) and ann["area"] >= 0):
+            issues.error("invalid_area", f"{where}: area {ann.get('area')!r} is not a finite non-negative number")
+        if ann.get("iscrowd") not in (0, 1):
+            issues.error("invalid_iscrowd", f"{where}: iscrowd must be 0 or 1")
+        if "score" in ann and not (_is_number(ann["score"]) and 0 <= ann["score"] <= 1):
+            issues.error("invalid_score", f"{where}: score {ann['score']!r} is not a finite number in 0..1")
+        segmentation = ann.get("segmentation")
+        if isinstance(segmentation, dict):
+            _check_rle(segmentation, width, height, ann.get("area"), where, issues)
+        elif isinstance(segmentation, list) and segmentation:
+            for polygon in segmentation:
+                _check_polygon(polygon, width, height, where, issues)
+        else:
+            issues.error("invalid_segmentation", f"{where}: segmentation is missing or malformed")
+    return {"total": len(annotations), "per_image": per_image, "per_class": per_class}
+
+
+def _yaml_names(output, issues):
+    path = output / "data.yaml"
+    if not path.is_file():
+        issues.error("missing_file", "data.yaml is missing")
+        return None
+    names, in_names = {}, False
+    for line in path.read_text().splitlines():
+        if re.match(r"^names:\s*$", line):
+            in_names = True
+            continue
+        if in_names:
+            match = re.match(r"^\s+(\d+):\s+(.+)$", line)
+            if not match:
+                break
+            raw = match.group(2).strip()
+            try:
+                names[int(match.group(1))] = json.loads(raw)
+            except ValueError:
+                names[int(match.group(1))] = raw.strip("'\"")
+    if not names or sorted(names) != list(range(len(names))):
+        issues.error("invalid_data_yaml", f"data.yaml names must be indexed 0..n-1, got {sorted(names)}")
+        return None
+    return [names[i] for i in range(len(names))]
+
+
+def _check_yolo(output, fmt, classes, images, issues, beyond):
+    names = _yaml_names(output, issues)
+    if names is not None and names != classes:
+        issues.error("class_mismatch", f"data.yaml names {names} do not match manifest classes {classes}")
+    labels_dir = output / "labels"
+    expected = {}
+    for image in images:
+        stem = Path(image["name"]).stem
+        expected[f"labels/{stem}.txt"] = image
+    on_disk = {f"labels/{p.name}" for p in labels_dir.glob("*") if p.is_file()} if labels_dir.is_dir() else set()
+    for extra in sorted(on_disk - set(expected)):
+        issues.error("unlisted_label", f"{extra} is on disk but has no matching image")
+    total, per_image, per_class = 0, Counter(), Counter()
+    for relative, image in expected.items():
+        path = output / relative
+        if not path.is_file():
+            issues.error("missing_label", f"label file {relative} for {image['name']} does not exist")
+            per_image[image["name"]] = 0
+            continue
+        count = 0
+        for number, line in enumerate(path.read_text().splitlines(), 1):
+            if not line.strip():
+                continue
+            where = f"{relative}:{number}"
+            tokens = line.split()
+            try:
+                class_id = int(tokens[0])
+                coords = [float(t) for t in tokens[1:]]
+            except (IndexError, ValueError):
+                issues.error("invalid_label", f"{where}: cannot parse label line {line!r}")
+                continue
+            if str(class_id) != tokens[0] or not 0 <= class_id < len(classes):
+                issues.error("invalid_class_id",
+                             f"{where}: class ID {tokens[0]!r} is outside 0..{len(classes) - 1}")
+                continue
+            if not all(math.isfinite(c) for c in coords):
+                issues.error("invalid_coordinate", f"{where}: coordinates must be finite")
+                continue
+            if any(not -_EPS <= c <= 1 + _EPS for c in coords):
+                issues.error("coordinate_out_of_range", f"{where}: coordinates must lie in 0..1")
+                continue
+            if fmt == "yolo":
+                if len(coords) != 4:
+                    issues.error("invalid_label", f"{where}: detection label needs 4 coordinates, got {len(coords)}")
+                    continue
+                cx, cy, w, h = coords
+                if w <= 0 or h <= 0:
+                    issues.error("degenerate_box", f"{where}: box has non-positive area (w={w}, h={h})")
+                    continue
+                if cx - w / 2 < -_EPS or cy - h / 2 < -_EPS or cx + w / 2 > 1 + _EPS or cy + h / 2 > 1 + _EPS:
+                    beyond.append(where)
+            else:
+                if len(coords) < 6 or len(coords) % 2:
+                    issues.error("invalid_polygon",
+                                 f"{where}: polygon needs at least 3 points, got {len(coords) // 2}")
+                    continue
+                pairs = list(zip(coords[0::2], coords[1::2], strict=True))
+                if len(set(pairs)) < 3:
+                    issues.error("invalid_polygon", f"{where}: polygon has fewer than 3 distinct points")
+                    continue
+                area2 = abs(sum(x1 * y2 - x2 * y1
+                                for (x1, y1), (x2, y2) in zip(pairs, pairs[1:] + pairs[:1], strict=True)))
+                if area2 == 0:
+                    issues.error("invalid_polygon", f"{where}: polygon has zero area")
+                    continue
+            count += 1
+            per_class[class_id] += 1
+        per_image[image["name"]] = count
+        total += count
+    return {"total": total, "per_image": per_image, "per_class": per_class}
+
+
+def _warnings(images, classes, per_class, beyond, issues):
+    total = sum(per_class.values())
+    empty = [image["name"] for image in images if image["objects"] == 0]
+    if total == 0:
+        issues.warning("zero_objects", "dataset contains no detections; it is delivered as a negative dataset")
+    elif empty:
+        issues.warning("images_without_detections",
+                       f"{len(empty)} of {len(images)} images have no detections")
+    missing = [classes[i] for i in range(len(classes)) if per_class.get(i, 0) == 0]
+    if missing and total:
+        issues.warning("classes_without_annotations", f"no annotations for: {', '.join(missing)}")
+    present = [per_class[i] for i in range(len(classes)) if per_class.get(i, 0) > 0]
+    if len(present) > 1 and max(present) >= 10 * min(present):
+        issues.warning("class_imbalance",
+                       f"largest class has {max(present)} annotations, smallest present class {min(present)}")
+    if beyond:
+        issues.warning("box_extends_beyond_image",
+                       f"{len(beyond)} boxes extend past the image edge (first: {beyond[0]})")
+    # Exact-duplicate image files: hash only same-size candidates.
+    by_size = {}
+    for image in images:
+        if image["path"] and image["path"].is_file():
+            by_size.setdefault(image["path"].stat().st_size, []).append(image)
+    duplicates = 0
+    for group in by_size.values():
+        if len(group) < 2:
+            continue
+        def digest(path):
+            hasher = hashlib.sha256()
+            with path.open("rb") as file:
+                for chunk in iter(lambda: file.read(1024 * 1024), b""):
+                    hasher.update(chunk)
+            return hasher.hexdigest()
+
+        digests = Counter(digest(image["path"]) for image in group)
+        duplicates += sum(count - 1 for count in digests.values() if count > 1)
+    if duplicates:
+        issues.warning("duplicate_image_files", f"{duplicates} image files are exact duplicates of another")
+
+
+def validate_dataset(output):
+    """Validate the dataset written under output; return the report block.
+
+    Never raises for a corrupt dataset: the block carries status failed and
+    the caller decides delivery. duration_seconds is measured here.
+    """
+    started = time.monotonic()
+    output = Path(output)
+    issues, beyond = _Issues(), []
+    manifest = _load_json(output / "manifest.json", issues) or {}
+    report = _load_json(output / "report.json", issues) or {}
+    fmt = manifest.get("format")
+    if fmt not in FORMATS:
+        issues.error("invalid_format", f"manifest format {fmt!r} is not one of {FORMATS}")
+    classes = manifest.get("classes")
+    if not (isinstance(classes, list) and classes and all(isinstance(c, str) and c for c in classes)):
+        issues.error("invalid_classes", "manifest classes must be a non-empty list of names")
+        classes = []
+    elif len(set(classes)) != len(classes):
+        issues.error("duplicate_class", f"manifest classes are not distinct: {classes}")
+
+    images = _manifest_images(output, manifest, classes, issues, beyond) if classes else []
+    counted = None
+    if fmt == "coco" and classes:
+        counted = _check_coco(output, classes, images, issues, beyond)
+    elif fmt in ("yolo", "yolo-seg") and classes:
+        counted = _check_yolo(output, fmt, classes, images, issues, beyond)
+
+    manifest_total = sum(image["objects"] for image in images)
+    manifest_per_class = Counter()
+    for image in images:
+        manifest_per_class.update(image["per_class"])
+    if counted is not None:
+        if counted["total"] != manifest_total:
+            issues.error("count_mismatch",
+                         f"annotation files hold {counted['total']} objects, manifest holds {manifest_total}")
+        for image in images:
+            if counted["per_image"].get(image["name"], 0) != image["objects"]:
+                issues.error("count_mismatch",
+                             f"{image['name']}: annotation files hold "
+                             f"{counted['per_image'].get(image['name'], 0)} objects, manifest holds {image['objects']}")
+        for index, name in enumerate(classes):
+            if counted["per_class"].get(index, 0) != manifest_per_class.get(index, 0):
+                issues.error("count_mismatch",
+                             f"class {name}: annotation files hold {counted['per_class'].get(index, 0)}, "
+                             f"manifest holds {manifest_per_class.get(index, 0)}")
+
+    # Report correspondence: the report must describe the files delivered.
+    if report.get("images") != len(images):
+        issues.error("report_mismatch",
+                     f"report images {report.get('images')!r} != delivered images {len(images)}")
+    if report.get("objects") != manifest_total:
+        issues.error("report_mismatch",
+                     f"report objects {report.get('objects')!r} != manifest objects {manifest_total}")
+    expected_per_class = {name: manifest_per_class.get(i, 0) for i, name in enumerate(classes)}
+    if report.get("objects_per_class") != expected_per_class:
+        issues.error("report_mismatch",
+                     f"report objects_per_class {report.get('objects_per_class')!r} != {expected_per_class}")
+    expected_empty = [image["name"] for image in images if image["objects"] == 0]
+    if report.get("images_without_detections") != expected_empty:
+        issues.error("report_mismatch", "report images_without_detections does not match the delivered images")
+    produced = report.get("produced")
+    if isinstance(produced, dict) and _is_int(produced.get("video_frames")) and _is_int(produced.get("images")):
+        if produced["video_frames"] + produced["images"] != len(images):
+            issues.error("report_mismatch", "report produced counts do not sum to the delivered images")
+    preview = report.get("preview")
+    if preview is not None and not (isinstance(preview, str) and (output / preview).is_file()):
+        issues.error("missing_preview", f"report preview {preview!r} does not exist in the dataset")
+    if manifest.get("split") != report.get("split"):
+        issues.error("report_mismatch", "manifest and report split states differ")
+
+    split = manifest.get("split") if isinstance(manifest.get("split"), dict) else {}
+    evaluation_ready = split.get("evaluation_ready")
+    if not isinstance(evaluation_ready, bool):
+        evaluation_ready = False
+
+    _warnings(images, classes, manifest_per_class, beyond, issues)
+    issues.finish()
+    passed = not issues.errors
+    return {
+        "schema_version": 1,
+        "status": "passed" if passed else "failed",
+        "structural_integrity": passed,
+        "errors": issues.errors,
+        "warnings": issues.warnings,
+        "semantic_quality": "not_validated",
+        "evaluation_ready": evaluation_ready,
+        "duration_seconds": round(time.monotonic() - started, 3),
+    }

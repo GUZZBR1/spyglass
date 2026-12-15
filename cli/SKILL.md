@@ -296,7 +296,12 @@ A `job.reconnecting` line means the connection dropped, not that the job failed:
 ## 5. Report what was decided
 
 Read `report.json` in the output and summarize honestly: images produced, detections per class,
-classes with zero detections, failures. If `sampling.interval_honoured` is `false`, the frame
+classes with zero detections, failures. Every delivered dataset passed structural
+self-validation before delivery (`validation.status: "passed"` in `report.json`: files, IDs,
+references, coordinates, masks/polygons and counts checked on disk; a structural failure
+fails the job uncharged instead of delivering). That proves the artifact is well-formed, not
+that the labels are semantically right (`validation.semantic_quality: "not_validated"`), and
+`validation.warnings` (empty images, imbalance, duplicates) never block delivery. If `sampling.interval_honoured` is `false`, the frame
 budget could not cover the requested `--interval`: tell the user the requested and effective
 spacing (`sampling.requested_interval_seconds` vs `sampling.effective_interval_seconds`) and
 the reason, instead of presenting the dataset as sampled at the interval they asked for. For

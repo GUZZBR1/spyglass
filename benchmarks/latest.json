@@ -937,6 +937,24 @@
    },
    "source": "results/2026-12-15-class-prompt-holdout.json",
    "workload": "36 held-out CC0/CC-BY images (12 robotics, 12 electronics/PCB, 12 industrial), none from the elaboration corpus; same concepts and identical inference budget, class name vs agent-formulated visual-description prompt; spatial references on 6 images, GT revised after seeing predictions (+38 references over 98 initial, pre/post preserved in the report)"
+  },
+  "dataset_self_validation": {
+   "code": "feat/dataset-self-validation on main a3c8768; deterministic CPU-only validator, no GPU",
+   "environment": {
+    "cpu": "Julia VM, 4 shared vCPU, Python 3.12",
+    "provider": "local VM (no Modal/GPU spend)"
+   },
+   "measured": "2026-12-15",
+   "metrics": {
+    "coco_median_seconds": 2.753,
+    "coco_ms_per_frame": 1.377,
+    "yolo_median_seconds": 1.171,
+    "yolo_ms_per_frame": 0.586,
+    "yolo_seg_median_seconds": 1.425,
+    "yolo_seg_ms_per_frame": 0.712
+   },
+   "source": "results/2026-12-15-dataset-self-validation.json",
+   "workload": "synthetic 2,000 frames, 1280x720 JPEG copies of one gradient+noise frame (~410 MB per dataset), 5 objects per frame (10,000 objects), 3 classes; median of 3 runs, page-cache warm, identical bytes = worst case for duplicate hashing"
   }
  },
  "updated": "2026-12-15"
