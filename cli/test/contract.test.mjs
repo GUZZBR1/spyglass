@@ -18,7 +18,11 @@ const job = { id: "job_1", state: "completed", reserved_micro: 2_000, used_micro
     split: { status: "unsplit", evaluation_ready: false, recommended_strategy: "group_by_source",
       group_key: "source_index", source_count: 1, sources: [{ source_index: 0, source: "a.jpg", images: 1 }] } } };
 const concepts = [{ name: "cat", categories: { animal: 1 }, frames_seen: 1, example_phrases: [], verified: null }];
-let server, api, home, found = concepts, withSplit = true, lastKind = "annotate", stuck = false, discoverMax = 0;
+const sampling = { requested_interval_seconds: 1, effective_interval_seconds: 2, interval_honoured: false,
+  reason: "max_frames budget", budget_frames: 11, allocated_frames: 11, produced_frames: 11,
+  per_source: [{ source: "a.mp4", source_index: 0, kind: "video", duration_seconds: 20,
+    frames_allocated: 10, effective_interval_seconds: 2, interval_honoured: false, reason: "max_frames budget" }] };
+let server, api, home, found = concepts, withSplit = true, withSampling = false, lastKind = "annotate", stuck = false, discoverMax = 0;
 
 before(async () => {
   home = await mkdtemp(join(tmpdir(), "spyglass-contract-"));
@@ -40,7 +44,7 @@ before(async () => {
       if (path === "/v1/jobs" && req.method === "POST") {
         lastKind = body.kind ?? "annotate";
         if (body.max_cost_micro < 1) return json({ error: { code: "over_max_cost", message: "Too costly." } }, 402);
-        const base = withSplit ? job.report : { ...job.report, split: undefined };
+        const base = { ...(withSplit ? job.report : { ...job.report, split: undefined }), ...(withSampling ? { sampling } : {}) };
         const report = body.kind === "discover" ? { ...base, split: undefined, kind: "discover", concepts: found } : base;
         return json({ ...job, report });
       }
@@ -49,7 +53,7 @@ before(async () => {
       if (path.startsWith("/v1/jobs/job_1/result/")) return res.writeHead(200).end("{}");
       if (path === "/v1/jobs/job_1") {
         if (stuck) return json({ ...job, state: "queued", used_micro: null, report: null });
-        const base = withSplit && lastKind !== "discover" ? job.report : { ...job.report, split: undefined };
+        const base = { ...(withSplit && lastKind !== "discover" ? job.report : { ...job.report, split: undefined }), ...(withSampling ? { sampling } : {}) };
         return json({ ...job, report: { ...base, kind: "discover", concepts: found } });
       }
       if (path === "/v1/jobs/job_1/cancel") return json({ ...job, state: "cancelled", used_micro: 0, used_usd: 0 });
@@ -132,4 +136,30 @@ test("local wait timeout on the auto discovery leg says re-run the same command,
     assert.match(error.message, /not cancelled/);
     assert.equal(error.next, "spyglass status job_1");
   } finally { stuck = false; discoverMax = 0; }
+});
+
+test("a widened interval warns before download and rides the final JSON", async () => {
+  withSampling = true;
+  try {
+    const json = await run(["annotate", "a.jpg", "--objects", "cat", "--interval", "1",
+      "--frames", "11", "--max-cost", "0.01", "--output", "sampling-json"]);
+    assert.equal(json.code, 0, json.stderr);
+    const summary = JSON.parse(json.stdout);
+    assert.deepEqual(summary.sampling, sampling);
+    assert.equal(summary.report.sampling.effective_interval_seconds, 2);
+    // The structured warning is a progress event on stderr, emitted before
+    // the dataset download events, not buried in the final summary alone.
+    const warned = json.stderr.indexOf("interval_not_honoured");
+    assert.ok(warned >= 0, json.stderr);
+    assert.match(json.stderr, /"requested_interval_seconds":1/);
+    assert.match(json.stderr, /"effective_interval_seconds":2/);
+    assert.match(json.stderr, /"reason":"max_frames budget"/);
+    const downloading = json.stderr.indexOf('"event":"download"');
+    assert.ok(downloading === -1 || warned < downloading, json.stderr);
+    const human = await run(["--no-json", "annotate", "a.jpg", "--objects", "cat", "--interval", "1",
+      "--frames", "11", "--max-cost", "0.01", "--output", "sampling-human"]);
+    assert.equal(human.code, 0, human.stderr);
+    assert.match(human.stdout, /Warning: requested interval 1s was not honoured; effective spacing 2s \(max_frames budget\)\./);
+    assert.match(human.stderr, /requested interval 1s was not honoured/);
+  } finally { withSampling = false; }
 });

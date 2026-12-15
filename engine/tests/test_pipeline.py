@@ -898,3 +898,261 @@ def test_repeated_input_keeps_one_source_group(tmp_path):
     assert report["split"]["sources"] == [
         {"source_index": 0, "source": "same.png", "images": 2}
     ]
+
+
+def _video(path, seconds, rate=5):
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi",
+                    "-i", f"testsrc=size=64x64:rate={rate}:duration={seconds}",
+                    "-pix_fmt", "yuv420p", str(path)], check=True)
+    return path
+
+
+def _by_source(selected):
+    grouped = {}
+    for _path, source, _index, seconds in selected:
+        grouped.setdefault(source, []).append(seconds)
+    return grouped
+
+
+def test_video_budget_is_shared_by_duration_not_split_equally():
+    from spyglass_engine.frames import allocate_video_frames
+
+    # No interval: the same time spacing in every video, remainder included.
+    assert allocate_video_frames([10, 100], [1000, 1000], 110) == [10, 100]
+    assert allocate_video_frames([10, 100], [1000, 1000], 55) == [5, 50]
+    assert allocate_video_frames([60, 60, 60], [60, 60, 60], 100) == [34, 33, 33]
+    # A cap (the interval, or the frames that exist) frees its share for the rest.
+    assert allocate_video_frames([10, 10], [2, 100], 50) == [2, 48]
+    # Caps below the budget are left unspent, never densified past.
+    assert allocate_video_frames([10, 10], [3, 3], 100) == [3, 3]
+    # No source vanishes while one frame each is affordable.
+    assert allocate_video_frames([1000, 10, 10], [1000, 10, 10], 3) == [1, 1, 1]
+    for durations, caps, budget in [([3, 7, 11], [3, 7, 11], 10), ([1, 999], [1, 5], 500),
+                                    ([8, 8], [8, 8], 3), ([5], [5], 5)]:
+        allocation = allocate_video_frames(durations, caps, budget)
+        assert sum(allocation) <= budget
+        assert all(0 < count <= cap for count, cap in zip(allocation, caps))
+
+
+def test_interval_is_a_density_cap_and_the_budget_is_fully_used(tmp_path):
+    # 2 s and 20 s at a 1 s interval with room for 11 frames: the interval
+    # cannot be covered everywhere, so it widens evenly -- 2 s spacing in
+    # both -- and every budgeted frame is used. The old equal split gave
+    # the short video 2 frames and the long one 5, wasting 4 of the 11.
+    short = _video(tmp_path / "short.mp4", 2)
+    long = _video(tmp_path / "long.mp4", 20)
+    selected, failures, _, workdir = frames.select([short, long], 11, interval=1)
+    with workdir:
+        assert failures == [] and len(selected) == 11
+        grouped = _by_source(selected)
+        assert len(grouped["short.mp4"]) == 1 and len(grouped["long.mp4"]) == 10
+        for times in grouped.values():  # never denser than the interval
+            assert all(b - a >= 1 - 1e-9 for a, b in zip(times, times[1:]))
+    # With budget to spare the interval is honoured exactly and the rest of
+    # the budget stays unspent instead of sampling denser than asked.
+    selected, failures, _, workdir = frames.select([short, long], 100, interval=1)
+    with workdir:
+        assert failures == [] and len(selected) == 22
+        grouped = _by_source(selected)
+        assert grouped["short.mp4"] == [0.5, 1.5]
+        assert len(grouped["long.mp4"]) == 20
+        assert all(b - a == 1 for a, b in zip(grouped["long.mp4"], grouped["long.mp4"][1:]))
+
+
+def test_without_interval_density_is_equal_across_videos(tmp_path):
+    short = _video(tmp_path / "short.mp4", 2)
+    long = _video(tmp_path / "long.mp4", 20)
+    selected, failures, _, workdir = frames.select([short, long], 22)
+    with workdir:
+        assert failures == [] and len(selected) == 22
+        grouped = _by_source(selected)
+        assert len(grouped["short.mp4"]) == 2 and len(grouped["long.mp4"]) == 20
+        # Source order and indices survive the shared allocation.
+        assert [index for _p, _s, index, _t in selected] == [0, 0] + [1] * 20
+
+
+def test_frame_budget_is_a_hard_ceiling_with_images_and_short_budgets(tmp_path):
+    short = _video(tmp_path / "short.mp4", 2)
+    long = _video(tmp_path / "long.mp4", 20)
+    photo = tmp_path / "photo.png"
+    Image.new("RGB", (64, 64), "white").save(photo)
+    # The still image counts against the same ceiling.
+    selected, failures, _, workdir = frames.select([photo, short, long], 12, interval=1)
+    with workdir:
+        assert failures == [] and len(selected) == 12
+        assert len(_by_source(selected)["photo.png"]) == 1
+    # Fewer frames than sources: served in the order given, the rest are
+    # reported skipped, and the ceiling still holds.
+    selected, failures, _, workdir = frames.select([long, photo, short], 2)
+    with workdir:
+        assert len(selected) == 2
+        assert [source for _p, source, _i, _t in selected] == ["long.mp4", "photo.png"]
+        assert failures == [{"source": "short.mp4", "error": "skipped: max_frames reached"}]
+    selected, failures, _, workdir = frames.select([photo, short, long], 1)
+    with workdir:
+        assert len(selected) == 1 and len(failures) == 2
+
+
+def test_an_unreadable_video_does_not_consume_the_budget(tmp_path):
+    broken = tmp_path / "broken.mp4"
+    broken.write_bytes(b"not a video")
+    short = _video(tmp_path / "short.mp4", 2)
+    long = _video(tmp_path / "long.mp4", 20)
+    selected, failures, _, workdir = frames.select([broken, short, long], 22)
+    with workdir:
+        # The broken file's share is redistributed, not lost, and its
+        # failure is still reported in source order.
+        assert len(selected) == 22
+        assert [f["source"] for f in failures] == ["broken.mp4"]
+        grouped = _by_source(selected)
+        assert len(grouped["short.mp4"]) == 2 and len(grouped["long.mp4"]) == 20
+
+
+def _counting_probes(monkeypatch):
+    """Wrap the three inspection entry points, recording what was probed."""
+    probed = {"probe_video": [], "frame_times": [], "check_image": []}
+    for name in probed:
+        original = getattr(frames, name)
+
+        def counting(path, *args, _name=name, _original=original):
+            probed[_name].append(path.name)
+            return _original(path, *args)
+
+        monkeypatch.setattr(frames, name, counting)
+    return probed
+
+
+def test_sources_past_a_full_budget_are_skipped_without_probing(tmp_path, monkeypatch):
+    videos = [_video(tmp_path / f"v{i}.mp4", 2) for i in range(3)]
+    probed = _counting_probes(monkeypatch)
+    selection = frames.select(videos, 1, interval=1)
+    selected, failures, _, workdir = selection
+    with workdir:
+        assert [source for _p, source, _i, _t in selected] == ["v0.mp4"]
+    # Only the served video was inspected; the other two were already
+    # certain to be skipped once the budget was claimed.
+    assert probed["probe_video"] == ["v0.mp4"]
+    assert set(probed["frame_times"]) == {"v0.mp4"}  # extraction re-scans the served video
+    assert failures == [{"source": "v1.mp4", "error": "skipped: max_frames reached"},
+                        {"source": "v2.mp4", "error": "skipped: max_frames reached"}]
+    # Unprobed sources are declared in the sampling block with no invented
+    # duration.
+    per_source = {s["source"]: s for s in selection.sampling["per_source"]}
+    assert per_source["v1.mp4"] == {"source": "v1.mp4", "source_index": 1, "kind": "video",
+                                    "duration_seconds": None, "frames_allocated": 0,
+                                    "effective_interval_seconds": None,
+                                    "interval_honoured": False, "reason": "max_frames budget"}
+    assert selection.sampling["interval_honoured"] is False
+    assert selection.sampling["reason"] == "max_frames budget"
+
+
+def test_probing_continues_past_an_unreadable_source_until_the_budget_is_claimed(tmp_path, monkeypatch):
+    broken = tmp_path / "broken.mp4"
+    broken.write_bytes(b"not a video")
+    good = _video(tmp_path / "good.mp4", 2)
+    late = _video(tmp_path / "late.mp4", 2)
+    probed = _counting_probes(monkeypatch)
+    selected, failures, _, workdir = frames.select([broken, good, late], 1)
+    with workdir:
+        assert [source for _p, source, _i, _t in selected] == ["good.mp4"]
+    # The unreadable file consumed no budget, so the next source was still
+    # inspected and served; the one after it never was.
+    assert probed["probe_video"] == ["broken.mp4", "good.mp4"]
+    assert set(probed["frame_times"]) == {"good.mp4"}
+    assert [f["source"] for f in failures] == ["broken.mp4", "late.mp4"]
+    assert failures[1]["error"] == "skipped: max_frames reached"
+
+
+def test_images_past_a_full_budget_are_not_checked(tmp_path, monkeypatch):
+    photos = []
+    for i in range(2):
+        photo = tmp_path / f"photo{i}.png"
+        Image.new("RGB", (64, 64), "white").save(photo)
+        photos.append(photo)
+    video = _video(tmp_path / "late.mp4", 2)
+    probed = _counting_probes(monkeypatch)
+    selection = frames.select([*photos, video], 1)
+    selected, failures, _, workdir = selection
+    with workdir:
+        assert [source for _p, source, _i, _t in selected] == ["photo0.png"]
+    assert probed["check_image"] == ["photo0.png"]
+    assert probed["probe_video"] == [] and probed["frame_times"] == []
+    assert [f["source"] for f in failures] == ["photo1.png", "late.mp4"]
+    per_source = {s["source"]: s for s in selection.sampling["per_source"]}
+    assert per_source["photo1.png"]["kind"] == "image"
+    assert per_source["photo1.png"]["frames_allocated"] == 0
+    assert per_source["late.mp4"]["duration_seconds"] is None
+
+
+def test_a_zero_budget_probes_nothing(tmp_path, monkeypatch):
+    video = _video(tmp_path / "v.mp4", 2)
+    photo = tmp_path / "photo.png"
+    Image.new("RGB", (64, 64), "white").save(photo)
+    probed = _counting_probes(monkeypatch)
+    selected, failures, _, workdir = frames.select([video, photo], 0)
+    with workdir:
+        assert selected == []
+    assert probed == {"probe_video": [], "frame_times": [], "check_image": []}
+    assert failures == [{"source": "v.mp4", "error": "skipped: max_frames reached"},
+                        {"source": "photo.png", "error": "skipped: max_frames reached"}]
+
+
+def test_sampling_block_reports_requested_vs_effective_interval(tmp_path):
+    short = _video(tmp_path / "short.mp4", 2)
+    long = _video(tmp_path / "long.mp4", 20)
+    # Budget cannot cover the 1 s interval: widened evenly to 2 s, and the
+    # block says so explicitly instead of leaving the user to discover it
+    # from the timestamps after downloading.
+    selection = frames.select([short, long], 11, interval=1)
+    with selection[3]:
+        sampling = selection.sampling
+    assert sampling["requested_interval_seconds"] == 1
+    assert sampling["effective_interval_seconds"] == 2
+    assert sampling["interval_honoured"] is False
+    assert sampling["reason"] == "max_frames budget"
+    assert sampling["budget_frames"] == 11
+    assert sampling["allocated_frames"] == 11
+    assert sampling["produced_frames"] == 11
+    per_source = {s["source"]: s for s in sampling["per_source"]}
+    assert per_source["short.mp4"]["frames_allocated"] == 1
+    assert per_source["short.mp4"]["effective_interval_seconds"] == 2
+    assert per_source["short.mp4"]["duration_seconds"] == 2
+    assert per_source["long.mp4"]["frames_allocated"] == 10
+    assert per_source["long.mp4"]["effective_interval_seconds"] == 2
+    assert per_source["long.mp4"]["interval_honoured"] is False
+    # Budget to spare: the interval is honoured exactly.
+    selection = frames.select([short, long], 100, interval=1)
+    with selection[3]:
+        sampling = selection.sampling
+    assert sampling["interval_honoured"] is True
+    assert sampling["effective_interval_seconds"] == 1
+    assert sampling["reason"] is None
+    # No interval requested: nothing to honour, effective spacing still told.
+    selection = frames.select([short, long], 22)
+    with selection[3]:
+        sampling = selection.sampling
+    assert sampling["requested_interval_seconds"] is None
+    assert sampling["interval_honoured"] is None
+    assert sampling["effective_interval_seconds"] == 1
+    assert sampling["reason"] is None
+    # A video shorter than the interval gets its one frame: not a violation.
+    selection = frames.select([short], 100, interval=30)
+    with selection[3]:
+        sampling = selection.sampling
+    assert sampling["interval_honoured"] is True
+    assert sampling["per_source"][0]["frames_allocated"] == 1
+
+
+def test_report_and_manifest_carry_the_sampling_block(tmp_path):
+    short = _video(tmp_path / "short.mp4", 2)
+    long = _video(tmp_path / "long.mp4", 20)
+    report = annotate([short, long], ["hand"], tmp_path / "out", fake,
+                      max_frames=11, interval=1)
+    assert report["sampling"]["interval_honoured"] is False
+    assert report["sampling"]["requested_interval_seconds"] == 1
+    assert report["sampling"]["effective_interval_seconds"] == 2
+    assert any("not honoured" in line for line in report["limitations"])
+    manifest = json.loads((tmp_path / "out" / "manifest.json").read_text())
+    assert manifest["sampling"] == report["sampling"]
+    on_disk = json.loads((tmp_path / "out" / "report.json").read_text())
+    assert on_disk["sampling"] == report["sampling"]
