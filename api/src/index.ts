@@ -785,9 +785,11 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
       // dataset, so it charges nothing in any state. Units still count
       // toward caps once processing started, protecting infrastructure.
       const charged = 0;
-      const dispatched = job.state === "queued" || job.state === "processing";
-      const cancelUnits = dispatched ? (JSON.parse(job.config) as Config).frames : 0;
-      if (!(await finish(env, job, "cancelled", charged, { units: cancelUnits, refundDiscovery: dispatched }))) throw new Fail(409, "not_cancellable", `Job is ${job.state}.`);
+      // State read here can lag dispatch (uploading -> queued -> processing
+      // races), so assume dispatched: units count toward caps and the
+      // discovery is refunded. Charge stays zero either way.
+      const cancelUnits = (JSON.parse(job.config) as Config).frames;
+      if (!(await finish(env, job, "cancelled", charged, { units: cancelUnits, refundDiscovery: true }))) throw new Fail(409, "not_cancellable", `Job is ${job.state}.`);
       ctx.waitUntil(purge(env, `${jobId}/`));
       return Response.json(view(await ownJob(env, me.id, jobId)));
     }
