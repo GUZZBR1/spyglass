@@ -27,7 +27,10 @@ The test runner provisions local D1, starts Wrangler on port 8787, runs a fake r
 secrets in a private temporary env file with low result-download/device-poll rate limits. It never reads or writes
 `api/.dev.vars`, so local development credentials remain intact even if the tests are interrupted. Do not run two
 copies concurrently. Ports 8787 and 8788 must be free. Tests use the local D1/R2 emulator and never call the
-deployed API or GPU service. `npm run typecheck` checks the Worker types.
+deployed API or GPU service. `npm run typecheck` checks the Worker types. The invite page's shore scene is
+bundled into `src/generated/shore-scene.ts` by `scripts/build-scene.mjs` (git-ignored): Wrangler's build hook
+(`wrangler.toml`) and the `typecheck`/`pretest` scripts generate it, so only a bare `tsc --noEmit` on a clean
+clone needs `node scripts/build-scene.mjs` first.
 
 Beta accounts: `POST /v1/admin/invites {email, balance_usd, ref}` returns an invite link (balance_usd defaults to the US$20 beta grant); it needs
 `Authorization: Bearer $ADMIN_SECRET`. Retrying the same active `ref`, email and amount returns the same invite link and does not grant balance

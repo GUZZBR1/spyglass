@@ -16,7 +16,8 @@ npm run lint && npm run build
 
 Local verification is split by component: `npm run test:api` starts a local Wrangler/D1 integration fixture,
 `npm run test:cli` builds and tests the CLI, and `npm run test:engine` runs the CPU-only Python tests (requires
-its development dependencies and ffmpeg). `npm run typecheck:api` and `npm run typecheck:cli` check the two
+its development dependencies and ffmpeg); `npm run test:all` runs all four suites in sequence (each
+component's dependencies must be installed first). `npm run typecheck:api` and `npm run typecheck:cli` check the two
 TypeScript packages. CI runs these checks independently alongside the landing-page lint and production build.
 
 The site deploys from GitHub Actions (`.github/workflows/vercel.yml`), not Vercel's Git

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, before, test } from "node:test";
@@ -36,11 +36,11 @@ after(async () => {
   await rm(scratch, { recursive: true, force: true });
 });
 
-async function runDownload(output) {
+async function runDownload(output, extraEnv = {}) {
   return await new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [join(root, "dist/index.js"), "download", "job_test", "--output", output], {
       cwd: root,
-      env: { ...process.env, SPYGLASS_API: api, SPYGLASS_TOKEN: "test-token" },
+      env: { ...process.env, SPYGLASS_API: api, SPYGLASS_TOKEN: "test-token", ...extraEnv },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "", stderr = "";
@@ -87,4 +87,142 @@ test("failed download removes its unique staging directory", async () => {
   } finally {
     failImageDownload = false;
   }
+});
+
+test("download lands in a folder holding only OS junk, and removes the junk", async () => {
+  const output = join(scratch, "junk-dataset");
+  await mkdir(output);
+  await writeFile(join(output, ".DS_Store"), "finder junk");
+  await writeFile(join(output, "Thumbs.db"), "explorer junk");
+
+  const result = await runDownload(output);
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(await readFile(join(output, "images/000000.jpg")), payload);
+  assert.deepEqual((await readdir(output)).sort(), ["images"], "the junk is gone, only the dataset remains");
+});
+
+test("download still refuses a folder holding a real dotfile", async () => {
+  const output = join(scratch, "git-dataset");
+  await mkdir(join(output, ".git"), { recursive: true });
+  await writeFile(join(output, ".git", "HEAD"), "ref: refs/heads/main");
+
+  const result = await runDownload(output);
+  assert.notEqual(result.code, 0);
+  assert.match(result.stdout + result.stderr, /output_not_empty|not empty/);
+  assert.equal(await readFile(join(output, ".git", "HEAD"), "utf8"), "ref: refs/heads/main", "nothing was touched");
+});
+
+test("download refuses an output path that is a file, untouched", async () => {
+  const output = join(scratch, "a-file");
+  await writeFile(output, "not a directory");
+
+  const result = await runDownload(output);
+  assert.notEqual(result.code, 0);
+  assert.match(result.stdout + result.stderr, /not a usable directory/);
+  assert.equal(await readFile(output, "utf8"), "not a directory");
+});
+
+test("a symlink output does not delete metadata from its target", async (t) => {
+  if (process.platform === "win32") return t.skip("creating directory symlinks needs Windows privileges");
+  const target = join(scratch, "symlink-target"), output = join(scratch, "symlink-output");
+  await mkdir(target);
+  await writeFile(join(target, ".DS_Store"), "original finder settings");
+  await symlink(target, output, "dir");
+  const result = await runDownload(output);
+  assert.notEqual(result.code, 0);
+  assert.equal(await readFile(join(target, ".DS_Store"), "utf8"), "original finder settings");
+});
+
+test("a publication failure restores the original directory and metadata", async () => {
+  const output = join(scratch, "restore-dataset");
+  await mkdir(output);
+  await writeFile(join(output, ".DS_Store"), "original finder settings");
+  const inject = join(scratch, "fail-publication.cjs");
+  await writeFile(inject, `const fs = require('node:fs');
+const { syncBuiltinESMExports } = require('node:module');
+const rename = fs.promises.rename;
+fs.promises.rename = async (from, to) => {
+  if (to === process.env.SPYGLASS_TEST_OUTPUT && String(from).includes('.partial-'))
+    throw Object.assign(new Error('injected publish failure'), { code: 'EACCES' });
+  return rename(from, to);
+};
+syncBuiltinESMExports();\n`);
+  const result = await runDownload(output, { NODE_OPTIONS: `--require=${inject}`, SPYGLASS_TEST_OUTPUT: output });
+  assert.notEqual(result.code, 0);
+  assert.equal(await readFile(join(output, ".DS_Store"), "utf8"), "original finder settings");
+  assert.deepEqual(await readdir(output), [".DS_Store"]);
+  assert.ok(!(await readdir(scratch)).some((name) => name.startsWith(".restore-dataset.backup-")));
+});
+
+test("a concurrent output preserves both the original and the new files", async () => {
+  const output = join(scratch, "concurrent-dataset");
+  await mkdir(output);
+  await writeFile(join(output, ".DS_Store"), "original finder settings");
+  const inject = join(scratch, "concurrent-publication.cjs");
+  await writeFile(inject, `const fs = require('node:fs');
+const { syncBuiltinESMExports } = require('node:module');
+const rename = fs.promises.rename;
+fs.promises.rename = async (from, to) => {
+  if (to === process.env.SPYGLASS_TEST_OUTPUT && String(from).includes('.partial-')) {
+    await fs.promises.mkdir(to);
+    await fs.promises.writeFile(to + '/new-file.txt', 'concurrent user data');
+    throw Object.assign(new Error('injected publish failure'), { code: 'EEXIST' });
+  }
+  return rename(from, to);
+};
+syncBuiltinESMExports();\n`);
+  const result = await runDownload(output, { NODE_OPTIONS: `--require=${inject}`, SPYGLASS_TEST_OUTPUT: output });
+  assert.notEqual(result.code, 0);
+  assert.equal(await readFile(join(output, "new-file.txt"), "utf8"), "concurrent user data");
+  const backup = (await readdir(scratch)).find((name) => name.startsWith(".concurrent-dataset.backup-"));
+  assert.ok(backup, "original must remain available for recovery");
+  assert.equal(await readFile(join(scratch, backup, "original", ".DS_Store"), "utf8"), "original finder settings");
+  assert.match(result.stdout, /output_restore_failed/);
+  assert.ok(result.stdout.includes(backup));
+});
+
+test("a cleanup failure keeps the original and reports the backup in JSON progress", async () => {
+  const output = join(scratch, "cleanup-dataset");
+  await mkdir(output);
+  await writeFile(join(output, ".DS_Store"), "original finder settings");
+  const inject = join(scratch, "fail-cleanup.cjs");
+  await writeFile(inject, `const fs = require('node:fs');
+const { syncBuiltinESMExports } = require('node:module');
+const rm = fs.promises.rm;
+fs.promises.rm = async (path, options) => {
+  if (String(path).includes('.cleanup-dataset.backup-') && String(path).endsWith('.DS_Store'))
+    throw Object.assign(new Error('injected cleanup failure'), { code: 'EACCES' });
+  return rm(path, options);
+};
+syncBuiltinESMExports();\n`);
+  const result = await runDownload(output, { NODE_OPTIONS: `--require=${inject}` });
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(await readFile(join(output, "images/000000.jpg")), payload);
+  const events = result.stderr.trim().split("\n").map((line) => JSON.parse(line));
+  const warning = events.find((event) => event.event === "output_backup_retained");
+  assert.ok(warning?.path);
+  assert.equal(await readFile(join(warning.path, ".DS_Store"), "utf8"), "original finder settings");
+});
+
+test("a failed staging cleanup reports the retained temporary directory", async () => {
+  const output = join(scratch, "staging-cleanup-dataset");
+  const inject = join(scratch, "fail-staging-cleanup.cjs");
+  await writeFile(inject, `const fs = require('node:fs');
+const { syncBuiltinESMExports } = require('node:module');
+const rm = fs.promises.rm;
+fs.promises.rm = async (path, options) => {
+  if (String(path).includes('.staging-cleanup-dataset.partial-'))
+    throw Object.assign(new Error('injected cleanup failure'), { code: 'EACCES' });
+  return rm(path, options);
+};
+syncBuiltinESMExports();\n`);
+  failImageDownload = true;
+  try {
+    const result = await runDownload(output, { NODE_OPTIONS: `--require=${inject}` });
+    assert.notEqual(result.code, 0);
+    const events = result.stderr.trim().split("\n").map((line) => JSON.parse(line));
+    const warning = events.find((event) => event.event === "output_staging_retained");
+    assert.ok(warning?.path);
+    assert.equal((await stat(warning.path)).isDirectory(), true);
+  } finally { failImageDownload = false; }
 });

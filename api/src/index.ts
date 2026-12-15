@@ -256,7 +256,9 @@ function parseProgress(value: unknown): Progress | null {
   const count = (n: unknown): n is number => Number.isInteger(n) && (n as number) >= 0 && (n as number) <= 1_000_000;
   if (typeof stage !== "string" || !STAGES.includes(stage) || !count(frames_processed) || !count(frames_failed)) return null;
   if (frames_total !== null && !count(frames_total)) return null;
-  if (frames_failed > frames_processed || frames_processed > (frames_total ?? 0)) return null;
+  // frames_total null means the total is not known yet (the extracting
+  // stage reports before selection): no upper bound to check against.
+  if (frames_failed > frames_processed || (frames_total !== null && frames_processed > frames_total)) return null;
   return { stage, frames_total, frames_processed, frames_labeled: frames_processed - frames_failed, frames_failed };
 }
 
@@ -451,9 +453,13 @@ const sequence = (key: string) => {
   const match = key.match(/^([0-9a-f]{64})(?:-(\d{1,2}))?$/);
   return match ? { base: match[1], attempt: Number(match[2] ?? 0) } : null;
 };
+// SQL fragment builders below interpolate their arguments into the query
+// text, so the arguments are placeholders, never values: the type only
+// admits ? or ?N, and real values always travel through .bind().
+type SqlPlaceholder = "?" | `?${number}`;
 // SQL form of "a later attempt in this sequence exists", for atomic guards.
 // Inert for non-sequence keys (attempt 999 exceeds any two-digit suffix).
-const laterAttempt = (user: string, base: string, attempt: string) =>
+const laterAttempt = (user: SqlPlaceholder, base: SqlPlaceholder, attempt: SqlPlaceholder) =>
   `EXISTS (SELECT 1 FROM jobs s WHERE s.user_id = ${user} AND substr(s.request_key, 1, 65) = ${base} || '-'
     AND length(substr(s.request_key, 66)) BETWEEN 1 AND 2
     AND substr(s.request_key, 66) NOT GLOB '*[^0-9]*'
@@ -845,9 +851,11 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
           await verifyConcepts(env.AI, result.report, async (index) => {
             const object = await env.FILES.get(`${jobId}/out/frames/frame_${String(index).padStart(3, "0")}.jpg`);
             return object ? new Uint8Array(await object.arrayBuffer()) : null;
-          }).catch(() => {});
+          }, () => console.error("Could not verify concepts:", job.id))
+            .catch(() => console.error("Could not verify concepts:", job.id));
           await env.FILES.put(`${jobId}/out/concepts.json`,
-            JSON.stringify({ concepts: result.report.concepts ?? [] })).catch(() => {});
+            JSON.stringify({ concepts: result.report.concepts ?? [] }))
+            .catch((error) => console.error("Could not write concepts.json:", job.id, String(error)));
         }
         // Settlement: discovery settles the flat fee only when it found
         // something (refunded by finish when a linked annotate job
@@ -1019,12 +1027,12 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     // Caps read the durable ledger, not jobs: retention purges terminal job
     // rows after ~24h, long before the 30-day window closes. A reservation
     // counts its captured units once settled, its reserved units until then.
-    const spentSince = (at: string) => `(SELECT COALESCE(SUM(COALESCE((SELECT c.units FROM ledger c WHERE c.ref = r.ref AND c.kind = 'capture'), r.units)), 0) FROM ledger r WHERE r.kind = 'reservation' AND r.unit = 'micro_usd' AND r.user_id = ?1 AND r.at > ${at})`;
-    const spentGlobalSince = (at: string) => `(SELECT COALESCE(SUM(COALESCE((SELECT c.units FROM ledger c WHERE c.ref = r.ref AND c.kind = 'capture'), r.units)), 0) FROM ledger r WHERE r.kind = 'reservation' AND r.unit = 'micro_usd' AND r.at > ${at})`;
+    const spentSince = (at: SqlPlaceholder) => `(SELECT COALESCE(SUM(COALESCE((SELECT c.units FROM ledger c WHERE c.ref = r.ref AND c.kind = 'capture'), r.units)), 0) FROM ledger r WHERE r.kind = 'reservation' AND r.unit = 'micro_usd' AND r.user_id = ?1 AND r.at > ${at})`;
+    const spentGlobalSince = (at: SqlPlaceholder) => `(SELECT COALESCE(SUM(COALESCE((SELECT c.units FROM ledger c WHERE c.ref = r.ref AND c.kind = 'capture'), r.units)), 0) FROM ledger r WHERE r.kind = 'reservation' AND r.unit = 'micro_usd' AND r.at > ${at})`;
     // A discovery backs one live or completed annotate job. Failed and
     // cancelled attempts free the link for a retry; the refund itself is
     // exactly-once via UNIQUE(ref, kind), so reuse cannot double-credit.
-    const linkTaken = (user: string, link: string, refund: string) =>
+    const linkTaken = (user: SqlPlaceholder, link: SqlPlaceholder, refund: SqlPlaceholder) =>
       `(EXISTS (SELECT 1 FROM jobs j WHERE j.user_id = ${user} AND json_extract(j.config, '$.included_discovery_job') = ${link} AND j.state IN ('uploading','queued','processing','completed')) OR (${refund} IS NULL AND 0))`;
     const linkId = config.included_discovery_job ?? null;
     const refundRef = linkId && `discovery-refund:${linkId}`;
@@ -1336,7 +1344,7 @@ export default {
     // window is uploading/queued/processing, and for one retention window
     // after that annotate ends. Only asset-linked annotates read these
     // inputs; a classic linked annotate uploaded its own copy.
-    const assetInUse = (id: string, cutoff: string) =>
+    const assetInUse = (id: "jobs.id", cutoff: SqlPlaceholder) =>
       `EXISTS (SELECT 1 FROM jobs a WHERE json_extract(a.config, '$.asset_job') = ${id}
          AND (a.state IN ('uploading','queued','processing') OR a.updated_at >= ${cutoff}))`;
     const cutoff = now() - RETENTION;

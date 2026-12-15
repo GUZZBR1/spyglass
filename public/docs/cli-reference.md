@@ -60,14 +60,14 @@ spyglass <command> [options]
 | Option | Default | Meaning |
 |---|---|---|
 | `--max-cost <dollars>` | Required | The job never costs more than this many dollars. |
-| `--output <dir>` | `./dataset` | Where to write the dataset. The folder must be empty or missing. |
+| `--output <dir>` | `./dataset` | Where to write the dataset. The path itself cannot be a symlink. The folder must be empty, missing, or contain only `.DS_Store`, `Thumbs.db` or `desktop.ini`. |
 | `--no-wait` | Off | Submit the job and return at once: the job ID in human mode, the full job object in JSON mode. With `--objects auto`, discovery still runs first, and the object also has `discovered_objects`. |
 
 ## Options for `download`
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--output <dir>` | `./dataset` | Where to write the dataset. The folder must be empty or missing. |
+| `--output <dir>` | `./dataset` | Where to write the dataset. The path itself cannot be a symlink. The folder must be empty, missing, or contain only `.DS_Store`, `Thumbs.db` or `desktop.ini`. |
 
 ## Discover
 
@@ -230,6 +230,8 @@ Progress goes to stderr. When stdout is not a terminal, or with `--json`, each e
 - `uploaded`: a file is uploaded. Fields: `files` (done so far) and `total` (files in the job).
 - `job_state`: the job state changed while waiting. Fields: `job` and `state`.
 - `download`: the dataset download reached a multiple of 50 files, or the last file. Fields: `files` (done so far) and `total`.
+- `output_backup_retained`: the dataset was published but the original output folder could not be cleaned up. `path` names the retained original. If publishing fails and a concurrent path prevents restoration, the error gives its recovery location instead.
+- `output_staging_retained`: a failed download could not remove its temporary files. `path` names the directory to remove after reviewing it.
 - `discovered`: `annotate --objects auto` finished discovery. Fields: `job` (the discovery job), `objects` (the names to label) and `cost_used_micro` (the discovery hold, refunded unless the annotation is cancelled while still uploading).
 - `downloading`: a direct media link is fetched to this machine before the upload. Fields: `file` (the file name).
 - `results_expired`: the results of an earlier job with the same settings were deleted, so a new job starts and is charged again. Fields: `job` (the expired job).

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
@@ -80,4 +80,44 @@ test("the curl example authorizes enough for the frames it asks for", () => {
 
 test("the estimator command samples at the 1 FPS it prices", () => {
   assert.match(read("src/components/cost-estimator.tsx"), /--interval 1 --frames/);
+});
+
+test("every next.config.ts link, header and rewrite target resolves", () => {
+  // The Link headers and rewrites in next.config.ts point agents at these
+  // paths; renaming or deleting one would silently advertise a 404. Most
+  // are public files, three are generated routes under src/app/. Link and
+  // rewrite targets are read out of the config itself, so a new one is
+  // guarded the day it is added; the fixed list covers header sources,
+  // which name paths without pointing at them.
+  const config = read("next.config.ts");
+  const pointed = [
+    ...[...config.matchAll(/<(\/[^>]+)>/g)].map((match) => match[1]),
+    ...[...config.matchAll(/destination: "(\/[^":]+)"/g)].map((match) => match[1]),
+  ];
+  assert.ok(pointed.length >= 8, "next.config.ts targets not found");
+  for (const target of new Set(pointed))
+    assert.ok(
+      existsSync(path.join(root, "public", target))
+        || existsSync(path.join(root, "public", `${target}.md`)) // a docs page: /docs/privacy -> public/docs/privacy.md
+        || existsSync(path.join(root, "src/app", target, "route.ts")),
+      `next.config.ts points at ${target}, which resolves to no public file or route`,
+    );
+  const targets = [
+    "public/llms.txt",
+    "src/app/llms-full.txt/route.ts",
+    "public/.well-known/agent-skills/index.json",
+    "public/.well-known/ard.json",
+    "public/.well-known/ai-catalog.json",
+    "public/.well-known/api-catalog",
+    "public/openapi.json",
+    "public/index.md",
+    "public/skill.md", // also the /skill.ard.md rewrite destination
+    "public/auth.md",
+    "public/pricing.md",
+    "public/docs/quickstart.md", // the /docs markdown rewrite destination
+    "src/app/docs.md/route.ts",
+    "src/app/not-found.md/route.ts", // the fallback rewrite destination
+  ];
+  for (const target of targets)
+    assert.ok(existsSync(path.join(root, target)), `next.config.ts points at ${target}, which does not exist`);
 });
