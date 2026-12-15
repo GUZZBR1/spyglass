@@ -238,6 +238,8 @@ test("zero-object datasets settle at $0 on every surface that states settlement"
     "public/docs/concepts.md",
     "public/pricing.md",
     "src/components/cost-estimator.tsx",
+    "cli/src/help.ts",
+    "cli/src/index.ts",
   ]) {
     assert.match(flat(page), rule, `${page} does not state that a zero-object dataset settles at $0`);
   }
