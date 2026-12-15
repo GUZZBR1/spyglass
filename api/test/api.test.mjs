@@ -144,6 +144,71 @@ test("runner flow charges once for delivered images and deletes inputs", async (
   assert.equal((await cancel(token, job.id)).status, 409);
 });
 
+test("job timings are measured per stage, null with reasons before they happen", async () => {
+  const { token } = await account("timings", 5);
+  const { data: job } = await create(token, "t1");
+  const read = async () => (await call(`/v1/jobs/${job.id}`, { token })).data;
+  // Before queueing: queue and wall are null with reasons, never 0.
+  let timings = (await read()).timings;
+  assert.equal(timings.queue_seconds, null);
+  assert.equal(timings.unavailable.queue_seconds, "not_queued_yet");
+  assert.equal(timings.wall_seconds, null);
+  assert.equal(timings.unavailable.wall_seconds, "job_not_finished");
+  assert.equal(timings.client_upload_seconds, null);
+  assert.equal(timings.unavailable.client_upload_seconds, "measured_by_client");
+  await upload(token, job.id);
+  await start(token, job.id);
+  const secret = lastJob.secret;
+  timings = (await read()).timings;
+  assert.equal(timings.queue_seconds, null);
+  assert.equal(timings.unavailable.queue_seconds, "runner_not_started");
+  // The runner's first contact ends the queue stage; done stamps the wall.
+  await call(`/internal/jobs/${job.id}/inputs/a.jpg`, { token: secret });
+  const report = { images: 1, timings: { annotation_seconds: 1.25, first_inference_seconds: 0.5,
+    warmup_seconds: null, caption_seconds: null, first_caption_batch_seconds: null,
+    unavailable: { caption_seconds: "not_applicable", first_caption_batch_seconds: "not_applicable",
+      warmup_seconds: "not_isolated_from_first_call" } } };
+  assert.equal((await call(`/internal/jobs/${job.id}/done`,
+    { method: "POST", token: secret, json: { report } })).status, 200);
+  const done = await read();
+  timings = done.timings;
+  assert.equal(typeof timings.queue_seconds, "number");
+  assert.ok(timings.queue_seconds >= 0);
+  assert.equal(typeof timings.wall_seconds, "number");
+  assert.ok(timings.wall_seconds >= timings.queue_seconds);
+  assert.equal(timings.annotation_seconds, 1.25, "runner-measured fields ride through");
+  assert.equal(timings.first_inference_seconds, 0.5);
+  assert.equal(timings.warmup_seconds, null);
+  assert.equal(timings.unavailable.warmup_seconds, "not_isolated_from_first_call");
+  assert.equal(timings.first_caption_batch_seconds, null);
+  assert.equal(timings.unavailable.first_caption_batch_seconds, "not_applicable");
+  assert.equal(timings.caption_seconds, null);
+  assert.equal(timings.unavailable.caption_seconds, "not_applicable");
+  assert.equal(timings.verification_seconds, null);
+  assert.equal(timings.unavailable.verification_seconds, "not_applicable");
+  // The stored report carries the same API-measured stages as the view.
+  assert.equal(done.report.timings.queue_seconds, timings.queue_seconds);
+  assert.equal(typeof done.report.timings.wall_seconds, "number");
+});
+
+test("discover done records verification time and Clef call count", async () => {
+  const { token } = await account("timings-discover", 10_000);
+  const { data: job } = await call("/v1/jobs", { method: "POST", token,
+    json: { kind: "discover", included: true, files: [{ name: "a.jpg", size: 3 }], max_cost_micro: 250_000 },
+    headers: { "idempotency-key": "timings-disc" } });
+  await upload(token, job.id);
+  await start(token, job.id);
+  const report = { kind: "discover", sampled_frames: 1, images: 1, failures: [],
+    concepts: [{ name: "chicken wing", categories: { food: 1 }, frames_seen: 1, frame_indices: [0] }] };
+  assert.equal((await call(`/internal/jobs/${job.id}/done`,
+    { method: "POST", token: lastJob.secret, json: { report } })).status, 200);
+  const done = (await call(`/v1/jobs/${job.id}`, { token })).data;
+  // No AI binding locally: the stage ran, made zero Clef calls, and says so.
+  assert.equal(typeof done.timings.verification_seconds, "number");
+  assert.equal(done.timings.verification_calls, 0);
+  assert.equal(done.report.timings.verification_calls, 0);
+});
+
 test("the runner reports progress: per-job secret, never backwards, visible to the owner", async () => {
   const { token } = await account("progress", 5);
   const { data: job } = await create(token, "p");

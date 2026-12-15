@@ -319,7 +319,7 @@ class SpanExtractor:
 MAX_SAMPLED_FRAMES = 20
 
 
-def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES, on_progress=None, caption_batch=None, batch_size=CAPTION_BATCH_SIZE, caption_config=None):
+def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES, on_progress=None, caption_batch=None, batch_size=CAPTION_BATCH_SIZE, caption_config=None, first_caption_expected=None, on_first_caption=None):
     """Sample frames, caption each, aggregate concepts. Returns the report.
 
     caption(image) -> phrases; extract(phrases) -> spans with category.
@@ -339,6 +339,19 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES, on
     The per-frame timing arrays use the same indices as the frame list. A
     skipped stage is None; attempted stages include time spent before errors.
     on_progress(stage, processed, total, failed) observes the loop, as in annotate.
+
+    timings carries the shared per-job fields (spyglass_engine.timings)
+    beside the legacy select/aggregate/total and per-frame arrays:
+    frame_extraction is the sampling select, caption is the captioner-
+    reported sum (extract runs interleaved with it in batch mode, so the
+    two overlap), first_caption_batch_seconds is the whole first caption
+    chunk/call — ordinary work included, a subset of caption — unless
+    first_caption_expected is False (warm container), and export is
+    aggregation, evidence and the concepts.json write. It does not isolate
+    warmup overhead, so warmup_seconds stays null with reason
+    not_isolated_from_first_call. on_first_caption, when given, is called
+    as the first caption call starts. Annotation does not apply;
+    verification is measured by the API after this returns.
     """
     import json
     from pathlib import Path
@@ -347,6 +360,7 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES, on
 
     from . import frames
     from .concepts import aggregate_span_discoveries_with_evidence
+    from .timings import measured, new_timings, unavailable
 
     max_frames = max(1, min(MAX_SAMPLED_FRAMES, int(max_frames)))
     output = Path(output)
@@ -387,10 +401,11 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES, on
         frame_names = [None for _ in selected]
         pending = []
         resolved = 0
+        first_caption_seconds = None
         limit = max(1, min(int(batch_size), CAPTION_BATCH_SIZE)) if caption_batch else 1
 
         def process_pending():
-            nonlocal caption_failed, frames_failed, resolved
+            nonlocal caption_failed, frames_failed, resolved, first_caption_seconds
             if not pending:
                 return
 
@@ -423,6 +438,8 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES, on
                 notify("discovering", resolved, total, frames_failed)
 
             if caption_batch is not None:
+                if first_caption_seconds is None and on_first_caption is not None:
+                    on_first_caption()
                 batch_started = time.monotonic()
                 handled = [False] * len(pending)
 
@@ -445,6 +462,8 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES, on
                     # per-frame failure with its share of the elapsed
                     # time instead of losing the job and the latency.
                     share = (time.monotonic() - batch_started) / len(pending)
+                    if first_caption_seconds is None:
+                        first_caption_seconds = share * len(pending)
                     for offset, item in enumerate(pending):
                         if not handled[offset]:
                             handle(item, {"phrases": None, "seconds": share,
@@ -453,11 +472,18 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES, on
                     return
                 if len(results) != len(pending):
                     raise ValueError("caption batch returned the wrong number of results")
+                if first_caption_seconds is None:
+                    # Captioner-reported chunk time (amortized per frame,
+                    # failed-chunk share included), not the wall here:
+                    # extract already ran interleaved via on_result.
+                    first_caption_seconds = sum(r.get("seconds", 0) or 0 for r in results)
                 for offset, (item, result) in enumerate(zip(pending, results, strict=True)):
                     if not handled[offset]:
                         handle(item, result)
             else:
                 index, _, _, image = pending[0]
+                if first_caption_seconds is None and on_first_caption is not None:
+                    on_first_caption()
                 caption_started = time.monotonic()
                 try:
                     result = {"phrases": caption(image)}
@@ -466,6 +492,8 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES, on
                               "error": f"{type(error).__name__}: {error}"}
                 finally:
                     caption_per_frame[index] = time.monotonic() - caption_started
+                    if first_caption_seconds is None:
+                        first_caption_seconds = caption_per_frame[index]
                 handle(pending[0], result)
             pending.clear()
 
@@ -540,14 +568,27 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES, on
     (output / "concepts.json").write_text(
         json.dumps({"concepts": concepts}, indent=2, ensure_ascii=False))
     finished = time.monotonic()
-    timings = {
-        "select_seconds": round(select_seconds, 2),
-        "aggregate_seconds": round(finished - aggregate_started, 2),
-        "total_seconds": round(finished - started, 2),
-    }
+    timings = new_timings()
+    unavailable(timings, "annotation_seconds", "not_applicable")
+    unavailable(timings, "first_inference_seconds", "not_applicable")
+    measured(timings, "frame_extraction_seconds", select_seconds)
+    measured(timings, "export_seconds", finished - aggregate_started)
+    if first_caption_expected is False:
+        unavailable(timings, "first_caption_batch_seconds", "warm_container")
+    elif first_caption_seconds is None:
+        unavailable(timings, "first_caption_batch_seconds", "no_caption_attempted")
+    else:
+        measured(timings, "first_caption_batch_seconds", first_caption_seconds)
+    # Legacy keys, same meanings and rounding as before; caption_seconds
+    # and extract_seconds below are both the legacy sums and the shared
+    # fields (extract is an extra field beyond the shared contract).
+    timings["select_seconds"] = round(select_seconds, 2)
+    timings["aggregate_seconds"] = round(finished - aggregate_started, 2)
+    timings["total_seconds"] = round(finished - started, 2)
     for stage, durations in (("caption", caption_per_frame), ("extract", extract_per_frame)):
         timings[f"{stage}_seconds"] = round(sum(d for d in durations if d is not None), 2)
         timings[f"{stage}_per_frame"] = [round(d, 2) if d is not None else None for d in durations]
+    timings["unavailable"].pop("caption_seconds", None)
     return {
         "kind": "discover",
         # What actually ran (batch size, dtype, library versions),

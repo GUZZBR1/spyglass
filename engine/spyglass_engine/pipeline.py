@@ -11,6 +11,7 @@ from typing import NamedTuple
 from PIL import Image, ImageOps
 
 from . import frames
+from .timings import measured, new_timings, unavailable
 
 MAX_CONCEPTS = 10
 MAX_FRAMES = 5000
@@ -369,7 +370,7 @@ def _split_state(entries):
 
 
 def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, interval=None, dedup=None, selection=None,
-             prefetch=None, on_progress=None):
+             prefetch=None, on_progress=None, first_inference_expected=None, on_first_inference=None):
     """predict(image, concepts) -> detections. Returns the report.
 
     on_progress(stage, processed, total, failed), when given, is told how far the job
@@ -382,6 +383,20 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
     frames, same decoded pixels, same order, same error reporting. The model's own
     resize stays on the model's device (see ModelInput).
     Predictors that declare `prepared_input = True` receive a `ModelInput`.
+
+    The report carries `timings` (see spyglass_engine.timings): frame
+    extraction, annotation (every predict call, failed attempts included)
+    and the final export phase are measured here. first_inference_seconds
+    is the whole first predict call — ordinary work included, a subset of
+    annotation — unless first_inference_expected is False (an earlier job
+    already inferred in this container), when it is null with reason
+    warm_container instead of a misleading ordinary call. It does not
+    isolate warmup overhead, so warmup_seconds stays null with reason
+    not_isolated_from_first_call. on_first_inference, when given, is
+    called as the first predict call starts. Export is the final phase:
+    annotations/data.yaml, split state and manifest construction and
+    write; per-frame writes (overlapped with inference), preview and the
+    report.json write are excluded and measured or declared elsewhere.
     """
     from . import export  # lazy: export needs cv2/pycocotools, discovery does not
 
@@ -400,8 +415,19 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
     # Callers that need to inspect/transform selected frames (e.g. remote inference) can pass
     # the same selection through, avoiding a second video probe and decode pass.
     notify = on_progress or (lambda *_: None)
+    timings = new_timings()
+    unavailable(timings, "caption_seconds", "not_applicable")
+    unavailable(timings, "first_caption_batch_seconds", "not_applicable")
+    unavailable(timings, "verification_seconds", "not_applicable")
     notify("extracting", 0, None, 0)
-    selection = selection or frames.select(inputs, max_frames, interval, dedup)
+    if selection is None:
+        select_started = time.monotonic()
+        selection = frames.select(inputs, max_frames, interval, dedup)
+        measured(timings, "frame_extraction_seconds", time.monotonic() - select_started)
+    else:
+        # The caller selected before calling: that time is real but was not
+        # measured here, so it stays null rather than being guessed.
+        unavailable(timings, "frame_extraction_seconds", "selection_provided_by_caller")
     selected, failures, duplicates, workdir = selection
     # Requested vs effective interval, from the allocator itself: the user
     # must not discover a widened spacing only after downloading. Absent
@@ -419,6 +445,7 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
         notify("labeling", 0, total, 0)
         counts = dict.fromkeys(concepts, 0)
         inference_seconds = 0.0
+        first_predict_seconds = None
         prepared_input = bool(getattr(predict, "prepared_input", False))
         depth = prefetch if prefetch is not None else prefetch_depth()
         frames_in_order = (_prefetch(selected, depth, prepared_input) if depth > 1
@@ -431,8 +458,17 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
                     raise decoding_error
                 image, model_input = value
                 before = time.monotonic()
-                detections = predict(model_input if prepared_input else image, concepts)
-                inference_seconds += time.monotonic() - before
+                if first_predict_seconds is None and on_first_inference is not None:
+                    on_first_inference()
+                try:
+                    detections = predict(model_input if prepared_input else image, concepts)
+                finally:
+                    # Failed attempts consumed the same GPU time; annotation
+                    # time that hid them would understate the bottleneck.
+                    predict_seconds = time.monotonic() - before
+                    inference_seconds += predict_seconds
+                    if first_predict_seconds is None:
+                        first_predict_seconds = predict_seconds
             except Exception as error:  # one bad frame must not silently sink or pass the whole job
                 failures.append({"source": source, "timestamp": timestamp, "error": f"{type(error).__name__}: {error}"})
                 frames_failed += 1
@@ -457,6 +493,7 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
             notify("labeling", number + 1, total, frames_failed)
 
         notify("exporting", total, total, frames_failed)
+    export_started = time.monotonic()
 
     if not records:
         raise RuntimeError(f"every frame failed: {failures}")
@@ -490,11 +527,25 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
         "settings": {"max_frames": max_frames, "interval": interval, "dedup_threshold": dedup},
         **sampling_field,
         "annotation_origin": "model, not human reviewed", "images": entries})
+    # Final export phase only, manifest included: annotations file /
+    # data.yaml, split state, manifest construction and write. Per-frame
+    # image and label writes happen inside the labeling loop, overlapped
+    # with inference; preview is measured separately below and the
+    # report.json write follows it — neither is folded into export_seconds.
+    measured(timings, "export_seconds", time.monotonic() - export_started)
+    measured(timings, "annotation_seconds", inference_seconds)
+    if first_inference_expected is False:
+        unavailable(timings, "first_inference_seconds", "warm_container")
+    elif first_predict_seconds is None:
+        unavailable(timings, "first_inference_seconds", "no_inference_attempted")
+    else:
+        measured(timings, "first_inference_seconds", first_predict_seconds)
     # Produced split by source type: the API prices video frames and still
     # images at different rates, so settlement needs both counts.
     video_exts = (".mp4", ".mov", ".mkv", ".webm", ".avi")
     produced_video = sum(1 for e in entries if e["source"].lower().endswith(video_exts))
     report = {
+        "timings": timings,
         **strategy_field,
         **sampling_field,
         "split": split_state,
@@ -534,6 +585,7 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
             pass
     report["preview"] = preview
     report["preview_seconds"] = round(time.monotonic() - preview_started, 3)
+    timings["preview_seconds"] = report["preview_seconds"]
     try:
         report["preview_bytes"] = (output / preview).stat().st_size if preview else 0
     except OSError:

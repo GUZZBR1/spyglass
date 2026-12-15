@@ -170,7 +170,9 @@ type Sampling = { requested_interval_seconds: number | null; effective_interval_
   per_source: { source: string; source_index: number; kind: string; duration_seconds: number | null;
     frames_allocated: number; effective_interval_seconds: number | null;
     interval_honoured?: boolean; reason?: string | null }[] };
+type Timings = Record<string, unknown> & { unavailable?: Record<string, string> };
 type Job = { progress?: JobSnapshot["progress"]; id: string; state: string; reserved_micro: number; used_micro: number | null;
+  timings?: Timings;
   discovery_id?: string; reusable?: boolean; reusable_unavailable_reason?: string | null;
   linked_annotate_job_id?: string | null; expires_at?: number; max_classes?: number;
   candidates?: Candidate[]; suggested?: string[]; experimental_suggestion?: string[];
@@ -184,7 +186,54 @@ type Job = { progress?: JobSnapshot["progress"]; id: string; state: string; rese
   config?: { objects?: string[]; frames?: number } & Record<string, unknown>;
   report: { images: number; objects: number; failures: unknown[]; kind?: string; sampled_frames?: number; caption_failed?: number; near_duplicates_removed?: number; preview?: string | null; concepts?: Concept[]; classes_without_annotations?: string[]; images_without_detections?: string[];
     sampling?: Sampling;
-    split?: { status: string; evaluation_ready: boolean; recommended_strategy?: string; group_key?: string; source_count?: number; sources?: { source_index: number; source: string; images: number }[] } } | null };
+    split?: { status: string; evaluation_ready: boolean; recommended_strategy?: string; group_key?: string; source_count?: number; sources?: { source_index: number; source: string; images: number }[] };
+    timings?: Timings } | null };
+
+/** Client-clock stage timings for this command. Upload legs are summed as
+ *  actually sent (auto on an older flow sent two; discovery reuse sends
+ *  none), download is the dataset fetch, and wall is the command's own
+ *  span. These merge over the job's server timings in the final JSON:
+ *  stages from different clocks may overlap and are never summed into a
+ *  total. A stage this command did not perform is null with a reason in
+ *  `unavailable`, never 0. */
+const TIMING_FIELDS = ["client_upload_seconds", "queue_seconds", "model_load_seconds",
+  "warmup_seconds", "first_inference_seconds", "first_caption_batch_seconds",
+  "input_download_seconds", "frame_extraction_seconds", "caption_seconds",
+  "verification_seconds", "annotation_seconds", "export_seconds", "output_upload_seconds",
+  "client_download_seconds", "wall_seconds"];
+const clientClock = { uploadSeconds: 0, uploaded: false, downloadSeconds: 0, downloaded: false };
+const round3 = (seconds: number) => Math.round(Math.max(0, seconds) * 1000) / 1000;
+function mergedTimings(job: Job, started: number, download: "dataset" | "not_applicable" = "dataset"): Timings {
+  const base = job.timings ?? job.report?.timings ?? {};
+  const unavailable = { ...(base.unavailable ?? {}) };
+  const timings: Timings = { ...base, unavailable };
+  // An older server may not report timings at all: every field still
+  // appears, null with its reason, instead of vanishing from the JSON.
+  for (const field of TIMING_FIELDS)
+    if (!(field in timings)) { timings[field] = null; unavailable[field] ??= "not_reported_by_server"; }
+  if (clientClock.uploaded) {
+    timings.client_upload_seconds = round3(clientClock.uploadSeconds);
+    delete unavailable.client_upload_seconds;
+  } else {
+    timings.client_upload_seconds = null;
+    unavailable.client_upload_seconds = "no_upload_this_command";
+  }
+  if (download === "not_applicable") {
+    timings.client_download_seconds = null;
+    unavailable.client_download_seconds = "not_applicable";
+  } else if (clientClock.downloaded) {
+    timings.client_download_seconds = round3(clientClock.downloadSeconds);
+    delete unavailable.client_download_seconds;
+  } else {
+    timings.client_download_seconds = null;
+    unavailable.client_download_seconds = "no_download_this_command";
+  }
+  // The command's wall span. The job's own wall (created -> finished, API
+  // clock) stays in report.timings; the two are different measurements.
+  timings.wall_seconds = round3((Date.now() - started) / 1000);
+  delete unavailable.wall_seconds;
+  return timings;
+}
 
 const MAX_BYTES = 2 * 1024 ** 3;
 
@@ -435,6 +484,7 @@ async function checkOutput(output: string) {
 }
 
 async function download(jobId: string, output: string) {
+  const downloadStarted = Date.now();
   const root = resolve(output);
   if ((await outputEntries(root)).blockers.length)
     throw new CliError(`Output directory is not empty: ${root}`, 2, "output_not_empty", jobId);
@@ -490,6 +540,8 @@ async function download(jobId: string, output: string) {
           `Original output directory could not be cleaned up; it remains at ${backup}.`);
       }
     }
+    clientClock.downloadSeconds += (Date.now() - downloadStarted) / 1000;
+    clientClock.downloaded = true;
     return root;
   } catch (error) {
     await rm(staging, { recursive: true, force: true }).catch(() =>
@@ -661,9 +713,14 @@ async function submit(config: object, files: Awaited<ReturnType<typeof collect>>
   waiting = job.id;
   progress("job_reserved", { job: job.id, max_cost_micro: job.reserved_micro, max_cost_usd: job.reserved_usd }, `job ${job.id}: up to ${dollarsCeil(job.reserved_micro)} reserved`);
   if (job.state === "uploading") {
-    for (const [i, file] of files.entries()) {
-      await upload(job.id, file);
-      progress("uploaded", { files: i + 1, total: files.length }, `uploaded ${i + 1}/${files.length}`);
+    if (files.length) {
+      const uploadStarted = Date.now();
+      for (const [i, file] of files.entries()) {
+        await upload(job.id, file);
+        progress("uploaded", { files: i + 1, total: files.length }, `uploaded ${i + 1}/${files.length}`);
+      }
+      clientClock.uploadSeconds += (Date.now() - uploadStarted) / 1000;
+      clientClock.uploaded = true;
     }
     job = await json<Job>(`/v1/jobs/${job.id}/start`, {});
   }
@@ -790,6 +847,7 @@ program.command("discover")
   .option("--no-wait", "submit the job and return at once: the job ID in human mode, the full job object in JSON mode")
   .option("--expect-files <path>", "JSON approved file list [{name,size,mtime}]; refuse if the input no longer resolves to exactly that set")
   .action(async (input, o: { frames: number; maxCost?: number; wait: boolean; standalone?: boolean; expectFiles?: string }) => {
+    const started = Date.now();
     requireCapWhenNonInteractive(o.maxCost); // before any download
     ui().plan(["upload", "discover"]);
     const files = await collectApproved(input, o.expectFiles);
@@ -814,7 +872,7 @@ program.command("discover")
       if (await resumableJob(legacyKey)) { submitConfig = legacyConfig; key = legacyKey; }
     }
     const job = await submit(submitConfig, files, key, cap);
-    if (!o.wait) return print(job, job.id);
+    if (!o.wait) return print({ ...job, timings: mergedTimings(job, started, "not_applicable") }, job.id);
     const done = await follow(job.id, "re-run the same discover command (same --max-cost) to resume this discovery.");
     const concepts = done.report?.concepts ?? [];
     // Candidate fields come from the API view when present; an older API
@@ -830,7 +888,8 @@ program.command("discover")
       ...(done.evidence ? { evidence: done.evidence } : {}),
       ...(done.expires_at ? { expires_at: done.expires_at } : {}),
       ...(done.max_classes ? { max_classes: done.max_classes } : {}),
-      cost_used_micro: done.used_micro, cost_used_usd: done.used_usd };
+      cost_used_micro: done.used_micro, cost_used_usd: done.used_usd,
+      timings: mergedTimings(done, started, "not_applicable") };
     const expiry = done.expires_at ? ` Reusable until ${new Date(done.expires_at * 1000).toISOString()}.` : "";
     const next = done.suggested?.length
       ? `Next: spyglass annotate --discovery-id ${summary.discovery_id} --objects "${done.suggested.join(",")}" --max-cost <cap> (choose up to ${done.max_classes ?? 10} classes; no re-upload).${expiry}`
@@ -873,7 +932,7 @@ async function datasetSummary(done: Job, output: string, o: Options, started: nu
     ...(done.report!.sampling ? { sampling: done.report!.sampling } : {}),
     cost_used_micro: done.used_micro, cost_used_usd: done.used_usd,
     balance_micro: balance?.balance_micro ?? null, balance_usd: balance?.balance_usd ?? null,
-    elapsed_seconds: elapsed, ...extra };
+    elapsed_seconds: elapsed, timings: mergedTimings(done, started), ...extra };
   const duration = elapsed >= 60 ? `${Math.floor(elapsed / 60)}m ${elapsed % 60}s` : `${elapsed}s`;
   const human = [
     "Dataset ready",
@@ -920,7 +979,7 @@ annotation(program.command("annotate"))
       o.maxCost = budget;
       const key = jobKey([config, resolve(o.output), o.maxCost]);
       const job = await submit(config, [], key, budget);
-      if (!o.wait) return print({ ...job, discovery_id: o.discoveryId }, job.id);
+      if (!o.wait) return print({ ...job, discovery_id: o.discoveryId, timings: mergedTimings(job, started) }, job.id);
       const done = await follow(job.id, "re-run the same annotate --discovery-id command (same --max-cost and --output) to resume this annotation, or download it when done.");
       warnIntervalNotHonoured(done);
       const output = await download(done.id, o.output);
@@ -948,6 +1007,7 @@ annotation(program.command("annotate"))
     o.maxCost = budget;
     let discovered: Concept[] | undefined;
     let discoveryJobId: string | undefined;
+    let discoveryTimings: Timings | undefined;
     // An auto run's annotate key depends only on files and options, never on
     // the discovered objects: a repeat finds the existing annotation before
     // any discovery is redone, so an expired discovery can never re-charge
@@ -965,7 +1025,7 @@ annotation(program.command("annotate"))
       const assetLinked = Boolean(existing.config?.asset_job ?? existing.config?.discovery_id);
       const job = await submit(existing.config ?? settings(files, o), assetLinked ? [] : files,
         autoKey!, existing.reserved_micro);
-      if (!o.wait) return print({ ...job, discovered_objects: job.config?.objects ?? existing.config?.objects ?? [] }, job.id);
+      if (!o.wait) return print({ ...job, discovered_objects: job.config?.objects ?? existing.config?.objects ?? [], timings: mergedTimings(job, started) }, job.id);
       const done = await follow(job.id, "re-run the same annotate --objects auto command (same --max-cost and --output) to resume this annotation, or download it when done.");
       warnIntervalNotHonoured(done);
       const output = await download(done.id, o.output);
@@ -997,6 +1057,16 @@ annotation(program.command("annotate"))
           4, "insufficient_balance");
       const discoverJob = await submit(config, files, key, discoverEst.max_cost_micro);
       const done = await follow(discoverJob.id, "re-run the same annotate --objects auto command (same --max-cost and --output): it resumes this discovery and continues to annotation. Do not download the discovery job.");
+      // The discovery job keeps its own timings (its wall is the API
+      // clock's, not this command's); the upload snapshot is what this
+      // command had sent up to here, before any annotate leg.
+      discoveryTimings = { ...(done.timings ?? done.report?.timings ?? {}),
+        client_upload_seconds: clientClock.uploaded ? round3(clientClock.uploadSeconds) : null,
+        client_download_seconds: null,
+        unavailable: { ...(done.timings?.unavailable ?? done.report?.timings?.unavailable ?? {}),
+          client_download_seconds: "not_applicable",
+          ...(clientClock.uploaded ? {} : { client_upload_seconds: "no_upload_this_command" }) } };
+      if (clientClock.uploaded) delete discoveryTimings.unavailable!.client_upload_seconds;
       discovered = (done.report?.concepts ?? [])
         .filter((c) => c.verified !== false)
         .sort((a, b) => b.frames_seen - a.frames_seen
@@ -1031,13 +1101,16 @@ annotation(program.command("annotate"))
     // discovery); explicit objects key on the full config minus the link.
     const key = autoKey ?? jobKey([annotate, files.map((f) => [f.source, f.mtime]), resolve(o.output), o.maxCost]);
     const job = await submit(config, discoveryJobId ? [] : files, key, budget);
-    if (!o.wait) return print(discovered ? { ...job, discovered_objects: discovered.map((c) => c.name) } : job, job.id);
+    if (!o.wait) return print({ ...job, timings: mergedTimings(job, started),
+      ...(discovered ? { discovered_objects: discovered.map((c) => c.name) } : {}),
+      ...(discoveryTimings ? { discovery_timings: discoveryTimings } : {}) }, job.id);
     const done = await follow(job.id, "re-run the same annotate command (same --max-cost and --output) to resume this annotation, or download it when done.");
     warnIntervalNotHonoured(done);
     const output = await download(done.id, o.output);
     const partial = done.report!.failures.length;
     const { summary, human } = await datasetSummary(done, output, o, started,
-      discovered ? { discovered_objects: discovered.map((c) => c.name) } : {});
+      { ...(discovered ? { discovered_objects: discovered.map((c) => c.name) } : {}),
+        ...(discoveryTimings ? { discovery_timings: discoveryTimings } : {}) });
     if (partial) human.push(`${partial} inputs failed; see report.json.`);
     print(summary, human);
     if (partial) process.exitCode = 1;

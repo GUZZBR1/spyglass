@@ -16,16 +16,28 @@ app = modal.App("spyglass-runner", image=image)
 class Runner:
     @modal.enter()
     def load(self):
+        import time
+
         from spyglass_engine.model import Sam3
 
+        started = time.monotonic()
         self.model = Sam3()
+        load_seconds = time.monotonic() - started
+        from spyglass_engine.timings import ContainerFirstUse
+
+        self.first_use = ContainerFirstUse(load_seconds)
         weights.commit()
 
     @modal.method()
     def run(self, job):
         from spyglass_engine.runner import run_job
 
-        run_job(job, self.model)
+        # Only the first job to reach inference in this container carries
+        # the model load and its first-inference duration; a job failing
+        # before inference does not consume that attribution, and a job on
+        # a warm container declares both null (warm_container), never 0.
+        # Queue time, measured by the API, includes this load either way.
+        run_job(job, self.model, first_use=self.first_use)
 
 
 @app.function(secrets=[modal.Secret.from_name("spyglass-runner")], max_containers=10)

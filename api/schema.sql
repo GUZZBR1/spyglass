@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, req
   state TEXT NOT NULL, config TEXT NOT NULL, files TEXT NOT NULL, reserved INTEGER NOT NULL, used INTEGER,
   error TEXT, report TEXT, callback_hash TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
   purged_at INTEGER, unit TEXT NOT NULL DEFAULT 'micro_usd', progress TEXT,
+  queued_at_ms INTEGER, processing_at_ms INTEGER, finished_at_ms INTEGER,
   UNIQUE (user_id, request_key));
 CREATE TABLE IF NOT EXISTS hits (key TEXT PRIMARY KEY, n INTEGER NOT NULL);
 

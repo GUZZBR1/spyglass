@@ -51,7 +51,7 @@ const ANNOTATE_QUEUE_LIMIT = 75 * 60;
 
 type FileSpec = { name: string; size: number };
 type Config = { kind: "annotate" | "discover"; objects: string[]; format: string; frames: number; dedup: number | null; interval: number | null; included?: boolean; images?: number; included_discovery_job?: string; discovery_refund_micro?: number; asset_job?: string };
-type Job = { id: string; user_id: string; state: string; config: string; files: string; reserved: number; used: number | null; unit: string; error: string | null; report: string | null; progress: string | null; callback_hash: string | null; created_at: number; updated_at: number; purged_at: number | null };
+type Job = { id: string; user_id: string; state: string; config: string; files: string; reserved: number; used: number | null; unit: string; error: string | null; report: string | null; progress: string | null; callback_hash: string | null; created_at: number; updated_at: number; purged_at: number | null; queued_at_ms: number | null; processing_at_ms: number | null; finished_at_ms: number | null };
 
 /** Optional structured recovery detail on an error. Additive only: the
  *  {error:{code,message}} shape clients already parse never changes. */
@@ -71,6 +71,70 @@ class Fail extends Error {
 }
 
 const now = () => Math.floor(Date.now() / 1000);
+
+/** Per-job stage timings, measured by three clocks and never summed:
+ *  client fields are measured by the CLI, queue/verification/wall here,
+ *  the rest by the runner/container (monotonic). Fields may overlap —
+ *  queue_seconds (queued -> runner's first contact) includes dispatch,
+ *  Modal queue, container start and model load, so model_load_seconds is
+ *  a subset of it; first_inference_seconds / first_caption_batch_seconds
+ *  (the whole first model call, ordinary work included) are subsets of
+ *  annotation/caption and do not isolate warmup, so warmup_seconds stays
+ *  null (not_isolated_from_first_call).
+ *  wall_seconds is a measured clock span (created -> finished), not a
+ *  sum of stages. An unmeasured field is null with its reason in
+ *  `unavailable`, never 0. The engine's copy of this contract is
+ *  spyglass_engine/timings.py; keep the field list in sync. */
+const TIMING_FIELDS = ["client_upload_seconds", "queue_seconds", "model_load_seconds",
+  "warmup_seconds", "first_inference_seconds", "first_caption_batch_seconds",
+  "input_download_seconds", "frame_extraction_seconds", "caption_seconds",
+  "verification_seconds", "annotation_seconds", "export_seconds", "output_upload_seconds",
+  "client_download_seconds", "wall_seconds"] as const;
+type Timings = Record<string, unknown> & { unavailable: Record<string, string> };
+const round3 = (seconds: number) => Math.round(Math.max(0, seconds) * 1000) / 1000;
+
+/** The canonical timings for a job: the runner's report values where they
+ *  exist, queue/wall derived from the persisted transition instants, and
+ *  explicit nulls with reasons for everything else (a running or failed
+ *  job, a pre-instrumentation row, a stage that does not apply). Extra
+ *  measured keys from the report (verification_calls, preview_seconds,
+ *  legacy discover arrays) ride along untouched. */
+function jobTimings(job: Job, report: Record<string, unknown> | null): Timings {
+  const fromReport = (report?.timings && typeof report.timings === "object" && !Array.isArray(report.timings))
+    ? report.timings as Record<string, unknown> : {};
+  const reasons = (fromReport.unavailable && typeof fromReport.unavailable === "object" && !Array.isArray(fromReport.unavailable))
+    ? { ...(fromReport.unavailable as Record<string, string>) } : {};
+  const timings: Timings = { unavailable: reasons };
+  for (const [key, value] of Object.entries(fromReport))
+    if (key !== "unavailable" && !(TIMING_FIELDS as readonly string[]).includes(key)) timings[key] = value;
+  for (const field of TIMING_FIELDS) {
+    const value = fromReport[field];
+    timings[field] = typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+    if (timings[field] !== null) delete reasons[field];
+    else reasons[field] ??= field.startsWith("client_") ? "measured_by_client"
+      : report ? "not_measured" : "job_not_completed";
+  }
+  if (job.queued_at_ms !== null && job.processing_at_ms !== null) {
+    timings.queue_seconds = round3((job.processing_at_ms - job.queued_at_ms) / 1000);
+    delete reasons.queue_seconds;
+  } else {
+    timings.queue_seconds = null;
+    reasons.queue_seconds = job.queued_at_ms === null
+      ? (job.state === "uploading" ? "not_queued_yet" : "transition_not_recorded")
+      : "runner_not_started";
+  }
+  if (job.finished_at_ms !== null) {
+    // created_at is whole seconds, so the creation edge carries up to a
+    // second of resolution; the finish edge is exact.
+    timings.wall_seconds = round3(job.finished_at_ms / 1000 - job.created_at);
+    delete reasons.wall_seconds;
+  } else {
+    timings.wall_seconds = null;
+    reasons.wall_seconds = ["completed", "failed", "cancelled"].includes(job.state)
+      ? "transition_not_recorded" : "job_not_finished";
+  }
+  return timings;
+}
 const id = (prefix: string) => `${prefix}_${crypto.randomUUID().replaceAll("-", "")}`;
 const sha = async (value: string) =>
   [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)))].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -224,8 +288,8 @@ async function finish(env: Env, job: Job, state: "completed" | "failed" | "cance
     : [];
   const results = await env.DB.batch([
     ...cancelCapture,
-    env.DB.prepare("UPDATE jobs SET state = ?, used = ?, error = ?, report = ?, updated_at = ? WHERE id = ? AND state IN ('uploading','queued','processing')")
-      .bind(state, spent, extra.error ?? null, extra.report ?? null, at, job.id),
+    env.DB.prepare("UPDATE jobs SET state = ?, used = ?, error = ?, report = ?, updated_at = ?, finished_at_ms = ? WHERE id = ? AND state IN ('uploading','queued','processing')")
+      .bind(state, spent, extra.error ?? null, extra.report ?? null, at, Date.now(), job.id),
     // Guarded by the row above: these only apply to the state and amount that were actually stored.
     // Settlement rows carry the job's own unit: a job reserved in historical
     // credits settles in credits, a micro_usd job in microdollars. The two
@@ -607,6 +671,7 @@ async function view(env: Env, job: Job, options: { evidence?: boolean } = {}) {
       : { reserved: job.reserved, used: job.used }),
     error: job.error,
     config, report,
+    timings: jobTimings(job, stored && typeof stored === "object" ? stored : null),
     ...(job.progress ? { progress: JSON.parse(job.progress) as Progress } : {}),
     created_at: job.created_at, updated_at: job.updated_at,
     ...(discovery ? await discoveryState(env, job, discovery) : {}),
@@ -1033,8 +1098,17 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     if (!job || job.callback_hash !== (await sha(bearer(request)))) throw new Fail(401, "not_authenticated", "Bad job secret.");
     if (job.state !== "processing" && job.state !== "queued") throw new Fail(409, "not_running", `Job is ${job.state}.`);
     const name = rest ? decodeURIComponent(rest) : "";
+    // The runner's first contact ends the queue stage: dispatch, Modal
+    // queue, container start and model load all happen before it, which
+    // is exactly what queue_seconds is defined to include.
+    if (job.state === "queued" || job.processing_at_ms === null) {
+      const atMs = Date.now();
+      await env.DB.prepare("UPDATE jobs SET state = 'processing', updated_at = ?, processing_at_ms = COALESCE(processing_at_ms, ?) WHERE id = ? AND state IN ('queued','processing')")
+        .bind(now(), atMs, jobId).run();
+      job.state = "processing";
+      job.processing_at_ms ??= atMs;
+    }
     if (kind === "inputs" && method === "GET") {
-      await env.DB.prepare("UPDATE jobs SET state = 'processing', updated_at = ? WHERE id = ? AND state = 'queued'").bind(now(), jobId).run();
       // An annotate job started from a discovery_id uploaded nothing: its
       // inputs live under the discovery job's prefix (config.asset_job,
       // set by the server only after ownership checks).
@@ -1058,24 +1132,50 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
       return Response.json({ ok: true });
     }
     if (kind === "done" && method === "POST") {
-      const result = await body<{ report?: { images: number; objects?: number; sampled_frames?: number; produced?: { video_frames?: number; images?: number }; kind?: string; concepts?: Array<Record<string, unknown>> }; error?: string; progress?: unknown }>(request);
+      const result = await body<{ report?: { images: number; objects?: number; sampled_frames?: number; produced?: { video_frames?: number; images?: number }; kind?: string; concepts?: Array<Record<string, unknown>>; timings?: Record<string, unknown> }; error?: string; progress?: unknown }>(request);
       const last = parseProgress(result.progress);
       // Cosmetic: the results are already uploaded, and the runner does not send `done` twice.
       if (last) await saveProgress(env, job, last).catch((error) => console.error("Could not save final progress:", job.id, String(error)));
       if (result.report) {
         const config = JSON.parse(job.config) as Config;
+        // Stage timings measured here merge into the stored report, so the
+        // report a client reads carries the same timings as the job view.
+        // An older runner without timings gets the skeleton with explicit
+        // nulls rather than no object at all.
+        if (!result.report.timings || typeof result.report.timings !== "object" || Array.isArray(result.report.timings))
+          result.report.timings = { unavailable: {} };
+        const reportTimings = result.report.timings as Timings;
+        reportTimings.unavailable = (reportTimings.unavailable && typeof reportTimings.unavailable === "object" && !Array.isArray(reportTimings.unavailable))
+          ? reportTimings.unavailable : {};
         if ((result.report.kind ?? config.kind) === "discover") {
           // Selective Clef-2 verification over the sampled frames the runner
-          // uploaded; best-effort, never a reason to fail the job.
+          // uploaded; best-effort, never a reason to fail the job. Timed
+          // with its call count: this stage was invisible in the report
+          // while it could run dozens of sequential calls.
+          const verifyStats = { calls: 0, ambiguous: 0 };
+          const verifyStarted = Date.now();
           await verifyConcepts(env.AI, result.report, async (index) => {
             const object = await env.FILES.get(`${jobId}/out/frames/frame_${String(index).padStart(3, "0")}.jpg`);
             return object ? new Uint8Array(await object.arrayBuffer()) : null;
-          }, () => console.error("Could not verify concepts:", job.id))
+          }, () => console.error("Could not verify concepts:", job.id), verifyStats)
             .catch(() => console.error("Could not verify concepts:", job.id));
+          reportTimings.verification_seconds = round3((Date.now() - verifyStarted) / 1000);
+          reportTimings.verification_calls = verifyStats.calls;
+          delete reportTimings.unavailable.verification_seconds;
           await env.FILES.put(`${jobId}/out/concepts.json`,
             JSON.stringify({ concepts: result.report.concepts ?? [] }))
             .catch((error) => console.error("Could not write concepts.json:", job.id, String(error)));
         }
+        if ((result.report.kind ?? config.kind) !== "discover") {
+          reportTimings.verification_seconds = null;
+          reportTimings.unavailable.verification_seconds = "not_applicable";
+        }
+        if (job.queued_at_ms !== null && job.processing_at_ms !== null) {
+          reportTimings.queue_seconds = round3((job.processing_at_ms - job.queued_at_ms) / 1000);
+          delete reportTimings.unavailable.queue_seconds;
+        }
+        reportTimings.wall_seconds = round3(Date.now() / 1000 - job.created_at);
+        delete reportTimings.unavailable.wall_seconds;
         // Settlement: discovery settles the flat fee only when it found
         // something (refunded by finish when a linked annotate job
         // completes); an empty discovery is free — never pay for no
@@ -1491,7 +1591,7 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
             ? `Discovery input no longer retained: ${f.name}. Run discovery again.`
             : `Not uploaded: ${f.name}`);
       const secret = id("run");
-      const claimed = await env.DB.prepare("UPDATE jobs SET state = 'queued', callback_hash = ?, updated_at = ? WHERE id = ? AND state = 'uploading'").bind(await sha(secret), now(), jobId).run();
+      const claimed = await env.DB.prepare("UPDATE jobs SET state = 'queued', callback_hash = ?, updated_at = ?, queued_at_ms = ? WHERE id = ? AND state = 'uploading'").bind(await sha(secret), now(), Date.now(), jobId).run();
       if (claimed.meta.changes) {
         const config = JSON.parse(job.config) as Config;
         const target = config.kind === "discover" ? env.DISCOVER_URL : env.RUNNER_URL;

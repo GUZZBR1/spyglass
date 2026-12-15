@@ -21,3 +21,4 @@ if (!jobColumns[0]?.results?.some((column) => column.name === "purged_at")) d1("
 const ledgerColumns = JSON.parse(d1("--command", "PRAGMA table_info(ledger)", "--json"));
 if (!ledgerColumns[0]?.results?.some((column) => column.name === "unit")) d1("--file", "migrations/0005_ledger_unit.sql");
 if (!jobColumns[0]?.results?.some((column) => column.name === "progress")) d1("--file", "migrations/0006_job_progress.sql");
+if (!jobColumns[0]?.results?.some((column) => column.name === "queued_at_ms")) d1("--file", "migrations/0007_job_timings.sql");
