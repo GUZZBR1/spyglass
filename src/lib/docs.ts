@@ -30,6 +30,7 @@ const LIST: { slug: string; group: string }[] = [
   { slug: "agents", group: "Resources" },
   { slug: "faq", group: "Resources" },
   { slug: "troubleshooting", group: "Resources" },
+  { slug: "privacy", group: "Resources" },
 ];
 
 export type Page = { slug: string; group: string; title: string; description: string };
@@ -79,7 +80,7 @@ export type SearchEntry = { slug: string; title: string; group: string; headings
 
 /**
  * Plain text of every page, for the search box. Code is kept, so command names and flags can be found.
- * The full text is indexed, uncapped: all 27 pages total ~55k characters (~4k more than the old
+ * The full text is indexed, uncapped: every page together totals ~55k characters (~4k more than the old
  * 4,000-per-page cap, which silently dropped the tail of long pages from search). Revisit only if
  * the docs grow by an order of magnitude.
  */
