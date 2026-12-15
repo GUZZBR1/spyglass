@@ -277,7 +277,11 @@ def aggregate_discoveries(frames: list[list[str]]) -> list[Concept]:
         seen_this_frame: set[str] = set()
         for phrase in phrases:
             for name in phrase_concepts(phrase):
-                concept = by_name.setdefault(name, Concept(name=name))
+                canonical = synonyms.get(name, name)
+                concept = by_name.setdefault(canonical, Concept(name=canonical))
+                if name != canonical and name not in concept.aliases:
+                    concept.aliases.append(name)
+                name = canonical
                 if name not in seen_this_frame:
                     concept.frames_seen += 1
                     seen_this_frame.add(name)
