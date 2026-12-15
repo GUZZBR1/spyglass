@@ -23,17 +23,18 @@ const nextConfig: NextConfig = {
   },
   async headers() {
     const agents = [
-      { key: "Link", value: '</llms.txt>; rel="llms-txt", </llms-full.txt>; rel="llms-full-txt", </skill.md>; rel="agent-skills", </.well-known/ard.json>; rel="ard"' },
+      { key: "Link", value: '</llms.txt>; rel="llms-txt", </llms-full.txt>; rel="llms-full-txt", </.well-known/agent-skills/index.json>; rel="agent-skills", </.well-known/ard.json>; rel="ard"' },
       { key: "Vary", value: "Accept" },
     ];
     return [
-      { source: "/", headers: [{ key: "Link", value: '</llms.txt>; rel="describedby"; type="text/plain", </index.md>; rel="alternate"; type="text/markdown", </.well-known/ard.json>; rel="ard"' }, { key: "Vary", value: "Accept" }] },
+      { source: "/", headers: [{ key: "Link", value: '</llms.txt>; rel="describedby"; type="text/plain", </index.md>; rel="alternate"; type="text/markdown", </.well-known/ard.json>; rel="ard", </.well-known/agent-skills/index.json>; rel="agent-skills"' }, { key: "Vary", value: "Accept" }] },
       { source: "/docs", headers: agents },
       { source: DOC_PAGE, headers: agents },
       { source: `${DOC_PAGE}.md`, headers: [{ key: "Content-Type", value: "text/markdown; charset=utf-8" }] },
       { source: "/:file(skill|docs|index).md", headers: [{ key: "Content-Type", value: "text/markdown; charset=utf-8" }] },
       // Serve the same skill bytes under the media type advertised by the catalogs.
       { source: ARD_SKILL, headers: [{ key: "Content-Type", value: "application/agent-skills+md" }] },
+      { source: "/.well-known/agent-skills/index.json", headers: [{ key: "Content-Type", value: "application/json; charset=utf-8" }, { key: "Access-Control-Allow-Origin", value: "*" }] },
       { source: "/.well-known/ard.json", headers: [{ key: "Content-Type", value: "application/ard+json; charset=utf-8" }] },
       { source: "/.well-known/ai-catalog.json", headers: [{ key: "Content-Type", value: "application/ai-catalog+json; charset=utf-8" }] },
     ];
