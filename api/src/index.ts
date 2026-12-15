@@ -170,7 +170,21 @@ async function finish(env: Env, job: Job, state: "completed" | "failed" | "cance
   const spent = Math.min(job.reserved, Math.max(0, used));
   const at = now();
   const config = JSON.parse(job.config) as Config;
-  const [changed] = await env.DB.batch([
+  // Cancellation accounting reads the persisted pre-transition state in
+  // the same batch: uploading never dispatched (0 units, no discovery
+  // refund — that would recover a delivered discovery's fee for free);
+  // queued/processing already consumed infrastructure (units count,
+  // discovery refunded). Inserts run first, guarded by the active state;
+  // UNIQUE(ref, kind) keeps settlement exactly-once against a racing finish.
+  const cancelCapture = state === "cancelled"
+    ? [env.DB.prepare("INSERT OR IGNORE INTO ledger (user_id, kind, amount, units, ref, at, unit) SELECT user_id, 'capture', 0, CASE WHEN state = 'uploading' THEN 0 ELSE CAST(json_extract(config, '$.frames') AS INTEGER) END, id, ?, unit FROM jobs WHERE id = ? AND state IN ('uploading','queued','processing')").bind(at, job.id),
+       ...(job.unit === "micro_usd" && config.discovery_refund_micro
+         ? [env.DB.prepare("INSERT OR IGNORE INTO ledger (user_id, kind, amount, units, ref, at, unit) SELECT user_id, 'adjustment', ?, 0, ?, ?, 'micro_usd' FROM jobs WHERE id = ? AND state IN ('queued','processing')")
+             .bind(config.discovery_refund_micro, `discovery-refund:${config.included_discovery_job}`, at, job.id)]
+         : [])]
+    : [];
+  const results = await env.DB.batch([
+    ...cancelCapture,
     env.DB.prepare("UPDATE jobs SET state = ?, used = ?, error = ?, report = ?, updated_at = ? WHERE id = ? AND state IN ('uploading','queued','processing')")
       .bind(state, spent, extra.error ?? null, extra.report ?? null, at, job.id),
     // Guarded by the row above: these only apply to the state and amount that were actually stored.
@@ -185,12 +199,12 @@ async function finish(env: Env, job: Job, state: "completed" | "failed" | "cance
     // and amount were fixed when the job was
     // accepted, so neither the 24 hours nor retention can take them back.
     // UNIQUE(ref, kind) makes the refund exactly-once even under retries.
-    ...((state !== "cancelled" || extra.refundDiscovery) && job.unit === "micro_usd" && config.discovery_refund_micro
+    ...(state !== "cancelled" && job.unit === "micro_usd" && config.discovery_refund_micro
       ? [env.DB.prepare("INSERT OR IGNORE INTO ledger (user_id, kind, amount, units, ref, at, unit) SELECT user_id, 'adjustment', ?, 0, ?, ?, 'micro_usd' FROM jobs WHERE id = ? AND state IN ('completed','failed','cancelled')")
           .bind(config.discovery_refund_micro, `discovery-refund:${config.included_discovery_job}`, at, job.id)]
       : []),
   ]);
-  return changed.meta.changes > 0;
+  return results[cancelCapture.length].meta.changes > 0;
 }
 
 const view = (job: Job) => ({
@@ -785,11 +799,7 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
       // dataset, so it charges nothing in any state. Units still count
       // toward caps once processing started, protecting infrastructure.
       const charged = 0;
-      // State read here can lag dispatch (uploading -> queued -> processing
-      // races), so assume dispatched: units count toward caps and the
-      // discovery is refunded. Charge stays zero either way.
-      const cancelUnits = (JSON.parse(job.config) as Config).frames;
-      if (!(await finish(env, job, "cancelled", charged, { units: cancelUnits, refundDiscovery: true }))) throw new Fail(409, "not_cancellable", `Job is ${job.state}.`);
+      if (!(await finish(env, job, "cancelled", charged))) throw new Fail(409, "not_cancellable", `Job is ${job.state}.`);
       ctx.waitUntil(purge(env, `${jobId}/`));
       return Response.json(view(await ownJob(env, me.id, jobId)));
     }
