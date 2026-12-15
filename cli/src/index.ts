@@ -17,7 +17,7 @@ import { banner, startScreen } from "./banner/index.js";
 import { CliError as BaseCliError } from "./errors.js";
 import { describe, DESCRIPTION, JOIN } from "./help.js";
 import { fetchPublic } from "./remote.js";
-import { oneLine, safe } from "./safe.js";
+import { jsonLine, terminalLines } from "./safe.js";
 
 const CONFIG = join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "spyglass", "config.json");
 const PACKAGE_VERSION = (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }).version;
@@ -64,12 +64,11 @@ const apiUrl = async () => {
   return url.origin;
 };
 const jsonMode = () => program.opts().json ?? !process.stdout.isTTY;
-const note = (message: string) => process.stderr.write(safe(message) + "\n");
 /** Progress: human text on a TTY, one JSON object per line on stderr otherwise. */
-const progress = (event: string, data: Record<string, unknown>, text: string) =>
-  note(jsonMode() ? JSON.stringify({ event, ...data }) : text);
-const print = (value: unknown, text: string): void => {
-  process.stdout.write(safe(jsonMode() ? JSON.stringify(value) : text) + "\n");
+const progress = (event: string, data: Record<string, unknown>, ...lines: string[]) =>
+  process.stderr.write(jsonMode() ? jsonLine({ event, ...data }) : terminalLines(lines));
+const print = (value: unknown, text: string | string[]): void => {
+  process.stdout.write(jsonMode() ? jsonLine(value) : terminalLines(typeof text === "string" ? [text] : text));
 };
 
 /** Node fetch hides the real failure in error.cause (ENOTFOUND, ECONNREFUSED, ...).
@@ -139,7 +138,7 @@ async function fetchLink(link: string) {
   process.on("exit", () => rmSync(folder, { recursive: true, force: true }));
   const path = join(folder, name);
   let received = 0;
-  progress("downloading", { file: name }, `downloading ${oneLine(name)}`);
+  progress("downloading", { file: name }, `downloading ${name}`);
   await pipeline(Readable.fromWeb(response.body as import("node:stream/web").ReadableStream), async function* (source) {
     for await (const chunk of source) {
       if ((received += chunk.length) > MAX_BYTES) throw new CliError("The file is larger than 2 GB.", 2, "bad_input");
@@ -152,14 +151,14 @@ async function fetchLink(link: string) {
 
 async function collect(input: string) {
   if (/^https?:\/\//i.test(input)) return fetchLink(input);
-  const info = await stat(input).catch(() => { throw new CliError(`No such file or directory: ${oneLine(input)}`, 2, "bad_input"); });
+  const info = await stat(input).catch(() => { throw new CliError(`No such file or directory: ${input}`, 2, "bad_input"); });
   let paths = [input];
   if (info.isDirectory()) {
     const entries = await readdir(input, { withFileTypes: true });
     const ignored = entries.filter((e) => e.isDirectory() || (e.isFile() && !e.name.startsWith(".") && !MEDIA.test(e.name)));
     if (ignored.length)
       progress("ignored_inputs", { ignored: ignored.map((e) => e.name) },
-        `warning: ignoring ${ignored.length} unsupported item(s) in ${oneLine(input)}: ${ignored.map((e) => oneLine(e.name)).join(", ")} (subdirectories are not read)`);
+        `warning: ignoring ${ignored.length} unsupported item(s) in ${input}: ${ignored.map((e) => e.name).join(", ")} (subdirectories are not read)`);
     paths = entries.filter((e) => e.isFile() && !e.name.startsWith(".") && MEDIA.test(e.name)).map((e) => join(input, e.name)).sort();
   }
   if (!paths.length || !paths.every((p) => MEDIA.test(p))) throw new CliError("No supported images or videos (subdirectories are not read).", 2, "bad_input");
@@ -186,7 +185,7 @@ async function upload(jobId: string, file: { path: string; name: string; size: n
       const part = next++;
       try {
         done[part - 1] = await send(`${target}?upload_id=${id}&part=${part}`, (part - 1) * size, Math.min(part * size, file.size) - 1);
-        progress("upload_part", { file: file.name, part, parts }, `${oneLine(file.name)}: part ${part}/${parts}`);
+        progress("upload_part", { file: file.name, part, parts }, `${file.name}: part ${part}/${parts}`);
       } catch (error) {
         failed = true;
         throw error;
@@ -286,7 +285,7 @@ program.command("login").action(async () => {
     throw new CliError(`No API address. New here? Start with: ${JOIN}`, 2, "no_api");
   });
   const device = await json<{ device_code: string; user_code: string; verification_url: string; interval: number; expires_in: number }>("/v1/auth/device", {}, {}, true);
-  progress("login", { verification_url: device.verification_url, user_code: device.user_code }, `Open ${device.verification_url}\nCode: ${device.user_code}`);
+  progress("login", { verification_url: device.verification_url, user_code: device.user_code }, `Open ${device.verification_url}`, `Code: ${device.user_code}`);
   for (const end = Date.now() + device.expires_in * 1000; Date.now() < end; ) {
     await new Promise((r) => setTimeout(r, device.interval * 1000));
     const reply = await json<{ token?: string }>("/v1/auth/token", { device_code: device.device_code }, {}, true);
@@ -468,9 +467,9 @@ program.command("discover")
     const concepts = done.report?.concepts ?? [];
     const summary = { ...done, concepts, cost_used_micro: done.used_micro, cost_used_usd: done.used_usd };
     print(summary, concepts.length
-      ? concepts.map((c) => `${c.name}  (${Object.keys(c.categories).map((group) => `${group}, `).join("")}seen in ${c.frames_seen} frame(s)${c.verified ? ", verified" : ""})`).join("\n") +
-        `\nUsed ${dollars(done.used_micro)}.`
-      : `No objects discovered. Used ${dollars(done.used_micro)}.`);
+      ? [...concepts.map((c) => `${c.name}  (${Object.keys(c.categories).map((group) => `${group}, `).join("")}seen in ${c.frames_seen} frame(s)${c.verified ? ", verified" : ""})`),
+        `Used ${dollars(done.used_micro)}.`]
+      : [`No objects discovered. Used ${dollars(done.used_micro)}.`]);
   });
 
 async function datasetSummary(done: Job, output: string, o: Options, started: number, extra: object = {}) {
@@ -500,7 +499,7 @@ async function datasetSummary(done: Job, output: string, o: Options, started: nu
       ? [`Warning: ${done.report!.images_without_detections.length} image(s) without detections (kept as negatives).`] : []),
     `Report: ${output}/report.json`,
     "Annotations are model-generated, not human reviewed.",
-  ].join("\n");
+  ];
   return { summary, human };
 }
 
@@ -544,8 +543,8 @@ annotation(program.command("annotate"))
       const partial = done.report!.failures.length;
       const { summary, human } = await datasetSummary(done, output, o, started,
         { discovered_objects: done.config?.objects ?? [] });
-      print(summary, human + (partial ? `
-${partial} inputs failed; see report.json.` : ""));
+      if (partial) human.push(`${partial} inputs failed; see report.json.`);
+      print(summary, human);
       if (partial) process.exitCode = 1;
       return;
     }
@@ -601,8 +600,8 @@ ${partial} inputs failed; see report.json.` : ""));
     const partial = done.report!.failures.length;
     const { summary, human } = await datasetSummary(done, output, o, started,
       discovered ? { discovered_objects: discovered.map((c) => c.name) } : {});
-    print(summary, human + (partial ? `
-${partial} inputs failed; see report.json.` : ""));
+    if (partial) human.push(`${partial} inputs failed; see report.json.`);
+    print(summary, human);
     if (partial) process.exitCode = 1;
   });
 
@@ -662,7 +661,8 @@ program.command("doctor").action(async () => {
 });
 program.command("jobs").action(async () => {
   const data = await json<{ jobs: Job[] }>("/v1/jobs");
-  print(data, data.jobs.map((j) => `${j.id}  ${j.state}  ${dollars(j.used_micro ?? j.reserved_micro)}`).join("\n") || "No jobs.");
+  const lines = data.jobs.map((j) => `${j.id}  ${j.state}  ${dollars(j.used_micro ?? j.reserved_micro)}`);
+  print(data, lines.length ? lines : "No jobs.");
 });
 program.command("status").argument("<job>", "job id, listed by spyglass jobs").action(async (id) => {
   const job = await json<Job>(`/v1/jobs/${encodeURIComponent(id)}`);
@@ -682,7 +682,7 @@ describe(program);
 
 const wantsJson = () => !process.argv.includes("--no-json") && (process.argv.includes("--json") || !process.stdout.isTTY);
 for (const command of [program, ...program.commands]) {
-  command.configureOutput({ outputError: (str, write) => { if (!wantsJson()) write(safe(str)); } });
+  command.configureOutput({ outputError: (str, write) => { if (!wantsJson()) write(terminalLines([str.replace(/\n$/, "")])); } });
 }
 // A bare `spyglass` welcomes a person with a short start screen; everyone else still gets the usage error.
 const greeting = process.argv.length === 2 ? startScreen() : "";
@@ -692,8 +692,8 @@ if (greeting) {
   if (error.code?.startsWith?.("commander.")) {
     if (error.exitCode === 0) process.exit(0);
     if (wantsJson()) {
-      const message = String(error.message).replace(/^error:\s*/, "").trim();
-      process.stdout.write(safe(JSON.stringify({ error: { code: "usage", message, hint: "Run spyglass --help for usage." } })) + "\n");
+      const message = String(error.message).replace(/^error: /, "");
+      process.stdout.write(jsonLine({ error: { code: "usage", message, hint: "Run spyglass --help for usage." } }));
     }
     process.exit(2);
   }
@@ -701,7 +701,12 @@ if (greeting) {
   const hint = error instanceof BaseCliError ? error.hint ?? HINTS[error.code]?.hint : undefined;
   const next = error instanceof BaseCliError ? error.next : undefined;
   const detail = { error: { code: error.code ?? "error", message: error.message, hint, next }, job: error.job };
-  if (jsonMode()) process.stdout.write(safe(JSON.stringify(detail)) + "\n");
-  else note(`error: ${error.message}${hint ? "\n" + hint : ""}${next ? "\nNext: " + next : ""}`);
+  if (jsonMode()) process.stdout.write(jsonLine(detail));
+  else {
+    const lines = [`error: ${error.message}`];
+    if (hint) lines.push(hint);
+    if (next) lines.push(`Next: ${next}`);
+    process.stderr.write(terminalLines(lines));
+  }
   process.exit(exit);
 });
