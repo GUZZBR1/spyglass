@@ -114,13 +114,13 @@ def run_job(job, predict):
         config["frames"], config["interval"], config["dedup"], on_progress=on_progress))
 
 
-def run_discover_job(job, caption, extract, caption_batch=None):
+def run_discover_job(job, caption, extract, caption_batch=None, batch_size=8):
     from .discover import discover
 
     config = job["config"]
     _execute(job, lambda inputs, output, on_progress: discover(
         inputs, output, caption, extract, config.get("frames", 20),
-        on_progress=on_progress, caption_batch=caption_batch))
+        on_progress=on_progress, caption_batch=caption_batch, batch_size=batch_size))
 
 
 def main():

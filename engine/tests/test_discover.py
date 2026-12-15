@@ -405,3 +405,72 @@ def test_discover_job_batched_caption_path(tmp_path):
     assert [c["name"] for c in report["concepts"]] == ["cat", "dog"]
     assert report["timings"]["caption_per_frame"] == [3.3, 0, 3.3]
     assert report["frames"][1] == "frames/frame_001.jpg"
+
+
+def test_failed_batch_releases_traceback_before_retry():
+    import weakref
+
+    discoverer = _fake_discoverer()
+    refs, alive_on_retry = [], []
+
+    class Buffer:
+        pass
+
+    def generate(images):
+        if len(images) > 1:
+            buffer = Buffer()
+            refs.append(weakref.ref(buffer))
+            raise RuntimeError("oom")
+        alive_on_retry.append(refs[0]() is not None)
+        return [{"phrases": ["ok"], "seconds": 0}]
+
+    discoverer._generate = generate
+    assert len(discoverer.caption_batch([object(), object()])) == 2
+    assert alive_on_retry == [False, False]
+
+
+def test_discovery_streams_batches_and_progress(tmp_path):
+    from PIL import Image
+
+    from spyglass_engine.discover import discover
+
+    inputs = tmp_path / "in"
+    inputs.mkdir()
+    for index in range(10):
+        Image.new("RGB", (1100, 50), "red").save(inputs / f"{index:02}.jpg")
+    events, batches = [], []
+
+    def batch(images):
+        batches.append(len(images))
+        assert all(max(image.size) <= 1024 for image in images)
+        if len(batches) == 2:
+            assert ("discovering", 4, 10, 0) in events
+        return [{"phrases": [], "seconds": 1} for _ in images]
+
+    report = discover(inputs, tmp_path / "out", caption=lambda _: [], extract=lambda _: [],
+                      caption_batch=batch, batch_size=4,
+                      on_progress=lambda *event: events.append(event))
+    assert batches == [4, 4, 2]
+    assert report["sampled_frames"] == 10
+    assert [e[1] for e in events if e[0] == "discovering"] == list(range(11))
+
+
+def test_sequential_progress_precedes_next_caption(tmp_path):
+    from PIL import Image
+
+    from spyglass_engine.discover import discover
+
+    inputs = tmp_path / "in"
+    inputs.mkdir()
+    for name in ("a.jpg", "b.jpg"):
+        Image.new("RGB", (32, 32)).save(inputs / name)
+    events, calls = [], []
+
+    def caption(image):
+        calls.append(image.size)
+        if len(calls) == 2:
+            assert ("discovering", 1, 2, 0) in events
+        return []
+
+    discover(inputs, tmp_path / "out", caption=caption, extract=lambda _: [],
+             on_progress=lambda *event: events.append(event))

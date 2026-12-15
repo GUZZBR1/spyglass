@@ -56,6 +56,7 @@ class Discover:
             # (SPYGLASS_CAPTION_BATCH=1); default is the legacy path.
             caption_batch=(self.discoverer.caption_batch
                            if self.discoverer.batch_size > 1 else None),
+            batch_size=self.discoverer.batch_size,
         )
 
     @modal.method()
