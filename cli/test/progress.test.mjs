@@ -306,6 +306,9 @@ test("a mistake on this machine is reported at once, never retried as a lost con
       assert.equal(JSON.parse(out).error.code, "bad_api_url");
       assert.doesNotMatch(stderr, /job\.reconnecting/);
       assert.ok(Date.now() - started < 10_000);
+      const doctor = spawn(process.execPath, [CLI, "--api", api, "doctor"], { env: { HOME: home, XDG_CONFIG_HOME: home } });
+      doctor.stdout.resume();
+      assert.equal(await new Promise((resolve) => doctor.on("close", resolve)), 2, "doctor keeps the usage status");
     }
   } finally {
     await remove();

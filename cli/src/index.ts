@@ -729,7 +729,7 @@ program.command("doctor").action(async () => {
     if (dnsFailure)
       checks.problem += ` Local DNS lookup also failed (${dnsFailure.code} for ${dnsFailure.hostname}); check DNS/VPN/proxy on this machine.`;
     print(checks, `spyglass ${checks.version}: ${checks.problem}`);
-    process.exitCode = error instanceof CliError && ["no_api", "insecure_api"].includes(error.code) ? error.exit : 1;
+    process.exitCode = error instanceof CliError && ["no_api", "bad_api_url", "insecure_api"].includes(error.code) ? error.exit : 1;
     return;
   }
   try {
