@@ -59,6 +59,10 @@ test("CLI release plans follow package changes and recover a partial publish", a
     "cli/README.md": "another example",
   });
   assert.equal((await planRelease(body, metadata, missingRelease)).version, "0.4.3");
+  const prose = commit("docs(cli): illustrate a trailer\n\nExample: the following line is a sample\nBREAKING-CHANGE: example\n\nCo-authored-by: Ana <ana@example.com>", {
+    "cli/README.md": "prose example",
+  });
+  assert.equal((await planRelease(prose, metadata, missingRelease)).version, "0.4.3");
   const lockfile = commit("chore(deps): update CLI dependency", { "cli/package-lock.json": "{}" });
   assert.equal((await planRelease(lockfile, metadata, missingRelease)).version, "0.4.3");
 
