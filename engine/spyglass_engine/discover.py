@@ -120,7 +120,7 @@ class SpanExtractor:
 MAX_SAMPLED_FRAMES = 20
 
 
-def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES):
+def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES, on_progress=None):
     """Sample frames, caption each, aggregate concepts. Returns the report.
 
     caption(image) -> phrases; extract(phrases) -> spans with category.
@@ -132,6 +132,8 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES):
     failure, not a sampled frame. A frame that reaches captioning and
     fails there is charged — the work was attempted. If no frame reaches
     captioning the job fails and nothing is charged.
+
+    on_progress(stage, processed, total, failed) observes the loop, as in annotate.
     """
     import json
     from pathlib import Path
@@ -144,6 +146,8 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES):
     max_frames = max(1, min(MAX_SAMPLED_FRAMES, int(max_frames)))
     output = Path(output)
     (output / "frames").mkdir(parents=True, exist_ok=True)
+    notify = on_progress or (lambda *_: None)
+    notify("extracting", 0, None, 0)
     selected, failures, _duplicates, workdir = frames.select([inputs], max_frames)
     per_frame_spans = []
     frame_names = []
@@ -152,6 +156,8 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES):
     with workdir:
         if not selected:
             raise frames.InputError(f"no usable input: {failures}")
+        total, frames_failed = len(selected), 0
+        notify("discovering", 0, total, 0)
         for index, (path, source, _source_index, timestamp) in enumerate(selected):
             name = f"frames/frame_{index:03d}.jpg"
             try:
@@ -164,6 +170,8 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES):
                                  "error": f"{type(error).__name__}: {error}"})
                 per_frame_spans.append([])
                 frame_names.append(None)
+                frames_failed += 1
+                notify("discovering", index + 1, total, frames_failed)
                 continue
             sampled += 1
             try:
@@ -178,6 +186,8 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES):
                                  "error": f"{type(error).__name__}: {error}"})
                 per_frame_spans.append([])
                 frame_names.append(name if (output / name).exists() else None)
+                frames_failed += 1
+            notify("discovering", index + 1, total, frames_failed)
     if not sampled:
         raise frames.InputError(f"no frame could be decoded: {failures}")
     if caption_failed >= sampled:
@@ -185,6 +195,7 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES):
         # that is our failure, not an empty scene. Fail the job so it
         # settles at $0 instead of keeping the discovery fee.
         raise frames.InputError(f"captioning failed on every frame: {failures}")
+    notify("exporting", total, total, frames_failed)
     concepts = []
     for concept in aggregate_span_discoveries(per_frame_spans):
         concepts.append({

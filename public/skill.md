@@ -91,6 +91,25 @@ recover it with `spyglass jobs --json`; never start a second job for the same wo
 Results are kept 24 hours after the job ends, so download soon; after that, a repeat starts a
 new job that is charged again. `spyglass status <job> --json` inspects without spending.
 
+### Watching a job run
+
+`annotate` takes minutes, and many agent shells show nothing until a command ends. If yours can run
+a command in the background and read its output, run `annotate` there with `--progress json` and
+read the new lines from time to time. Otherwise let it finish. To look at a job from another shell,
+`spyglass status <job> --json` costs nothing.
+
+`job.progress` lines carry `stage`, `frames_processed`, `frames_total`, `frames_failed` and
+`progress` (0 to 1, or null while the total is unknown). `frames_processed` includes failed frames;
+`frames_labeled` does not. Tell the user when the stage changes or progress moves by a quarter or
+more, never for every line, and never invent a percentage or a time left. For example:
+
+`spyglass — Labeling frames ■■■■■■□□□□ 30/50 · 60%`
+
+Stopping or killing the command does not cancel the job: resume it with the same command, or stop
+it for good with `spyglass cancel <job>`.
+
+A `job.reconnecting` line means the connection dropped, not that the job failed: do not start another.
+
 ## 5. Report what was decided
 
 Read `report.json` in the output and summarize honestly: images produced, detections per class,

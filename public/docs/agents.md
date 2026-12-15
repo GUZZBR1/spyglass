@@ -35,6 +35,10 @@ Read https://spyglass-roan.vercel.app/llms.txt, then read the Quickstart and the
 Read https://spyglass-roan.vercel.app/docs/cli-reference.md. Estimate the cost of labeling ./clips with the objects "person" and "bicycle". Do not run annotate.
 ```
 
+## Following a job
+
+With `--progress json`, or whenever stdout is not a terminal, progress is one JSON object per line on stderr, with real frame counts in `job.progress` events. Many agent shells show a command's output only after it ends. To report progress while it runs, run the command in the background if the agent can, or check `spyglass status <job> --json` from another command. Neither one costs anything. See the [CLI reference](/docs/cli-reference).
+
 ## What the documentation promises to agents
 
 - Every command, option and exit code is listed in the [CLI reference](/docs/cli-reference).

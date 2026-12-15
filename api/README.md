@@ -13,6 +13,9 @@ printf 'ADMIN_SECRET=%s\nRUNNER_SECRET=%s\nRUNNER_URL=http://127.0.0.1:8788/\n' 
 npm run dev -- --local --port 8787   # first creates or upgrades the local database; --local keeps the AI binding offline
 ```
 
+The runner calls back on `/internal/jobs/{id}/inputs|outputs|progress|done`, authorized by a per-job secret.
+`progress` takes `{stage, frames_processed, frames_total, frames_failed}`; the job then carries a `progress` field.
+
 The `.dev.vars` file is local-only and ignored by Git. To run the integration tests instead of starting the dev
 server manually:
 

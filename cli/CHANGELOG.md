@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.0
+
+- **Progress.** Commands that wait now show how far the job is: a Tetris bar at a terminal, one
+  line or plain text where that cannot be drawn, and `job.progress` events in JSON Lines. The bar
+  follows the frame counts the server reports, never a guess. New flag `--progress
+  auto|full|compact|plain|json|none` (or `SPYGLASS_PROGRESS`).
+- Human progress lines on stderr changed: they are now prefixed `[spyglass]`. The JSON events of
+  0.4 are unchanged.
+- A network or server error while waiting is retried on the same job, up to five times, instead of
+  ending the command at once.
+- Ctrl+C says that the job was not cancelled and how to resume or cancel it.
+- `spyglass status` shows the stage and frame count of a running job.
+
 ## 0.4.0
 
 Pricing moved from credits to dollars. `--max-cost <usd>` replaces `--max-credits`,

@@ -124,6 +124,38 @@ test("runner flow charges once for delivered images and deletes inputs", async (
   assert.equal((await cancel(token, job.id)).status, 409);
 });
 
+test("the runner reports progress: per-job secret, never backwards, visible to the owner", async () => {
+  const { token } = await account("progress", 5);
+  const { data: job } = await create(token, "p");
+  await upload(token, job.id);
+  await start(token, job.id);
+  const { secret } = lastJob;
+  const report = (json, key = secret) => call(`/internal/jobs/${job.id}/progress`, { method: "POST", token: key, json });
+  const read = async () => (await call(`/v1/jobs/${job.id}`, { token })).data;
+  const at = (frames_processed, frames_failed = 0, stage = "labeling") => ({ stage, frames_processed, frames_total: 4, frames_failed });
+  assert.equal("progress" in (await read()), false);
+  // Knowing the job id is not enough: not a stranger, not the owner, not another job's runner.
+  assert.equal((await report(at(1), "wrong")).status, 401);
+  assert.equal((await report(at(1), "")).status, 401);
+  assert.equal((await report(at(1), token)).status, 401);
+  const { data: other } = await create(token, "q");
+  await upload(token, other.id);
+  await start(token, other.id);
+  assert.equal((await report(at(1), lastJob.secret)).status, 401);
+  assert.equal(JSON.stringify(await read()).includes(secret), false, "the owner never sees the runner's secret");
+  await call(`/internal/jobs/${job.id}/inputs/a.jpg`, { token: secret });
+  assert.equal((await report(at(3, 1))).status, 200);
+  assert.deepEqual((await read()).progress, { stage: "labeling", frames_total: 4, frames_processed: 3, frames_labeled: 2, frames_failed: 1 });
+  for (const bad of [at(5), at(1, 2), { ...at(1), stage: "dancing" }, { ...at(1), frames_processed: 1.5 }])
+    assert.equal((await report(bad)).status, 400);
+  assert.equal((await report(at(2))).status, 200);
+  assert.equal((await read()).progress.frames_processed, 3, "an older report is ignored");
+  const done = await call(`/internal/jobs/${job.id}/done`, { method: "POST", token: secret, json: { report: { images: 3 }, progress: at(4, 1, "exporting") } });
+  assert.equal(done.status, 200);
+  assert.equal((await read()).progress.frames_processed, 4);
+  assert.equal((await report(at(4))).status, 409);
+});
+
 test("failures and cancellations deliver nothing and cost nothing", async () => {
   const { token } = await account("cancel", 5);
   const first = (await create(token, "1")).data;
@@ -749,4 +781,22 @@ test("empty discovery is free and consumes the daily quota", async () => {
   await call(`/internal/jobs/${discover.id}/done`, { method: "POST", token: lastJob.secret,
     json: { report: { kind: "discover", sampled_frames: 1, images: 1, concepts: [], failures: [] } } });
   assert.equal(await balanceMicro(token), before, "no result, no charge");
+});
+
+test("a progress write that fails never stops a job from completing", async () => {
+  const { token } = await account("progress-broken", 5);
+  const { data: job } = await create(token, "p");
+  await upload(token, job.id);
+  await start(token, job.id);
+  const { secret } = lastJob;
+  await call(`/internal/jobs/${job.id}/inputs/a.jpg`, { token: secret });
+  sql(`CREATE TRIGGER break_progress BEFORE UPDATE OF progress ON jobs WHEN NEW.id = '${job.id}' BEGIN SELECT RAISE(ABORT, 'broken'); END`);
+  try {
+    const progress = { stage: "exporting", frames_processed: 1, frames_total: 1, frames_failed: 0 };
+    const done = await call(`/internal/jobs/${job.id}/done`, { method: "POST", token: secret, json: { report: { images: 1 }, progress } });
+    assert.equal(done.status, 200);
+    assert.equal((await call(`/v1/jobs/${job.id}`, { token })).data.state, "completed");
+  } finally {
+    sql("DROP TRIGGER break_progress");
+  }
 });

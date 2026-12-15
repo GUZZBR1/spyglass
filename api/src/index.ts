@@ -47,7 +47,7 @@ const QUEUE_LIMIT = 4 * 3600; // jobs run one at a time, so waiting can be long
 
 type FileSpec = { name: string; size: number };
 type Config = { kind: "annotate" | "discover"; objects: string[]; format: string; frames: number; dedup: number | null; interval: number | null; included?: boolean; images?: number; included_discovery_job?: string; discovery_refund_micro?: number };
-type Job = { id: string; user_id: string; state: string; config: string; files: string; reserved: number; used: number | null; unit: string; error: string | null; report: string | null; callback_hash: string | null; created_at: number; updated_at: number; purged_at: number | null };
+type Job = { id: string; user_id: string; state: string; config: string; files: string; reserved: number; used: number | null; unit: string; error: string | null; report: string | null; progress: string | null; callback_hash: string | null; created_at: number; updated_at: number; purged_at: number | null };
 
 class Fail extends Error {
   constructor(public status: number, public code: string, message: string) { super(message); }
@@ -207,6 +207,29 @@ async function finish(env: Env, job: Job, state: "completed" | "failed" | "cance
   return results[cancelCapture.length].meta.changes > 0;
 }
 
+// Stages a runner reports, in the order a job goes through them.
+const STAGES = ["extracting", "labeling", "discovering", "exporting"];
+type Progress = { stage: string; frames_total: number | null; frames_processed: number; frames_labeled: number; frames_failed: number };
+
+/** A runner's progress report, or null when the numbers do not add up. */
+function parseProgress(value: unknown): Progress | null {
+  const { stage, frames_total, frames_processed, frames_failed } = (value ?? {}) as Record<string, unknown>;
+  const count = (n: unknown): n is number => Number.isInteger(n) && (n as number) >= 0 && (n as number) <= 1_000_000;
+  if (typeof stage !== "string" || !STAGES.includes(stage) || !count(frames_processed) || !count(frames_failed)) return null;
+  if (frames_total !== null && !count(frames_total)) return null;
+  if (frames_failed > frames_processed || frames_processed > (frames_total ?? 0)) return null;
+  return { stage, frames_total, frames_processed, frames_labeled: frames_processed - frames_failed, frames_failed };
+}
+
+/** Keeps the newest report: a late or repeated one never moves a job backwards. It leaves
+ *  updated_at alone, so reporting does not change when a job counts as stuck. */
+async function saveProgress(env: Env, job: Job, next: Progress) {
+  const last = job.progress ? (JSON.parse(job.progress) as Progress) : null;
+  if (job.progress === JSON.stringify(next)) return;
+  if (last && (STAGES.indexOf(next.stage) < STAGES.indexOf(last.stage) || next.frames_processed < last.frames_processed)) return;
+  await env.DB.prepare("UPDATE jobs SET progress = ? WHERE id = ? AND state IN ('queued','processing')").bind(JSON.stringify(next), job.id).run();
+}
+
 const view = (job: Job) => ({
   id: job.id, state: job.state, unit: job.unit,
   // Historical credit amounts are never dressed up as dollars.
@@ -216,6 +239,7 @@ const view = (job: Job) => ({
     : { reserved: job.reserved, used: job.used }),
   error: job.error,
   config: JSON.parse(job.config), report: job.report ? JSON.parse(job.report) : null,
+  ...(job.progress ? { progress: JSON.parse(job.progress) as Progress } : {}),
   created_at: job.created_at, updated_at: job.updated_at,
 });
 
@@ -536,7 +560,7 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
   }
 
   // Runner callbacks, authorized by a per-job secret.
-  if ((match = path.match(/^\/internal\/jobs\/(job_\w+)\/(inputs|outputs|done)(?:\/(.+))?$/))) {
+  if ((match = path.match(/^\/internal\/jobs\/(job_\w+)\/(inputs|outputs|done|progress)(?:\/(.+))?$/))) {
     const [, jobId, kind, rest] = match;
     const job = await env.DB.prepare("SELECT * FROM jobs WHERE id = ?").bind(jobId).first<Job>();
     if (!job || job.callback_hash !== (await sha(bearer(request)))) throw new Fail(401, "not_authenticated", "Bad job secret.");
@@ -555,8 +579,17 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
       await env.DB.prepare("UPDATE jobs SET updated_at = ? WHERE id = ?").bind(now(), jobId).run();
       return Response.json({ ok: true });
     }
+    if (kind === "progress" && method === "POST") {
+      const next = parseProgress(await body(request));
+      if (!next) throw new Fail(400, "bad_progress", "Progress counts are invalid.");
+      await saveProgress(env, job, next);
+      return Response.json({ ok: true });
+    }
     if (kind === "done" && method === "POST") {
-      const result = await body<{ report?: { images: number; sampled_frames?: number; produced?: { video_frames?: number; images?: number }; kind?: string; concepts?: Array<Record<string, unknown>> }; error?: string }>(request);
+      const result = await body<{ report?: { images: number; sampled_frames?: number; produced?: { video_frames?: number; images?: number }; kind?: string; concepts?: Array<Record<string, unknown>> }; error?: string; progress?: unknown }>(request);
+      const last = parseProgress(result.progress);
+      // Cosmetic: the results are already uploaded, and the runner does not send `done` twice.
+      if (last) await saveProgress(env, job, last).catch((error) => console.error("Could not save final progress:", job.id, String(error)));
       if (result.report) {
         const config = JSON.parse(job.config) as Config;
         if ((result.report.kind ?? config.kind) === "discover") {
@@ -866,7 +899,7 @@ export default {
       .bind(now() - RETENTION).all<{ id: string }>();
     for (const job of old.results) {
       await purge(env, `${job.id}/`);
-      await env.DB.prepare("UPDATE jobs SET config = '{}', files = '[]', report = NULL, callback_hash = NULL, purged_at = ? WHERE id = ? AND state IN ('completed','failed','cancelled') AND purged_at IS NULL AND updated_at < ?")
+      await env.DB.prepare("UPDATE jobs SET config = '{}', files = '[]', report = NULL, progress = NULL, callback_hash = NULL, purged_at = ? WHERE id = ? AND state IN ('completed','failed','cancelled') AND purged_at IS NULL AND updated_at < ?")
         .bind(now(), job.id, now() - RETENTION).run();
     }
     // A tombstone is deleted once it has outlived another retention window

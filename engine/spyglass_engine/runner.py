@@ -17,10 +17,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 
-def _call(job, method, path, data=None, headers=None):
+def _call(job, method, path, data=None, headers=None, timeout=300):
     request = urllib.request.Request(f"{job['api']}/internal/jobs/{job['id']}/{path}", data=data, method=method,
                                      headers={"Authorization": f"Bearer {job['secret']}", "User-Agent": "spyglass-runner", **(headers or {})})
-    return urllib.request.urlopen(request, timeout=300)
+    return urllib.request.urlopen(request, timeout=timeout)
 
 
 def _upload(job, output, path):
@@ -37,24 +37,65 @@ def _upload(job, output, path):
         time.sleep(2 ** attempt)
 
 
+class _Progress:
+    """Tells the API how far the job is, from its own thread.
+
+    Only the newest value is sent, at most once per `interval`. Inference never waits for
+    it and no failure here reaches the job: an API without the route simply answers 404.
+    """
+
+    def __init__(self, job, interval=2.0):
+        self.job, self.interval, self.latest = job, interval, None
+        self.changed, self.stopped = threading.Event(), threading.Event()
+        threading.Thread(target=self._send, name="spyglass-progress", daemon=True).start()
+
+    def __call__(self, stage, processed, total, failed):
+        self.latest = {"stage": stage, "frames_processed": processed, "frames_total": total, "frames_failed": failed}
+        self.changed.set()
+
+    def _send(self):
+        while True:
+            self.changed.wait()
+            self.changed.clear()
+            if self.stopped.is_set():
+                return
+            try:
+                _call(self.job, "POST", "progress", json.dumps(self.latest).encode(),
+                      {"Content-Type": "application/json"}, timeout=5).close()
+            except Exception:
+                pass
+            if self.stopped.wait(self.interval):
+                return
+
+    def close(self):
+        """Stops sending and returns the last value, which travels with `done`."""
+        self.stopped.set()
+        self.changed.set()
+        return self.latest
+
+
 def _execute(job, produce):
-    """Download inputs, let produce(inputs, output) build outputs + report, upload, report back."""
+    """Download inputs, let produce(inputs, output, on_progress) build outputs + report, upload, report back."""
     with tempfile.TemporaryDirectory(prefix="spyglass-job-") as tmp:
         inputs, output = Path(tmp) / "in", Path(tmp) / "out"
         inputs.mkdir()
+        progress = _Progress(job)
         try:
             for name in job["files"]:
                 if Path(name).name != name:
                     raise ValueError("unsafe file name")
                 with _call(job, "GET", f"inputs/{urllib.parse.quote(name)}") as response, open(inputs / name, "wb") as file:
                     shutil.copyfileobj(response, file)
-            report = produce(inputs, output)
+            report = produce(inputs, output, progress)
             with ThreadPoolExecutor(8) as pool:  # thousands of small files; one at a time takes minutes
                 list(pool.map(lambda path: _upload(job, output, path), sorted(p for p in output.rglob("*") if p.is_file())))
             result = {"report": report}
         except Exception as error:
             print(f"job {job['id']} failed: {type(error).__name__}: {error}")
             result = {"error": f"{type(error).__name__}: processing failed"}
+        last = progress.close()
+        if last:
+            result["progress"] = last
         try:
             _call(job, "POST", "done", json.dumps(result).encode(), {"Content-Type": "application/json"}).close()
         except urllib.error.HTTPError as error:
@@ -68,17 +109,17 @@ def run_job(job, predict):
     from .pipeline import annotate
 
     config = job["config"]
-    _execute(job, lambda inputs, output: annotate(
+    _execute(job, lambda inputs, output, on_progress: annotate(
         [inputs], config["objects"], output, predict, config["format"],
-        config["frames"], config["interval"], config["dedup"]))
+        config["frames"], config["interval"], config["dedup"], on_progress=on_progress))
 
 
 def run_discover_job(job, caption, extract):
     from .discover import discover
 
     config = job["config"]
-    _execute(job, lambda inputs, output: discover(
-        inputs, output, caption, extract, config.get("frames", 20)))
+    _execute(job, lambda inputs, output, on_progress: discover(
+        inputs, output, caption, extract, config.get("frames", 20), on_progress=on_progress))
 
 
 def main():

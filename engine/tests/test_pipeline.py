@@ -723,3 +723,16 @@ def test_yolo_seg_image_with_no_usable_polygon_is_empty_everywhere(images, tmp_p
     assert all(path.read_text() == "" for path in (out / "labels").iterdir())
     assert report["images_without_detections"] == [entry["image"] for entry in entries]
     assert report["objects"] == 0 and report["classes_without_annotations"] == ["screw"]
+
+
+def test_progress_counts_every_frame_and_separates_failures(images, tmp_path):
+    def second_fails(image, concepts):
+        second_fails.calls += 1
+        if second_fails.calls == 2:
+            raise RuntimeError("boom")
+        return fake(image, concepts)
+    second_fails.calls = 0
+    seen = []
+    annotate([images], ["cat"], tmp_path / "out", second_fails, on_progress=lambda *a: seen.append(a))
+    assert seen == [("extracting", 0, None, 0), ("labeling", 0, 2, 0), ("labeling", 1, 2, 0),
+                    ("labeling", 2, 2, 1), ("exporting", 2, 2, 1)]

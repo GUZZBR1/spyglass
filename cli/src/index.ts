@@ -16,6 +16,9 @@ import { Command, InvalidArgumentError, Option } from "commander";
 import { banner, startScreen } from "./banner/index.js";
 import { CliError as BaseCliError } from "./errors.js";
 import { describe, DESCRIPTION, JOIN } from "./help.js";
+import { createProgress, type Progress } from "./progress/engine.js";
+import type { JobSnapshot } from "./progress/model.js";
+import { MODES, selectMode, type Requested } from "./progress/select.js";
 import { fetchPublic } from "./remote.js";
 import { jsonLine, terminalLines } from "./safe.js";
 
@@ -59,15 +62,46 @@ const save = async (api: string, token: string) => {
 const apiUrl = async () => {
   const api = program.opts().api ?? process.env.SPYGLASS_API ?? (await saved()).api;
   if (!api) throw new CliError("No API address. Pass --api <url> or set SPYGLASS_API.", 2, "no_api");
-  const url = new URL(api);
+  let url: URL | undefined;
+  try { url = new URL(api); } catch { /* reported below */ }
+  if (!url || !["https:", "http:"].includes(url.protocol)) throw new CliError(`Invalid API address: ${api}. Use a full URL, such as https://host.`, 2, "bad_api_url");
   if (url.protocol !== "https:" && !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)) throw new CliError("The API must use https.", 2, "insecure_api");
   return url.origin;
 };
 const jsonMode = () => program.opts().json ?? !process.stdout.isTTY;
-/** Progress: human text on a TTY, one JSON object per line on stderr otherwise. */
-const progress = (event: string, data: Record<string, unknown>, ...lines: string[]) =>
-  process.stderr.write(jsonMode() ? jsonLine({ event, ...data }) : terminalLines(lines));
+const note = (message: string) => process.stderr.write(terminalLines([message]));
+let drawing: Progress | undefined;
+/** The job this command is waiting on, so an interrupt can say what happens to it. */
+let waiting: string | undefined;
+/** Ctrl+C stops this command only: nothing is cancelled. The terminal is given back and the
+ *  process still dies of the signal, so its exit status does not change. */
+const interrupt = (signal: NodeJS.Signals) => {
+  drawing?.release();
+  if (waiting) progress("interrupted", { job: waiting, cancelled: false }, `Stopped waiting. Job ${waiting} was not cancelled.`,
+    `Run the same command again to resume it, or check it: spyglass status ${waiting}`,
+    `To stop it, at no charge: spyglass cancel ${waiting}`);
+  process.kill(process.pid, signal);
+};
+/** Created on first use, when the flags are parsed. */
+const requested = (): Requested => {
+  const wanted = program.opts().progress ?? process.env.SPYGLASS_PROGRESS;
+  return MODES.includes(wanted) ? wanted : "auto";
+};
+const ui = () => drawing ?? startDrawing();
+const startDrawing = () => {
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.once(signal, interrupt);
+  return drawing = createProgress(selectMode({
+  requested: requested(),
+  json: jsonMode(), env: process.env, platform: process.platform,
+  terminal: { isTTY: Boolean(process.stderr.isTTY), columns: process.stderr.columns || 80, rows: process.stderr.rows || 24,
+    colorDepth: process.stderr.getColorDepth?.() ?? 1 },
+}), process.stderr, process.env, jsonMode());
+};
+/** Progress goes to stderr, drawn or as JSON Lines, depending on who is reading. */
+const progress = (event: string, data: Record<string, unknown>, ...lines: string[]) => ui().event(event, data, lines);
 const print = (value: unknown, text: string | string[]): void => {
+  waiting = undefined;
+  drawing?.close(true);
   process.stdout.write(jsonMode() ? jsonLine(value) : terminalLines(typeof text === "string" ? [text] : text));
 };
 
@@ -116,11 +150,14 @@ async function request(path: string, init: RequestInit & { duplex?: "half" } = {
   }
   return response;
 }
-const json = async <T>(path: string, data?: unknown, headers: Record<string, string> = {}, anonymous = false) =>
-  (await request(path, data === undefined ? { headers } : { method: "POST", body: JSON.stringify(data), headers: { "content-type": "application/json", ...headers } }, anonymous)).json() as Promise<T>;
+const json = async <T>(path: string, data?: unknown, headers: Record<string, string> = {}, anonymous = false) => {
+  const response = await request(path, data === undefined ? { headers } : { method: "POST", body: JSON.stringify(data), headers: { "content-type": "application/json", ...headers } }, anonymous);
+  // A reply cut off or garbled on the way is a connection problem, not a local one.
+  return await (response.json() as Promise<T>).catch(async (error) => { throw networkError(await apiUrl(), error); });
+};
 
 type Concept = { name: string; categories: Record<string, number>; frames_seen: number; example_phrases: string[]; verified: boolean | null };
-type Job = { id: string; state: string; reserved_micro: number; used_micro: number | null;
+type Job = { progress?: JobSnapshot["progress"]; id: string; state: string; reserved_micro: number; used_micro: number | null;
   reserved_usd: number; used_usd: number | null; error: string | null;
   config?: { objects?: string[]; frames?: number } & Record<string, unknown>;
   report: { images: number; objects: number; failures: unknown[]; kind?: string; sampled_frames?: number; caption_failed?: number; near_duplicates_removed?: number; preview?: string | null; concepts?: Concept[]; classes_without_annotations?: string[]; images_without_detections?: string[] } | null };
@@ -284,11 +321,28 @@ async function download(jobId: string, output: string) {
   }
 }
 
+/** A dropped connection or a server error says nothing about the job: ask again. Only reads
+ *  are repeated, so this never starts or charges anything. */
+/** Worth asking again: the network or the server failed. Anything else would fail the same way. */
+const passing = (error: unknown) => error instanceof CliError && (["network", "internal"].includes(error.code) || /^http_5/.test(error.code));
+
 async function follow(jobId: string, minutes = 90) {
-  let last = "";
-  for (const end = Date.now() + minutes * 60_000; Date.now() < end; await new Promise((r) => setTimeout(r, 2000))) {
-    const job = await json<Job>(`/v1/jobs/${jobId}`);
+  waiting = jobId;
+  let last = "", failures = 0;
+  const pause = (seconds: number) => new Promise((r) => setTimeout(r, seconds * 1000));
+  for (const end = Date.now() + minutes * 60_000; Date.now() < end; await pause(2)) {
+    let job: Job;
+    try {
+      job = await json<Job>(`/v1/jobs/${jobId}`);
+      failures = 0;
+    } catch (error) {
+      if (!passing(error) || ++failures > 5) throw error;
+      progress("job.reconnecting", { job_id: jobId, attempt: failures }, "connection lost, retrying");
+      await pause(Math.min(30, 2 ** failures) - 2);
+      continue;
+    }
     if (job.state !== last) progress("job_state", { job: jobId, state: (last = job.state) }, `${jobId}: ${last}`);
+    ui().job(job);
     if (job.state === "completed") return job;
     if (job.state === "failed" || job.state === "cancelled") throw new CliError(job.error ?? `Job ${job.state}.`, 1, `job_${job.state}`, jobId);
   }
@@ -296,7 +350,9 @@ async function follow(jobId: string, minutes = 90) {
 }
 
 program.name("spyglass").description(DESCRIPTION)
-  .version(PACKAGE_VERSION).option("--api <url>", "advanced: API address (or SPYGLASS_API)").option("--json", "machine-readable output (for scripts and agents)").option("--no-json", "human-readable output even when piped").exitOverride();
+  .version(PACKAGE_VERSION).option("--api <url>", "advanced: API address (or SPYGLASS_API)").option("--json", "machine-readable output (for scripts and agents)").option("--no-json", "human-readable output even when piped")
+  .addOption(new Option("--progress <mode>", "how progress is shown on stderr (or SPYGLASS_PROGRESS)").choices(MODES).default(undefined, "auto"))
+  .exitOverride();
 
 program.addHelpText("before", banner);
 
@@ -384,6 +440,7 @@ async function submit(config: object, files: Awaited<ReturnType<typeof collect>>
     progress("results_expired", { job: job.id }, `${job.id}: its results were deleted; starting a new job, which costs again`);
   }
   if (job.state === "failed" || job.state === "cancelled") throw new CliError(job.error ?? `Job ${job.state}.`, 1, `job_${job.state}`, job.id);
+  waiting = job.id;
   progress("job_reserved", { job: job.id, max_cost_micro: job.reserved_micro, max_cost_usd: job.reserved_usd }, `job ${job.id}: up to ${dollarsCeil(job.reserved_micro)} reserved`);
   if (job.state === "uploading") {
     for (const [i, file] of files.entries()) {
@@ -455,6 +512,7 @@ async function authorize(maxCostUsd: number | undefined, estimateMicro: () => Pr
   if (maxCostUsd !== undefined) return maxCostUsd; // money() already parses to microdollars
   requireCapWhenNonInteractive(maxCostUsd);
   const { total, balance } = await estimateMicro();
+  drawing?.release(); // nothing may redraw over the question
   const { createInterface } = await import("node:readline/promises");
   const rl = createInterface({ input: process.stdin, output: process.stderr });
   try {
@@ -478,6 +536,7 @@ program.command("discover")
   .option("--no-wait", "submit the job and return at once: the job ID in human mode, the full job object in JSON mode")
   .action(async (input, o: { frames: number; maxCost?: number; wait: boolean }) => {
     requireCapWhenNonInteractive(o.maxCost); // before any download
+    ui().plan(["upload", "discover"]);
     const files = await collect(input);
     const config = discoverSettings(files, o.frames);
     const cap = await authorize(o.maxCost, async () => {
@@ -535,6 +594,7 @@ annotation(program.command("annotate"))
     const started = Date.now();
     requireCapWhenNonInteractive(o.maxCost); // before any download
     if ((await readdir(o.output).catch(() => [])).length) throw new CliError(`Output directory is not empty: ${o.output}`, 2, "output_not_empty");
+    ui().plan(o.objects.trim() === "auto" ? ["upload", "discover", "label", "export"] : ["upload", "label", "export"]);
     const files = await collect(input);
     let objects = o.objects;
     let budget = await authorize(o.maxCost, async () => {
@@ -669,7 +729,7 @@ program.command("doctor").action(async () => {
     if (dnsFailure)
       checks.problem += ` Local DNS lookup also failed (${dnsFailure.code} for ${dnsFailure.hostname}); check DNS/VPN/proxy on this machine.`;
     print(checks, `spyglass ${checks.version}: ${checks.problem}`);
-    process.exitCode = error instanceof CliError && ["no_api", "insecure_api"].includes(error.code) ? error.exit : 1;
+    process.exitCode = error instanceof CliError && ["no_api", "bad_api_url", "insecure_api"].includes(error.code) ? error.exit : 1;
     return;
   }
   try {
@@ -690,9 +750,12 @@ program.command("jobs").action(async () => {
 });
 program.command("status").argument("<job>", "job id, listed by spyglass jobs").action(async (id) => {
   const job = await json<Job>(`/v1/jobs/${encodeURIComponent(id)}`);
-  print(job, `${job.id}  ${job.state}${job.error ? "  " + job.error : ""}`);
+  const at = job.progress && job.state === "processing"
+    ? `  ${job.progress.stage}${job.progress.frames_total ? ` ${job.progress.frames_processed}/${job.progress.frames_total}` : ""}` : "";
+  print(job, `${job.id}  ${job.state}${at}${job.error ? "  " + job.error : ""}`);
 });
 program.command("download").argument("<job>", "job id, listed by spyglass jobs").option("--output <dir>", "folder for the dataset; must be empty or new", "./dataset").action(async (id, o) => {
+  ui().plan(["label", "export"]);
   await follow(encodeURIComponent(id));
   const output = await download(encodeURIComponent(id), o.output);
   print({ id, output }, `Saved to ${output}`);
@@ -721,6 +784,7 @@ if (greeting) {
     }
     process.exit(2);
   }
+  drawing?.close(false);
   const exit = error instanceof BaseCliError ? error.exit : 1;
   const hint = error instanceof BaseCliError ? error.hint ?? HINTS[error.code]?.hint : undefined;
   const next = error instanceof BaseCliError ? error.next : undefined;
