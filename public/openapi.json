@@ -1,0 +1,1561 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "description": "spyglass turns images and videos into annotated computer vision datasets (boxes and masks) by naming what to find. The API is in private beta and invite only: there is no public sign-up. Obtain an account token through the spyglass CLI (`spyglass join` with an invite link, or `spyglass login`) and send it as a bearer token. The invite and device-login bootstrap endpoints are intentionally not part of this public description.\n\nMoney is integer microdollars end to end (1 USD = 1,000,000 microdollars); fields ending in `_usd` are decimal dollar views of the same amounts. The server is the price authority: read current prices from `GET /v1/balance` or `POST /v1/estimates`, never compute them client-side. Creating a job reserves its maximum cost against the balance; settlement charges only what was produced and never more than the authorized `max_cost_micro`. Failed and cancelled jobs cost 0. Results are deleted 24 hours after a job finishes.\n\nAuthenticated requests are rate limited to 600 per minute per account (result file downloads have a separate, higher budget). A `429` response carries no `Retry-After` header; wait a minute before retrying. Errors always have the shape `{\"error\": {\"code\": \"...\", \"message\": \"...\"}}`.",
+    "title": "spyglass API",
+    "version": "v1"
+  },
+  "servers": [
+    {
+      "url": "https://api.spyglass-ai.workers.dev"
+    }
+  ],
+  "security": [
+    {
+      "bearerAuth": []
+    }
+  ],
+  "tags": [
+    {
+      "description": "The authenticated account and its balance.",
+      "name": "Account"
+    },
+    {
+      "description": "Price a job without reserving anything.",
+      "name": "Estimates"
+    },
+    {
+      "description": "Create, inspect, start, cancel and delete annotation or discovery jobs.",
+      "name": "Jobs"
+    },
+    {
+      "description": "Upload the media a job will process.",
+      "name": "Files"
+    },
+    {
+      "description": "Download the dataset a completed job produced.",
+      "name": "Results"
+    }
+  ],
+  "paths": {
+    "/": {
+      "get": {
+        "operationId": "getServiceInfo",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceInfo"
+                }
+              }
+            },
+            "description": "Service information. No authentication required."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          }
+        },
+        "security": [],
+        "summary": "Get service name, API version and documentation links",
+        "tags": [
+          "Account"
+        ]
+      }
+    },
+    "/v1/me": {
+      "get": {
+        "operationId": "getMe",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            },
+            "description": "The account the bearer token belongs to."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "summary": "Get the authenticated account",
+        "tags": [
+          "Account"
+        ]
+      }
+    },
+    "/v1/auth/logout": {
+      "post": {
+        "description": "Revokes only the token presented with this request; other tokens for the account keep working. No request body.",
+        "operationId": "logout",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            },
+            "description": "The token was revoked."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "summary": "Revoke the presented bearer token",
+        "tags": [
+          "Account"
+        ]
+      }
+    },
+    "/v1/balance": {
+      "get": {
+        "operationId": "getBalance",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Balance"
+                }
+              }
+            },
+            "description": "Balance in microdollars, the server's current pricing, and the 20 most recent ledger entries."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "summary": "Get balance, current pricing and recent ledger entries",
+        "tags": [
+          "Account"
+        ]
+      }
+    },
+    "/v1/estimates": {
+      "post": {
+        "description": "Validates and prices the same plan body job creation accepts. Uploads nothing and reserves nothing; the returned `max_cost_micro` is the amount to authorize as `max_cost_micro` when creating the job.",
+        "operationId": "createEstimate",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Estimate"
+                }
+              }
+            },
+            "description": "Maximum cost, balance, affordability, pricing, cost breakdown and the normalized job config."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "summary": "Estimate a job's maximum cost without reserving anything",
+        "tags": [
+          "Estimates"
+        ]
+      }
+    },
+    "/v1/jobs": {
+      "get": {
+        "description": "Without parameters, returns the 20 most recent jobs. With `active=1`, returns up to 100 jobs still uploading, queued or processing. With `request_key`, returns the job created with that idempotency key (or `null`) without creating anything.",
+        "operationId": "listJobs",
+        "parameters": [
+          {
+            "description": "Idempotency key to look up. When present, the response is a single job or `null` instead of a list.",
+            "in": "query",
+            "name": "request_key",
+            "required": false,
+            "schema": {
+              "maxLength": 100,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Set to `1` to list only jobs that are still uploading, queued or processing.",
+            "in": "query",
+            "name": "active",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/ResumeSequence"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/JobList"
+                    },
+                    {
+                      "$ref": "#/components/schemas/JobLookup"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "A list of jobs, or a single looked-up job."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "summary": "List recent jobs, active jobs, or look up a job by idempotency key",
+        "tags": [
+          "Jobs"
+        ]
+      },
+      "post": {
+        "description": "Creates a job in state `uploading` and atomically reserves its maximum cost against the balance. `max_cost_micro` is required and must cover the job's maximum cost; the server never charges above it. Repeating a request with the same `Idempotency-Key` returns the existing job with `200` and reserves nothing again, so retrying creation is safe. After creation, upload every declared file, then start the job.",
+        "operationId": "createJob",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/ResumeSequence"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JobCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            },
+            "description": "A job already exists for this `Idempotency-Key`; it is returned unchanged and nothing is reserved again."
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            },
+            "description": "Job created; its maximum cost is reserved."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "402": {
+            "$ref": "#/components/responses/PaymentRequired"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "410": {
+            "$ref": "#/components/responses/Gone"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "summary": "Create a job and reserve its maximum cost",
+        "tags": [
+          "Jobs"
+        ]
+      }
+    },
+    "/v1/jobs/{id}": {
+      "delete": {
+        "description": "Deletes the job's uploaded and result files immediately instead of waiting for the 24-hour retention. The job record and its ledger entries remain. The job must be completed, failed or cancelled.",
+        "operationId": "deleteJobFiles",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            },
+            "description": "The files were deleted."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "summary": "Delete a finished job's files now",
+        "tags": [
+          "Jobs"
+        ]
+      },
+      "get": {
+        "description": "Poll this while a job runs. States move `uploading` → `queued` → `processing` → `completed`, `failed` or `cancelled`. A job belonging to another account is indistinguishable from a missing one.",
+        "operationId": "getJob",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            },
+            "description": "The job."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "summary": "Get a job's state, progress, report and cost",
+        "tags": [
+          "Jobs"
+        ]
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/JobId"
+        }
+      ]
+    },
+    "/v1/jobs/{id}/files/{name}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/JobId"
+        },
+        {
+          "$ref": "#/components/parameters/FileName"
+        }
+      ],
+      "post": {
+        "description": "Without `upload_id`, begins a multipart upload and returns its `upload_id`, the part size and the number of parts. With `upload_id`, completes the upload: send every part once, in order, with the etag each part upload returned.",
+        "operationId": "multipartJobFile",
+        "parameters": [
+          {
+            "description": "Multipart upload id to complete. Omit to begin a new multipart upload.",
+            "in": "query",
+            "name": "upload_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MultipartCompleteRequest"
+              }
+            }
+          },
+          "description": "Empty (or `{}`) when beginning; the part list when completing.",
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/MultipartStart"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Ok"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Multipart upload begun, or completed and the file assembled."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "summary": "Begin or complete a multipart upload for a large file",
+        "tags": [
+          "Files"
+        ]
+      },
+      "put": {
+        "description": "The body is the raw file bytes and its length must equal the size declared at job creation. A file larger than 50 MiB must be uploaded in parts: begin the multipart upload with `POST`, then `PUT` each part with `upload_id` and `part` query parameters; each part is 50 MiB except the last. Only files declared for a job still in state `uploading` are accepted.",
+        "operationId": "uploadJobFile",
+        "parameters": [
+          {
+            "description": "Multipart upload id returned when the upload began. Present only when uploading one part.",
+            "in": "query",
+            "name": "upload_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "1-based part number, required together with `upload_id`.",
+            "in": "query",
+            "name": "part",
+            "required": false,
+            "schema": {
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Ok"
+                    },
+                    {
+                      "$ref": "#/components/schemas/UploadedPart"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The whole file was stored, or the part was stored and its etag is returned for the completion call."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "summary": "Upload a declared file, or one part of a large file",
+        "tags": [
+          "Files"
+        ]
+      }
+    },
+    "/v1/jobs/{id}/start": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/JobId"
+        }
+      ],
+      "post": {
+        "description": "Queues the job for processing. Idempotent: starting a job that already left state `uploading` returns it unchanged. No request body.",
+        "operationId": "startJob",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            },
+            "description": "The job, now queued (or in its current state if it had already started)."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "summary": "Start a job after all its files are uploaded",
+        "tags": [
+          "Jobs"
+        ]
+      }
+    },
+    "/v1/jobs/{id}/cancel": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/JobId"
+        }
+      ],
+      "post": {
+        "description": "Cancels an uploading, queued or processing job and releases its whole reservation: a cancelled job is charged nothing in any state. No request body.",
+        "operationId": "cancelJob",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            },
+            "description": "The cancelled job."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "summary": "Cancel a job; cancellation always costs 0",
+        "tags": [
+          "Jobs"
+        ]
+      }
+    },
+    "/v1/jobs/{id}/result": {
+      "get": {
+        "description": "Results are deleted 24 hours after completion; after that this returns `410` with code `expired`.",
+        "operationId": "listJobResultFiles",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResultFiles"
+                }
+              }
+            },
+            "description": "Dataset file names, relative to the result root."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "410": {
+            "$ref": "#/components/responses/Gone"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "summary": "List the files of a completed job's dataset",
+        "tags": [
+          "Results"
+        ]
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/JobId"
+        }
+      ]
+    },
+    "/v1/jobs/{id}/result/{path}": {
+      "get": {
+        "operationId": "downloadJobResultFile",
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The file bytes."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "410": {
+            "$ref": "#/components/responses/Gone"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "summary": "Download one file of a completed job's dataset",
+        "tags": [
+          "Results"
+        ]
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/JobId"
+        },
+        {
+          "description": "Dataset file path exactly as listed by `GET /v1/jobs/{id}/result`; may contain `/`.",
+          "in": "path",
+          "name": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "description": "Opaque account token obtained through the spyglass CLI (`spyglass join` with an invite link, or `spyglass login`). It carries no scopes: it is a credential for the whole account. Keep it secret; revoke it with `POST /v1/auth/logout`.",
+        "scheme": "bearer",
+        "type": "http"
+      }
+    },
+    "parameters": {
+      "FileName": {
+        "description": "File name exactly as declared in the job's `files` list.",
+        "in": "path",
+        "name": "name",
+        "required": true,
+        "schema": {
+          "type": "string"
+        }
+      },
+      "IdempotencyKey": {
+        "description": "Unique key for this job creation, at most 100 characters. Repeating the same key returns the existing job instead of creating or charging again; use a fresh key for a genuinely new job.",
+        "in": "header",
+        "name": "Idempotency-Key",
+        "required": true,
+        "schema": {
+          "maxLength": 100,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "JobId": {
+        "description": "Job id returned at creation.",
+        "in": "path",
+        "name": "id",
+        "required": true,
+        "schema": {
+          "pattern": "^job_\\w+$",
+          "type": "string"
+        }
+      },
+      "ResumeSequence": {
+        "description": "Retry-sequence clients only: send `1` when the idempotency key is a sequence base (`<hash>`, `<hash>-1`, ...) so a dead earlier attempt resolves to the latest attempt instead of being recreated. Omit it for ordinary keys; keys then match exactly.",
+        "in": "header",
+        "name": "x-spyglass-resume-sequence",
+        "required": false,
+        "schema": {
+          "enum": [
+            "1"
+          ],
+          "type": "string"
+        }
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "description": "The request body or parameters are invalid. Codes include `bad_json`, `bad_files`, `file_too_large`, `job_too_large`, `bad_kind`, `bad_frames`, `bad_objects`, `bad_format`, `missing_key`, `bad_discovery_link`, `use_parts`, `size_mismatch`, `missing_upload_id`, `bad_parts` and `bad_path`."
+      },
+      "Conflict": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "description": "The job's state does not allow this operation. Codes include `discovery_link_used`, `not_expected`, `missing_upload`, `not_cancellable`, `not_ready` and `still_running`."
+      },
+      "Gone": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "description": "The resource is gone: results expired after the 24-hour retention (`expired`), or the request uses a retired credits field (`upgrade_required`)."
+      },
+      "NotFound": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "description": "No such job, file or multipart upload for this account (`not_found`, `upload_not_found`)."
+      },
+      "PaymentRequired": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "description": "The job's maximum cost is above the authorized `max_cost_micro` (`over_max_cost`), or above the account balance (`insufficient_balance`). Nothing is reserved."
+      },
+      "TooManyRequests": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "description": "Rate limit or usage cap reached (`rate_limited`, `limit_reached`). No `Retry-After` header is sent; wait a minute before retrying."
+      },
+      "Unauthorized": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "description": "Missing, unknown or revoked bearer token (`not_authenticated`)."
+      }
+    },
+    "schemas": {
+      "Balance": {
+        "properties": {
+          "balance_micro": {
+            "description": "Available balance in microdollars, after reservations.",
+            "type": "integer"
+          },
+          "balance_usd": {
+            "description": "The same balance in decimal dollars.",
+            "type": "number"
+          },
+          "history": {
+            "description": "Most recent ledger entries, newest first.",
+            "items": {
+              "$ref": "#/components/schemas/LedgerEntry"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "pricing": {
+            "$ref": "#/components/schemas/Pricing"
+          },
+          "unit": {
+            "const": "micro_usd"
+          }
+        },
+        "required": [
+          "balance_micro",
+          "balance_usd",
+          "unit",
+          "pricing",
+          "history"
+        ],
+        "type": "object"
+      },
+      "Error": {
+        "properties": {
+          "error": {
+            "properties": {
+              "code": {
+                "description": "Stable machine-readable error code.",
+                "enum": [
+                  "bad_json",
+                  "bad_files",
+                  "file_too_large",
+                  "job_too_large",
+                  "bad_kind",
+                  "bad_frames",
+                  "bad_objects",
+                  "bad_format",
+                  "bad_path",
+                  "missing_key",
+                  "bad_discovery_link",
+                  "not_authenticated",
+                  "over_max_cost",
+                  "insufficient_balance",
+                  "not_found",
+                  "upload_not_found",
+                  "discovery_link_used",
+                  "not_expected",
+                  "missing_upload",
+                  "not_cancellable",
+                  "not_ready",
+                  "still_running",
+                  "use_parts",
+                  "size_mismatch",
+                  "missing_upload_id",
+                  "bad_parts",
+                  "expired",
+                  "upgrade_required",
+                  "rate_limited",
+                  "limit_reached",
+                  "internal"
+                ],
+                "type": "string"
+              },
+              "message": {
+                "description": "Human-readable explanation; amounts in it are display text, not data.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "type": "object"
+      },
+      "Estimate": {
+        "properties": {
+          "affordable": {
+            "description": "Whether the current balance covers the maximum cost.",
+            "type": "boolean"
+          },
+          "balance_micro": {
+            "type": "integer"
+          },
+          "balance_usd": {
+            "type": "number"
+          },
+          "breakdown": {
+            "$ref": "#/components/schemas/EstimateBreakdown"
+          },
+          "config": {
+            "$ref": "#/components/schemas/JobConfig"
+          },
+          "max_cost_micro": {
+            "description": "Most this job can cost, in microdollars. Authorize at least this as `max_cost_micro` to create it.",
+            "type": "integer"
+          },
+          "max_cost_usd": {
+            "type": "number"
+          },
+          "pricing": {
+            "$ref": "#/components/schemas/Pricing"
+          }
+        },
+        "required": [
+          "max_cost_micro",
+          "max_cost_usd",
+          "balance_micro",
+          "balance_usd",
+          "affordable",
+          "pricing",
+          "breakdown",
+          "config"
+        ],
+        "type": "object"
+      },
+      "EstimateBreakdown": {
+        "properties": {
+          "discovery_micro": {
+            "description": "Discovery fee included in the maximum cost, in microdollars.",
+            "type": "integer"
+          },
+          "images": {
+            "description": "Planned produced images (annotate).",
+            "type": "integer"
+          },
+          "sampled_frames": {
+            "description": "Sampled frames (discover).",
+            "type": "integer"
+          },
+          "video_frames": {
+            "description": "Planned produced video frames (annotate).",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "video_frames",
+          "images",
+          "sampled_frames",
+          "discovery_micro"
+        ],
+        "type": "object"
+      },
+      "FileSpec": {
+        "description": "A media file the job will process. Names must be unique within the job, at most 200 characters, with no path separators and no leading dot; the extension must be jpg, jpeg, png, webp, bmp, mp4, mov, mkv, webm or avi.",
+        "properties": {
+          "name": {
+            "example": "video.mp4",
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "size": {
+            "description": "Exact byte size; the upload must match it.",
+            "maximum": 2147483648,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "size"
+        ],
+        "type": "object"
+      },
+      "Job": {
+        "properties": {
+          "config": {
+            "$ref": "#/components/schemas/JobConfig"
+          },
+          "created_at": {
+            "description": "Unix time in seconds.",
+            "type": "integer"
+          },
+          "error": {
+            "description": "Why the job failed, when it did.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "pattern": "^job_\\w+$",
+            "type": "string"
+          },
+          "progress": {
+            "$ref": "#/components/schemas/JobProgress"
+          },
+          "report": {
+            "additionalProperties": true,
+            "description": "Completion report (produced counts, concepts for discover jobs, dataset summary); null until the job completes. Its exact fields depend on the job kind and format.",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "reserved": {
+            "description": "Historical jobs only: reserved amount in the job's original unit.",
+            "type": "integer"
+          },
+          "reserved_micro": {
+            "description": "Maximum cost reserved at creation, in microdollars.",
+            "type": "integer"
+          },
+          "reserved_usd": {
+            "type": "number"
+          },
+          "state": {
+            "enum": [
+              "uploading",
+              "queued",
+              "processing",
+              "completed",
+              "failed",
+              "cancelled"
+            ],
+            "type": "string"
+          },
+          "unit": {
+            "description": "`micro_usd` for current jobs; historical jobs may carry their original unit, with `reserved`/`used` instead of the `_micro` fields.",
+            "example": "micro_usd",
+            "type": "string"
+          },
+          "updated_at": {
+            "description": "Unix time in seconds.",
+            "type": [
+              "integer"
+            ]
+          },
+          "used": {
+            "description": "Historical jobs only: settled amount in the job's original unit.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "used_micro": {
+            "description": "Settled charge in microdollars; null until the job finishes. Failed and cancelled jobs settle at 0.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "used_usd": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "unit",
+          "error",
+          "config",
+          "report",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "JobConfig": {
+        "description": "The normalized plan the server stored for the job. Fields that do not apply to the job kind are absent or null; for an expired job kept only as an idempotency record, this is an empty object.",
+        "properties": {
+          "dedup": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "discovery_refund_micro": {
+            "description": "Discovery fee to refund when this annotate job finishes, fixed when the job was accepted.",
+            "type": "integer"
+          },
+          "format": {
+            "enum": [
+              "coco",
+              "yolo",
+              "yolo-seg"
+            ],
+            "type": "string"
+          },
+          "frames": {
+            "description": "Planned produced frames/images (sampled frames for discover).",
+            "type": "integer"
+          },
+          "images": {
+            "description": "Annotate jobs: declared image count within the plan.",
+            "type": "integer"
+          },
+          "included": {
+            "description": "Discover jobs: whether this discovery is included with an annotate job.",
+            "type": "boolean"
+          },
+          "included_discovery_job": {
+            "pattern": "^job_\\w+$",
+            "type": "string"
+          },
+          "interval": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "kind": {
+            "enum": [
+              "annotate",
+              "discover"
+            ],
+            "type": "string"
+          },
+          "objects": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "JobCreateRequest": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PlanRequest"
+          },
+          {
+            "properties": {
+              "max_cost_micro": {
+                "description": "Authorized maximum cost in integer microdollars (1 USD = 1,000,000). Required; it must cover the job's maximum cost from `POST /v1/estimates`, and the server never charges above it.",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "max_cost_micro"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "JobList": {
+        "properties": {
+          "jobs": {
+            "items": {
+              "$ref": "#/components/schemas/Job"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "jobs"
+        ],
+        "type": "object"
+      },
+      "JobLookup": {
+        "properties": {
+          "job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Job"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The job created with the requested idempotency key, or null if there is none."
+          }
+        },
+        "required": [
+          "job"
+        ],
+        "type": "object"
+      },
+      "JobProgress": {
+        "properties": {
+          "frames_failed": {
+            "type": "integer"
+          },
+          "frames_labeled": {
+            "type": "integer"
+          },
+          "frames_processed": {
+            "type": "integer"
+          },
+          "frames_total": {
+            "description": "Total frames to process, once known.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "stage": {
+            "enum": [
+              "extracting",
+              "labeling",
+              "discovering",
+              "exporting"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage",
+          "frames_total",
+          "frames_processed",
+          "frames_labeled",
+          "frames_failed"
+        ],
+        "type": "object"
+      },
+      "LedgerEntry": {
+        "properties": {
+          "amount": {
+            "description": "Signed microdollars; a reservation is negative, its release positive.",
+            "type": "integer"
+          },
+          "at": {
+            "description": "Unix time in seconds.",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "reservation",
+              "release",
+              "capture",
+              "adjustment"
+            ],
+            "type": "string"
+          },
+          "ref": {
+            "description": "What the entry refers to, usually a job id.",
+            "type": "string"
+          },
+          "unit": {
+            "const": "micro_usd"
+          },
+          "units": {
+            "description": "Produced or reserved frames/images this entry accounts for.",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "amount",
+          "units",
+          "ref",
+          "at",
+          "unit"
+        ],
+        "type": "object"
+      },
+      "Me": {
+        "properties": {
+          "email": {
+            "format": "email",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "type": "object"
+      },
+      "MultipartCompleteRequest": {
+        "description": "Completion body: every uploaded part once, in order. Omit the body (or send `{}`) when beginning an upload instead.",
+        "properties": {
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/UploadedPart"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "MultipartStart": {
+        "properties": {
+          "part_size": {
+            "description": "Bytes per part; every part except the last is exactly this size.",
+            "example": 52428800,
+            "type": "integer"
+          },
+          "parts": {
+            "description": "Number of parts to upload.",
+            "type": "integer"
+          },
+          "upload_id": {
+            "description": "Pass back as the `upload_id` query parameter on each part upload and on completion.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "upload_id",
+          "part_size",
+          "parts"
+        ],
+        "type": "object"
+      },
+      "Ok": {
+        "properties": {
+          "ok": {
+            "const": true
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
+      "PlanRequest": {
+        "description": "What to label. An `annotate` job labels the named `objects`; a `discover` job samples frames and reports the concepts it finds, ignoring `objects`, `format`, `dedup` and `interval`. Total declared size is at most 2 GiB.",
+        "properties": {
+          "dedup": {
+            "description": "Annotate only: near-duplicate frame threshold; null or omitted disables it.",
+            "exclusiveMinimum": 0,
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/FileSpec"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "type": "array"
+          },
+          "format": {
+            "default": "coco",
+            "description": "Dataset format for annotate jobs.",
+            "enum": [
+              "coco",
+              "yolo",
+              "yolo-seg"
+            ],
+            "type": "string"
+          },
+          "frames": {
+            "description": "Maximum frames/images to produce: 1 to 2000 for annotate (default 100), 1 to 20 sampled frames for discover (default 20). With video and images mixed, `frames` must be at least the image count.",
+            "example": 200,
+            "maximum": 2000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "included": {
+            "default": false,
+            "description": "Discover only: mark this discovery as included with a following annotate job. The fee is reserved and settled as usual, then refunded when the linked annotate job finishes; included executions are capped per account per day.",
+            "type": "boolean"
+          },
+          "included_discovery_job": {
+            "description": "Annotate only: id of your completed included discovery from the last 24 hours, linking it so its fee is refunded when this job finishes.",
+            "pattern": "^job_\\w+$",
+            "type": "string"
+          },
+          "interval": {
+            "description": "Annotate only: seconds between sampled video frames; null or omitted samples evenly across the video.",
+            "exclusiveMinimum": 0,
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "kind": {
+            "default": "annotate",
+            "enum": [
+              "annotate",
+              "discover"
+            ],
+            "type": "string"
+          },
+          "objects": {
+            "description": "Concepts to label, required for annotate: 1 to 10 distinct names, each at most 100 characters.",
+            "example": [
+              "hand"
+            ],
+            "items": {
+              "maxLength": 100,
+              "type": "string"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "type": "array",
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "files"
+        ],
+        "type": "object"
+      },
+      "Pricing": {
+        "description": "The server's current pricing, returned verbatim. Read prices from here; do not hard-code them.",
+        "properties": {
+          "beta_grant_micro": {
+            "description": "Free balance granted to an invited account, in microdollars.",
+            "example": 20000000,
+            "type": "integer"
+          },
+          "currency": {
+            "example": "USD",
+            "type": "string"
+          },
+          "discover_included_max_frames": {
+            "description": "Sampled frames of discovery included with an annotate job.",
+            "example": 20,
+            "type": "integer"
+          },
+          "discover_standalone_micro": {
+            "description": "Flat microdollar fee per standalone discovery execution. An empty discovery (no concepts found) settles at 0.",
+            "example": 250000,
+            "type": "integer"
+          },
+          "image_micro": {
+            "description": "Microdollars per produced image.",
+            "example": 2000,
+            "type": "integer"
+          },
+          "image_usd_per_1000": {
+            "example": 2,
+            "type": "number"
+          },
+          "unit": {
+            "example": "micro_usd",
+            "type": "string"
+          },
+          "video_usd_per_hour_at_1fps": {
+            "example": 6,
+            "type": "number"
+          },
+          "video_usd_per_minute_at_1fps": {
+            "example": 0.1,
+            "type": "number"
+          }
+        },
+        "required": [
+          "currency",
+          "unit",
+          "video_usd_per_hour_at_1fps",
+          "video_usd_per_minute_at_1fps",
+          "image_usd_per_1000",
+          "image_micro",
+          "discover_standalone_micro",
+          "discover_included_max_frames",
+          "beta_grant_micro"
+        ],
+        "type": "object"
+      },
+      "ResultFiles": {
+        "properties": {
+          "files": {
+            "description": "Dataset file paths, relative to the result root; download each from `GET /v1/jobs/{id}/result/{path}`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "files"
+        ],
+        "type": "object"
+      },
+      "ServiceInfo": {
+        "properties": {
+          "docs": {
+            "format": "uri",
+            "type": "string"
+          },
+          "service": {
+            "example": "spyglass API",
+            "type": "string"
+          },
+          "skill": {
+            "format": "uri",
+            "type": "string"
+          },
+          "version": {
+            "example": "v1",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "version",
+          "docs",
+          "skill"
+        ],
+        "type": "object"
+      },
+      "UploadedPart": {
+        "properties": {
+          "etag": {
+            "description": "Send back in the completion call, with its part number.",
+            "type": "string"
+          },
+          "part": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "part",
+          "etag"
+        ],
+        "type": "object"
+      }
+    }
+  },
+  "externalDocs": {
+    "description": "Human-readable API reference",
+    "url": "https://spyglass-roan.vercel.app/docs/api-reference"
+  }
+}

@@ -1,6 +1,6 @@
 # API reference
 
-The HTTP API runs the same jobs as the CLI. Use it when you call spyglass from code. The CLI is a client of this API.
+The HTTP API runs the same jobs as the CLI. Use it when you call spyglass from code. The CLI is a client of this API. A machine-readable OpenAPI description of the endpoints below is at [`/openapi.json`](/openapi.json), catalogued at [`/.well-known/api-catalog`](/.well-known/api-catalog).
 
 ## Base URL and authentication
 
@@ -46,6 +46,7 @@ spyglass balance
 
 | Method and path | Does |
 |---|---|
+| `GET /` | Service name, API version and documentation links. No authentication. |
 | `POST /v1/auth/invite` | Body `{"invite": "..."}`. Returns a token and the account email. |
 | `POST /v1/auth/device` | Starts a browser login. Returns `device_code`, `user_code` and `verification_url`. |
 | `POST /v1/auth/token` | Body `{"device_code": "..."}`. Returns a token once the login is confirmed. |

@@ -27,7 +27,11 @@ const nextConfig: NextConfig = {
       { key: "Vary", value: "Accept" },
     ];
     return [
-      { source: "/", headers: [{ key: "Link", value: '</llms.txt>; rel="describedby"; type="text/plain", </index.md>; rel="alternate"; type="text/markdown", </.well-known/ard.json>; rel="ard"' }, { key: "Vary", value: "Accept" }] },
+      { source: "/", headers: [{ key: "Link", value: '</llms.txt>; rel="describedby"; type="text/plain", </index.md>; rel="alternate"; type="text/markdown", </.well-known/ard.json>; rel="ard", </.well-known/api-catalog>; rel="api-catalog", </openapi.json>; rel="service-desc"; type="application/json"' }, { key: "Vary", value: "Accept" }] },
+      // Public machine-readable API description (OpenAPI) and catalog (RFC 9727):
+      // readable cross-origin, no credentials involved.
+      { source: "/openapi.json", headers: [{ key: "Content-Type", value: "application/json; charset=utf-8" }, { key: "Access-Control-Allow-Origin", value: "*" }] },
+      { source: "/.well-known/api-catalog", headers: [{ key: "Content-Type", value: 'application/linkset+json; profile="https://www.rfc-editor.org/info/rfc9727"' }, { key: "Access-Control-Allow-Origin", value: "*" }, { key: "Link", value: '</.well-known/api-catalog>; rel="api-catalog"' }] },
       { source: "/docs", headers: agents },
       { source: DOC_PAGE, headers: agents },
       { source: `${DOC_PAGE}.md`, headers: [{ key: "Content-Type", value: "text/markdown; charset=utf-8" }] },

@@ -1,0 +1,19 @@
+{
+  "linkset": [
+    {
+      "anchor": "https://api.spyglass-ai.workers.dev/v1",
+      "service-desc": [
+        {
+          "href": "https://spyglass-roan.vercel.app/openapi.json",
+          "type": "application/json"
+        }
+      ],
+      "service-doc": [
+        {
+          "href": "https://spyglass-roan.vercel.app/docs/api-reference",
+          "type": "text/html"
+        }
+      ]
+    }
+  ]
+}
