@@ -67,8 +67,12 @@ test("rejects bad input and unaffordable or over-budget jobs", async () => {
   const { token } = await account("input", 1);
   assert.equal((await create(token, "a", { files: [{ name: "../x.jpg", size: 3 }] })).status, 400);
   assert.equal((await create(token, "b", { files: [{ name: "x.exe", size: 3 }] })).status, 400);
-  assert.equal((await create(token, "c", { files: [{ name: "v.mp4", size: 3 }], frames: 100 })).data.error.code, "over_max_cost");
-  assert.equal((await create(token, "d", { files: [{ name: "v.mp4", size: 3 }], frames: 4 })).data.error.code, "insufficient_balance");
+  const over = (await create(token, "c", { files: [{ name: "v.mp4", size: 3 }], frames: 100 })).data.error;
+  assert.equal(over.code, "over_max_cost");
+  assert.equal(over.message, "This job can cost $0.17, above the authorized maximum."); // 166,667 micro, rounded up
+  const short = (await create(token, "d", { files: [{ name: "v.mp4", size: 3 }], frames: 4 })).data.error;
+  assert.equal(short.code, "insufficient_balance");
+  assert.equal(short.message, "Needs $0.01; balance is <$0.01."); // 6,667 needed, 2,000 held
   assert.equal(await balance(token), 1);
 });
 

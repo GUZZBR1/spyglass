@@ -178,10 +178,10 @@ test("the printed estimate is a cap that --max-cost accepts", async () => {
   const estimate = await run(["--no-json", "estimate", input, "--objects", "cat", "--frames", "6"]);
   assert.equal(estimate.code, 0, estimate.stderr);
   const [, cap] = estimate.stdout.match(/Up to \$([\d.]+)/);
-  assert.equal(cap, "0.012");
+  assert.equal(cap, "0.02", "12,000 micro is quoted rounded up");
   const result = await run(["annotate", input, "--objects", "cat", "--frames", "6", "--max-cost", cap, "--no-wait"]);
   assert.equal(result.code, 0, result.stderr);
-  assert.equal(JSON.parse(result.stdout).config.max_cost_micro, 12_000);
+  assert.equal(JSON.parse(result.stdout).config.max_cost_micro, 20_000);
 });
 
 test("--max-cost parses dollars exactly and rejects unrepresentable amounts", async () => {

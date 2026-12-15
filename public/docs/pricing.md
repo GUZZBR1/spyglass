@@ -45,7 +45,7 @@ spyglass estimate ./video.mp4 --objects "hand" --frames 200
 ```
 
 ```text
-Up to $0.333334. Balance: $20.00. You pay only for processed frames.
+Up to $0.34. Balance: $20.00. You pay only for processed frames.
 ```
 
 Then run `annotate` with a ceiling at or above that number:
