@@ -293,7 +293,7 @@ test("the 429 contract distinguishes rate_limited from limit_reached", () => {
   const tooMany = spec.components.responses.TooManyRequests;
   assert.match(tooMany.description, /`rate_limited`/);
   assert.match(tooMany.description, /`limit_reached`/);
-  assert.doesNotMatch(tooMany.description, /wait a minute/i);
+  assert.match(tooMany.description, /clients must tolerate their absence/);
   // The four headers are optional: present on rate_limited, absent on
   // limit_reached. Declaring them is what lets generated clients read them.
   const expectedHeaders = new Set(["Retry-After", "RateLimit-Limit", "RateLimit-Remaining", "RateLimit-Reset"]);
@@ -332,11 +332,14 @@ test("the 429 contract distinguishes rate_limited from limit_reached", () => {
       "429 headers in the spec drifted from api/src",
     );
   }
-  const reasonArray = [...apiSource.matchAll(/\[((?:"[a-z_]+",?\s*)+)\]/g)]
-    .map((match) => [...match[1].matchAll(/"([a-z_]+)"/g)].map((item) => item[1]))
-    .find((items) => items.includes("active_jobs") && items.includes("service_budget"));
-  if (reasonArray) {
-    assert.deepEqual(new Set(reasonArray), expectedReasons, "limit reasons in the spec drifted from api/src");
+  // The API's ranked pairs are the authoritative public reason labels.
+  // On the pre-#86 API there is no structured detail yet. Once the
+  // implementation is present, failing to find it must fail the guard.
+  if (codeHeaders.size) {
+    const ranked = apiSource.match(/const ranked[^=]*=\s*\[([\s\S]*?)\];/);
+    assert.ok(ranked, "cannot locate structured limit reasons in api/src");
+    const codeReasons = new Set([...ranked[1].matchAll(/\["([a-z_]+)",/g)].map((match) => match[1]));
+    assert.deepEqual(codeReasons, expectedReasons, "limit reasons in the spec drifted from api/src");
   }
 });
 
