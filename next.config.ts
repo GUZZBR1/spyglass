@@ -31,7 +31,7 @@ const nextConfig: NextConfig = {
       { source: "/docs", headers: agents },
       { source: DOC_PAGE, headers: agents },
       { source: `${DOC_PAGE}.md`, headers: [{ key: "Content-Type", value: "text/markdown; charset=utf-8" }] },
-      { source: "/:file(skill|docs|index|auth|pricing).md", headers: [{ key: "Content-Type", value: "text/markdown; charset=utf-8" }] },
+      { source: "/:file(skill|docs|index|pricing).md", headers: [{ key: "Content-Type", value: "text/markdown; charset=utf-8" }] },
       // Serve the same skill bytes under the media type advertised by the catalogs.
       { source: ARD_SKILL, headers: [{ key: "Content-Type", value: "application/agent-skills+md" }] },
       { source: "/.well-known/ard.json", headers: [{ key: "Content-Type", value: "application/ard+json; charset=utf-8" }] },
