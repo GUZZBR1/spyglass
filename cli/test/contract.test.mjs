@@ -18,7 +18,7 @@ const job = { id: "job_1", state: "completed", reserved_micro: 2_000, used_micro
     split: { status: "unsplit", evaluation_ready: false, recommended_strategy: "group_by_source",
       group_key: "source_index", source_count: 1, sources: [{ source_index: 0, source: "a.jpg", images: 1 }] } } };
 const concepts = [{ name: "cat", categories: { animal: 1 }, frames_seen: 1, example_phrases: [], verified: null }];
-let server, api, home, found = concepts, withSplit = true, lastKind = "annotate";
+let server, api, home, found = concepts, withSplit = true, lastKind = "annotate", stuck = false, discoverMax = 0;
 
 before(async () => {
   home = await mkdtemp(join(tmpdir(), "spyglass-contract-"));
@@ -31,7 +31,7 @@ before(async () => {
       const body = req.headers["content-type"] === "application/json" ? JSON.parse(data) : {};
       const path = req.url.split("?")[0];
       if (path === "/v1/estimates") {
-        const max = body.kind === "discover" ? (body.included ? 0 : 250_000) : body.frames > 500 ? 10_000_000 : 2_000;
+        const max = body.kind === "discover" ? (body.included ? discoverMax : 250_000) : body.frames > 500 ? 10_000_000 : 2_000;
         return json({ max_cost_micro: max, max_cost_usd: max / 1_000_000, balance_micro: 20_000_000,
           balance_usd: 20, affordable: max <= 20_000_000,
           breakdown: { video_frames: 0, images: body.kind === "discover" ? 0 : 1,
@@ -48,6 +48,7 @@ before(async () => {
       if (path === "/v1/jobs/job_1/result") return json({ files: ["report.json", "preview.jpg"] });
       if (path.startsWith("/v1/jobs/job_1/result/")) return res.writeHead(200).end("{}");
       if (path === "/v1/jobs/job_1") {
+        if (stuck) return json({ ...job, state: "queued", used_micro: null, report: null });
         const base = withSplit && lastKind !== "discover" ? job.report : { ...job.report, split: undefined };
         return json({ ...job, report: { ...base, kind: "discover", concepts: found } });
       }
@@ -60,13 +61,13 @@ before(async () => {
 });
 after(async () => { server.close(); await rm(home, { recursive: true, force: true }); });
 
-const run = (args) => new Promise((resolve) => {
+const run = (args, env = {}) => new Promise((resolve) => {
   const child = spawn(process.execPath, [CLI, "--api", api, ...args],
-    { cwd: home, env: { HOME: home, XDG_CONFIG_HOME: home, SPYGLASS_TOKEN: "token" } });
+    { cwd: home, env: { HOME: home, XDG_CONFIG_HOME: home, SPYGLASS_TOKEN: "token", ...env } });
   let stdout = "", stderr = "";
   child.stdout.on("data", (c) => (stdout += c));
   child.stderr.on("data", (c) => (stderr += c));
-  const stable = (text) => text.replaceAll(home, "<home>").replaceAll(api, "<api>").replace(/elapsed_seconds":\d+/g, 'elapsed_seconds":0');
+  const stable = (text) => text.replaceAll(home, "<home>").replaceAll(api, "<api>").replace(/elapsed_seconds":\d+/g, 'elapsed_seconds":0').replace(/"mtime":[\d.]+/g, '"mtime":0');
   child.on("close", (code) => resolve({ code, stdout: stable(stdout), stderr: stable(stderr) }));
 });
 
@@ -116,4 +117,19 @@ test("an old report without split neither crashes nor gains a false warning", as
     assert.equal(json.code, 0, json.stderr);
     assert.equal(JSON.parse(json.stdout).report.split, undefined);
   } finally { withSplit = true; }
+});
+
+test("local wait timeout on the auto discovery leg says re-run the same command, never download", async () => {
+  stuck = true; discoverMax = 250_000; // the real included-discovery hold
+  try {
+    const { code, stdout } = await run(["annotate", "a.jpg", "--objects", "auto", "--max-cost", "0.26", "--output", "stuck-auto"],
+      { SPYGLASS_WAIT_MINUTES: "0.01" });
+    assert.equal(code, 5, stdout);
+    const error = JSON.parse(stdout).error;
+    assert.equal(error.code, "still_running");
+    assert.match(error.message, /re-run the same annotate --objects auto command/);
+    assert.match(error.message, /Do not download the discovery job/);
+    assert.match(error.message, /not cancelled/);
+    assert.equal(error.next, "spyglass status job_1");
+  } finally { stuck = false; discoverMax = 0; }
 });
