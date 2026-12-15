@@ -215,7 +215,7 @@ def _preview(output, records, concepts, fmt='coco', count=6):
             small = np.asarray(Image.fromarray((mask > 0).astype(np.uint8) * 255)
                                .resize(frame.size)) > 127
             color = np.array(palette[d["class_id"] % len(palette)], dtype=np.float32)
-            overlay[small] = overlay[small] * 0.55 + color * 0.45
+            overlay[small] = overlay[small] * 0.82 + color * 0.18
         frame = Image.fromarray(overlay.astype(np.uint8))
         draw = ImageDraw.Draw(frame)
         for d, points in visible:
@@ -226,10 +226,20 @@ def _preview(output, records, concepts, fmt='coco', count=6):
                 box = d["box"]
             x0, y0, x1, y1 = [v * scale for v in box]
             color = palette[d["class_id"] % len(palette)]
-            draw.rectangle([x0, y0, x1, y1], outline=color, width=2)
-            draw.text((x0 + 2, max(0, y0 - 12)), concepts[d["class_id"]], fill=color)
+            draw.rectangle([x0, y0, x1, y1], outline=color, width=1)
         sheet.paste(frame, ((slot % cols) * thumb_w, (slot // cols) * thumb_h))
-    sheet.save(output / "preview.jpg", quality=85)
+    # External legend instead of per-box labels: with many classes the
+    # repeated names made the sheet unreadable (measured 2026-12-15).
+    legend_h = 18 * ((len(concepts) + 3) // 4) + 8
+    full = Image.new("RGB", (sheet.width, sheet.height + legend_h), (24, 24, 24))
+    full.paste(sheet, (0, 0))
+    draw = ImageDraw.Draw(full)
+    for i, name in enumerate(concepts):
+        x = 8 + (i % 4) * (sheet.width // 4)
+        y = sheet.height + 6 + (i // 4) * 18
+        draw.rectangle([x, y + 2, x + 12, y + 12], fill=palette[i % len(palette)])
+        draw.text((x + 16, y), name, fill=(230, 230, 230))
+    full.save(output / "preview.jpg", quality=85)
     return "preview.jpg"
 
 

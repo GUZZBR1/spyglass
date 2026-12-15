@@ -255,6 +255,32 @@ def phrase_concepts(phrase: str) -> list[str]:
     return concepts
 
 
+def _merge_head_nouns(concepts: list[Concept]) -> list[Concept]:
+    """Merge "city bus" into "bus" when both were discovered.
+
+    Measured 2026-12-15 on street traffic: 304/339 bus boxes duplicated a
+    city-bus box at IoU>0.7 — same vehicles, two classes. A qualified name
+    whose head noun is itself a discovered concept is granularity, not a
+    distinct class. Original name preserved as alias.
+    """
+    by_name = {c.name: c for c in concepts}
+    merged = []
+    for concept in concepts:
+        words = concept.name.split()
+        head = " ".join(words[1:]) if len(words) > 1 else None
+        target = by_name.get(head) if head else None
+        if target is not None and target is not concept:
+            target.frames_seen = max(target.frames_seen, concept.frames_seen)
+            target.aliases.append(concept.name)
+            target.aliases.extend(a for a in concept.aliases if a not in target.aliases)
+            for phrase in concept.example_phrases:
+                if phrase not in target.example_phrases and len(target.example_phrases) < 3:
+                    target.example_phrases.append(phrase)
+        else:
+            merged.append(concept)
+    return sorted(merged, key=lambda c: (-c.frames_seen, c.name))
+
+
 def aggregate_discoveries(frames: list[list[str]]) -> list[Concept]:
     """Aggregate per-frame phrases into concepts ranked by frame frequency.
 
@@ -288,7 +314,7 @@ def aggregate_discoveries(frames: list[list[str]]) -> list[Concept]:
                 if phrase not in concept.example_phrases \
                         and len(concept.example_phrases) < 3:
                     concept.example_phrases.append(phrase)
-    return sorted(by_name.values(), key=lambda c: (-c.frames_seen, c.name))
+    return _merge_head_nouns(list(by_name.values()))
 
 
 # --- Span cleanup -------------------------------------------------------
@@ -416,4 +442,4 @@ def aggregate_span_discoveries(frames: list[list[Span | str]]) -> list[Concept]:
     for name, concept in by_name.items():
         concept.frame_indices = sorted(frames_of[name])
         concept.frames_seen = len(concept.frame_indices)
-    return sorted(by_name.values(), key=lambda c: (-c.frames_seen, c.name))
+    return _merge_head_nouns(list(by_name.values()))
