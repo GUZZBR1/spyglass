@@ -52,10 +52,14 @@ const nextConfig: NextConfig = {
       ["limits", "limits-and-errors"],
       ["output", "dataset-generation"],
     ];
-    return moved.flatMap(([from, to]) => [
-      { source: `/docs/${from}`, destination: `/docs/${to}`, permanent: true },
-      { source: `/docs/${from}.md`, destination: `/docs/${to}.md`, permanent: true },
-    ]);
+    return [
+      // The usual guess for the privacy page lands on the real one.
+      { source: "/privacy", destination: "/docs/privacy", permanent: false },
+      ...moved.flatMap(([from, to]) => [
+        { source: `/docs/${from}`, destination: `/docs/${to}`, permanent: true },
+        { source: `/docs/${from}.md`, destination: `/docs/${to}.md`, permanent: true },
+      ]),
+    ];
   },
   turbopack: {
     rules: {
