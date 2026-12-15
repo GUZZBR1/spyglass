@@ -450,10 +450,26 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
         ] + ([f"{lossy} instances lost parts or were skipped in polygon export."] if lossy else []),
     }
     preview_started = time.monotonic()
-    preview = _preview(output, records, concepts, fmt)
+    # The preview is visual evidence, not the dataset: a failure here must
+    # never discard annotations, manifest and report that already exist.
+    # Deliver with preview: null and a structured, truncated error instead.
+    try:
+        preview = _preview(output, records, concepts, fmt)
+    except Exception as error:
+        preview = None
+        report["preview_error"] = {"type": type(error).__name__,
+                                   "message": str(error)[:500]}
+        # A half-written sheet must not ride along as if it were delivered.
+        try:
+            (output / "preview.jpg").unlink(missing_ok=True)
+        except OSError:
+            pass
     report["preview"] = preview
     report["preview_seconds"] = round(time.monotonic() - preview_started, 3)
-    report["preview_bytes"] = (output / preview).stat().st_size if preview else 0
+    try:
+        report["preview_bytes"] = (output / preview).stat().st_size if preview else 0
+    except OSError:
+        report["preview_bytes"] = 0
     export.write_json(output / "report.json", report)
     return report
 

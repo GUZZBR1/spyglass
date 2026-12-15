@@ -30,12 +30,19 @@ const LD = {
     {
       "@type": "Organization", "@id": "https://spyglass-roan.vercel.app/#organization",
       name: "spyglass", url: "https://spyglass-roan.vercel.app",
+      logo: {
+        "@type": "ImageObject",
+        url: "https://spyglass-roan.vercel.app/logo.png",
+        contentUrl: "https://spyglass-roan.vercel.app/logo.png",
+        width: 512, height: 512,
+      },
       description: "spyglass turns images and videos into annotated computer vision datasets for AI agents. Private beta, invite only.",
       sameAs: ["https://github.com/santleme/spyglass", "https://www.npmjs.com/package/@spyglass-ai/cli"],
     },
     {
       "@type": "SoftwareApplication", "@id": "https://spyglass-roan.vercel.app/#software",
       name: "spyglass", url: "https://spyglass-roan.vercel.app",
+      image: "https://spyglass-roan.vercel.app/opengraph-image",
       applicationCategory: "DeveloperApplication", operatingSystem: "Linux, macOS, Windows",
       description: "Turn any video into a labeled computer vision dataset. spyglass discovers the objects, then labels them. Built for AI agents. Private beta.",
       publisher: { "@id": "https://spyglass-roan.vercel.app/#organization" },

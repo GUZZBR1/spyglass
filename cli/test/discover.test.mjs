@@ -8,7 +8,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-let server, api, input, jobs, keys, balance, resumeHeaders, expired, uploads;
+let server, api, input, jobs, keys, balance, resumeHeaders, expired, uploads, estimateRequests;
 
 const concepts = [
   { name: "cat", categories: { animal: 2 }, frames_seen: 2, example_phrases: ["two cats"], verified: null },
@@ -17,7 +17,7 @@ const concepts = [
 ];
 
 before(async () => {
-  jobs = new Map(); keys = new Map(); balance = 20_000_000; resumeHeaders = []; expired = new Set(); uploads = 0;
+  jobs = new Map(); keys = new Map(); balance = 20_000_000; resumeHeaders = []; expired = new Set(); uploads = 0; estimateRequests = [];
   server = createServer((req, res) => {
     const json = (body, status = 200) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
     let data = "";
@@ -25,6 +25,7 @@ before(async () => {
     req.on("end", () => {
       let body = {}; try { body = data ? JSON.parse(data) : {}; } catch {}
       if (req.url === "/v1/estimates") {
+        estimateRequests.push(body);
         const max = body.kind === "discover" ? 250_000 : body.frames * 2_000;
         return json({ max_cost_micro: max, max_cost_usd: max / 1_000_000, balance_micro: balance,
           ...(body.discovery_id ? { budget: { upfront_micro: max, upfront_usd: max / 1_000_000,
@@ -102,6 +103,20 @@ function run(args) {
     child.once("close", (code) => resolve({ code, stdout, stderr }));
   });
 }
+
+test("estimate sends filenames, sizes, class names and settings, but neither media nor a job", async () => {
+  const beforeRequests = estimateRequests.length, beforeUploads = uploads, beforeJobs = jobs.size;
+  const result = await run(["estimate", input, "--objects", "car,bus", "--format", "yolo", "--frames", "30"]);
+  assert.equal(result.code, 0, result.stdout + result.stderr);
+  const sent = estimateRequests.slice(beforeRequests);
+  assert.equal(sent.length, 1);
+  assert.deepEqual(sent[0].files, [{ name: "a.jpg", size: 3 }]);
+  assert.deepEqual(sent[0].objects, ["car", "bus"]);
+  assert.equal(sent[0].format, "yolo");
+  assert.equal(sent[0].frames, 30);
+  assert.equal(uploads, beforeUploads);
+  assert.equal(jobs.size, beforeJobs);
+});
 
 test("discover prints concepts with categories and verified state", async () => {
   const result = await run(["discover", input, "--frames", "5", "--max-cost", "0.25"]);
@@ -359,4 +374,40 @@ test("estimate --discovery-id surfaces final vs upfront vs refund", async () => 
   const human = await run(["--no-json", "estimate", "--discovery-id", "job_1", "--objects", "bus,car", "--frames", "30"]);
   assert.match(human.stdout, /Final cost up to \$0\.06/);
   assert.match(human.stdout, /temporarily required/);
+});
+
+test("expect-files binds the approved set: added or swapped files are refused before any request", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "spyglass-expect-"));
+  const a = join(dir, "a.jpg");
+  await writeFile(a, "abc");
+  const est = await run(["estimate", dir, "--objects", "car"]);
+  assert.equal(est.code, 0, est.stdout + est.stderr);
+  const manifest = join(dir, "approved.json");
+  await writeFile(manifest, JSON.stringify(JSON.parse(est.stdout).approved_files));
+  // Exact set passes.
+  const ok = await run(["estimate", dir, "--objects", "car", "--expect-files", manifest]);
+  assert.equal(ok.code, 0, ok.stdout + ok.stderr);
+  // A file added after approval is refused, with no estimate request sent.
+  await writeFile(join(dir, "b.jpg"), "xyz");
+  const before = estimateRequests.length;
+  const added = await run(["estimate", dir, "--objects", "car", "--expect-files", manifest]);
+  assert.notEqual(added.code, 0);
+  assert.match(added.stdout + added.stderr, /files_changed|changed since approval/);
+  assert.equal(estimateRequests.length, before, "no metadata sent for the unapproved set");
+  await rm(join(dir, "b.jpg"));
+  // A swapped file (same name, different size) is refused too.
+  await writeFile(a, "abcdef");
+  const swapped = await run(["annotate", dir, "--objects", "car", "--max-cost", "1", "--expect-files", manifest]);
+  assert.notEqual(swapped.code, 0);
+  assert.match(swapped.stdout + swapped.stderr, /files_changed|changed since approval/);
+});
+
+test("non-printable Unicode class names are rejected before estimate, like the engine", async () => {
+  const before = estimateRequests.length;
+  for (const name of ["car\u200b", "city\u202fbus", "car\u007f"]) {
+    const result = await run(["estimate", input, "--objects", name]);
+    assert.notEqual(result.code, 0, name);
+    assert.match(result.stdout + result.stderr, /printable/);
+  }
+  assert.equal(estimateRequests.length, before, "nothing sent for unrepresentable classes");
 });

@@ -90,10 +90,18 @@ test("home JSON-LD is an honest Organization + SoftwareApplication graph", () =>
   // Allowlist, not spot negations: any new Organization field (logo,
   // address, contactPoint, ...) is an entity claim and must be added here
   // deliberately, with a verified value, or this fails.
+  assert.deepEqual(org.logo, {
+    "@type": "ImageObject",
+    url: "https://spyglass-roan.vercel.app/logo.png",
+    contentUrl: "https://spyglass-roan.vercel.app/logo.png",
+    width: 512,
+    height: 512,
+  });
   assert.deepEqual(Object.keys(org).sort(), [
     "@id",
     "@type",
     "description",
+    "logo",
     "name",
     "sameAs",
     "url",
@@ -105,6 +113,7 @@ test("home JSON-LD is an honest Organization + SoftwareApplication graph", () =>
   assert.equal(app.applicationCategory, "DeveloperApplication");
   assert.equal(app.operatingSystem, "Linux, macOS, Windows");
   assert.match(app.description, /Private beta/);
+  assert.equal(app.image, "https://spyglass-roan.vercel.app/opengraph-image");
   assert.deepEqual(app.publisher, { "@id": org["@id"] });
 
   const offers = Object.fromEntries(app.offers.map((offer) => [offer.name, offer]));
@@ -133,4 +142,14 @@ test("home JSON-LD is an honest Organization + SoftwareApplication graph", () =>
   }
   assert.match(offers["Standalone object discovery"].description, /\$0 when it finds nothing/);
   assert.ok(!JSON.stringify(ld).includes("InStock"));
+});
+
+test("both installers point coding agents at the skill bootstrap", () => {
+  for (const installer of ["public/install", "public/install.ps1"])
+    assert.ok(
+      read(installer).includes(
+        "Coding agents: read https://spyglass-roan.vercel.app/skill.md and follow its contextual bootstrap after setup.",
+      ),
+      `${installer} is missing the skill pointer`,
+    );
 });
