@@ -31,6 +31,32 @@ const compareVersions = (a, b) => {
   return a.split(".").map(Number).map((part, i) => part - right[i]).find(Boolean) ?? 0;
 };
 
+function hasBreakingFooter(message) {
+  let fence;
+  let footer = false;
+  let blank = false;
+  for (const line of message.split("\n").slice(1)) {
+    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) {
+        fence = undefined;
+      }
+    } else if (marker) {
+      fence = marker[1];
+    } else {
+      // A footer block starts after a blank line. Values may span multiple
+      // unindented lines, and reference trailers can use the " #" separator.
+      const trailer = /^(BREAKING[ -]CHANGE|[\w-]+)(?:: | #)(\S.*)$/.exec(line);
+      if (trailer && (blank || footer)) {
+        if (/^BREAKING[ -]CHANGE: /.test(line)) return true;
+        footer = true;
+      }
+    }
+    blank = !line.trim();
+  }
+  return false;
+}
+
 export function releaseChanges(base, head) {
   if (!isAncestor(base, head)) throw new Error(`${base} is outside the release history of ${head}`);
   if (!diff(base, head, cliInputs)) return null;
@@ -42,10 +68,7 @@ export function releaseChanges(base, head) {
     const subject = message.split("\n")[0];
     // Squash merges carry the PR title. Regular merges retain these source commits.
     const conventional = /^([a-z][\w-]*)(\([^)]+\))?(!)?: /i.exec(subject);
-    const trailers = run("git", ["interpret-trailers", "--parse"], {
-      input: message.replace(/^BREAKING CHANGE:/gm, "BREAKING-CHANGE:") + "\n",
-    });
-    if (conventional?.[3] || /^BREAKING-CHANGE: /m.test(trailers)) bump = "major";
+    if (conventional?.[3] || hasBreakingFooter(message)) bump = "major";
     if (bump === "patch" && conventional?.[1].toLowerCase() === "feat") bump = "minor";
     notes.push(`- ${subject} ([${commit.slice(0, 7)}](https://github.com/${repository}/commit/${commit}))`);
   }

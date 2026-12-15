@@ -77,9 +77,12 @@ test("CLI release plans follow package changes and recover a partial publish", a
   assert.equal(recovery.source, feature);
   assert.equal(recovery.integrity, "sha512-test");
   assert.equal(recovery.next.version, "1.0.0");
-  for (const trailer of ["BREAKING CHANGE", "BREAKING-CHANGE"]) {
+  for (const trailer of [
+    "BREAKING CHANGE: update the client\nThe old option is no longer accepted.",
+    "Refs #84\nBREAKING-CHANGE: update the client",
+  ]) {
     git("checkout", "--quiet", "--detach", feature);
-    const footer = commit(`fix(cli): rename an option\n\n${trailer}: update the client`, {
+    const footer = commit(`fix(cli): rename an option\n\n${trailer}`, {
       "cli/src/index.ts": trailer,
     });
     assert.equal((await planRelease(footer, metadata, missingRelease)).version, "1.0.0");
