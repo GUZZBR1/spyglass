@@ -40,8 +40,8 @@ The API returns the code in `error.code`. The CLI maps the HTTP status to an exi
 | `job_too_large` | 400 | 2 | The job is over 2 GB in total. |
 | `bad_objects` | 400 | 2 | The object names are empty, duplicated or too long. |
 | `bad_frames` | 400 | 2 | `--frames` is outside 1 to 2,000. |
-| `limit_reached` | 429 | 1 | Four jobs are already active, or the service budget is used up for now. Wait and try again. |
-| `rate_limited` | 429 | 1 | Too many requests. Wait a minute. The CLI retries reads up to 3 times. |
+| `limit_reached` | 429 | 1 | A usage limit refused the job. `error.reason` says which one (below). Nothing was charged. |
+| `rate_limited` | 429 | 1 | Too many requests in one minute. Wait `Retry-After` seconds, then retry. The CLI retries reads up to 3 times. |
 | `expired` | 400 | 2 | A browser login expired. Run `spyglass login` again. |
 | `expired` | 410 | 1 | The results were deleted after 24 hours. |
 | `not_ready` | 409 | 1 | The job has not completed. |
@@ -49,6 +49,33 @@ The API returns the code in `error.code`. The CLI maps the HTTP status to an exi
 | `not_found` | 404 | 1 | No job with that ID for this account. |
 
 Calls made directly to the API can also return `bad_json`, `bad_path`, `missing_key`, `use_parts`, `size_mismatch`, `bad_parts`, `missing_upload`, `missing_upload_id` (400 or 409), `not_expected`, `still_running` (409), `upload_not_found` (404) and `internal` (500).
+
+## Rate limits and retrying
+
+Requests are counted in fixed one-minute windows. The limits are 600 requests per minute per account, 5,000 result file downloads per minute per account, and lower per-address limits on the login endpoints (10 per minute, 60 per minute for login polling).
+
+When a limit is hit, the API answers `429` with code `rate_limited` and these headers:
+
+| Header | Meaning |
+|---|---|
+| `Retry-After` | Seconds until the current one-minute window ends. Wait at least this long before retrying. |
+| `RateLimit-Limit` | Requests allowed per minute for this scope. |
+| `RateLimit-Remaining` | Requests left in this window (`0` on a `429`). |
+| `RateLimit-Reset` | Seconds until the window resets, the same value as `Retry-After`. |
+
+The error body repeats the wait as `error.retry_after_seconds`, for clients that do not read headers. These headers are sent on the `429` response; successful responses do not carry them. Do not retry in a tight loop: wait the full `Retry-After`, and if you are polling a job, keep polling `GET /v1/jobs/:id` at a modest interval instead of creating new jobs. A `429` never charges anything.
+
+`limit_reached` is different: the job itself was refused by a usage limit, and `error.reason` names it. When several limits apply at once, `error.reasons` lists all of them and `error.reason` is the one that takes longest to clear.
+
+| `error.reason` | Meaning and fix |
+|---|---|
+| `active_jobs` | 4 jobs are already active. Wait for one to finish, or cancel one with `POST /v1/jobs/:id/cancel`. |
+| `discovery_quota` | The daily discovery quota for this account is used up. Try again tomorrow. |
+| `daily_cap` | The account's daily usage limit is used up. It is a rolling 24-hour window, so capacity returns gradually. |
+| `monthly_cap` | The account's monthly usage limit is used up. It is a rolling 30-day window. |
+| `service_budget` | The service-wide budget is used up for now. Try again later. |
+
+There is no `Retry-After` on `limit_reached`: these are rolling windows and running jobs, so there is no single reset time to promise. Check `spyglass limits` or `GET /v1/jobs?active=1` before retrying, and do not resubmit in a loop.
 
 ## Job failures
 

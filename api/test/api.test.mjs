@@ -31,7 +31,7 @@ const call = async (path, { token, method = "GET", json, body, headers = {} } = 
   const text = await response.text();
   let data = text;
   try { data = JSON.parse(text); } catch {}
-  return { status: response.status, data };
+  return { status: response.status, data, headers: response.headers };
 };
 
 // Grants are in image-equivalents (US$0.002 each) so balance assertions stay
@@ -57,6 +57,19 @@ const balance = async (token) => (await balanceMicro(token)) / 2000;
 const upload = (token, id) => call(`/v1/jobs/${id}/files/a.jpg`, { method: "PUT", token, body: "abc" });
 const start = (token, id) => call(`/v1/jobs/${id}/start`, { method: "POST", token });
 const cancel = (token, id) => call(`/v1/jobs/${id}/cancel`, { method: "POST", token });
+// A rate_limited 429 must say when to come back: Retry-After and the
+// RateLimit-* trio, all consistent with the body's retry_after_seconds.
+const assertRateLimited = (limited, limit) => {
+  assert.equal(limited.status, 429);
+  assert.equal(limited.data.error.code, "rate_limited");
+  assert.equal(typeof limited.data.error.message, "string");
+  const retryAfter = Number(limited.headers.get("retry-after"));
+  assert.ok(Number.isInteger(retryAfter) && retryAfter >= 1 && retryAfter <= 60, `retry-after ${retryAfter}`);
+  assert.equal(limited.headers.get("ratelimit-limit"), String(limit));
+  assert.equal(limited.headers.get("ratelimit-remaining"), "0");
+  assert.equal(limited.headers.get("ratelimit-reset"), String(retryAfter));
+  assert.equal(limited.data.error.retry_after_seconds, retryAfter);
+};
 
 test("needs a token, and admin needs the admin secret", async () => {
   assert.equal((await call("/v1/balance")).status, 401);
@@ -93,7 +106,14 @@ test("concurrent jobs cannot overspend", async () => {
 test("at most four active jobs", async () => {
   const { token } = await account("active", 10);
   for (const key of ["1", "2", "3", "4"]) await create(token, key);
-  assert.equal((await create(token, "5")).status, 429);
+  const fifth = await create(token, "5");
+  assert.equal(fifth.status, 429);
+  assert.equal(fifth.data.error.code, "limit_reached");
+  assert.equal(fifth.data.error.reason, "active_jobs");
+  assert.deepEqual(fifth.data.error.reasons, ["active_jobs"]);
+  // Rolling windows and job lifetimes have no reset instant to promise.
+  assert.equal(fifth.data.error.retry_after_seconds, undefined);
+  assert.equal(fifth.headers.get("retry-after"), null);
 });
 
 test("users cannot see or touch each other's jobs", async () => {
@@ -344,8 +364,7 @@ test("result-file probes are rate limited even when the job does not exist", asy
   for (let i = 0; i < limit; i++)
     assert.equal((await call("/v1/jobs/job_none/result/a", { token })).status, 404);
   const limited = await call("/v1/jobs/job_none/result/a", { token });
-  assert.equal(limited.status, 429);
-  assert.equal(limited.data.error.code, "rate_limited");
+  assertRateLimited(limited, limit);
 });
 
 test("scheduled cleanup runs the tracked-upload and rate-limit janitors", async () => {
@@ -362,7 +381,17 @@ test("device-code polling is bounded per client IP", async () => {
     assert.equal(pending.status, 202);
   }
   const limited = await call("/v1/auth/token", { method: "POST", json: { device_code: device.device_code }, headers: { "cf-connecting-ip": ip } });
-  assert.equal(limited.status, 429);
+  assertRateLimited(limited, limit);
+});
+
+test("per-IP auth limits carry retry headers, and plain errors keep their shape", async () => {
+  const ip = `device-${run}`;
+  for (let i = 0; i < 10; i++)
+    assert.equal((await call("/v1/auth/device", { method: "POST", headers: { "cf-connecting-ip": ip } })).status, 200);
+  assertRateLimited(await call("/v1/auth/device", { method: "POST", headers: { "cf-connecting-ip": ip } }), 10);
+  const unauthenticated = await call("/v1/balance");
+  assert.equal(unauthenticated.status, 401);
+  assert.deepEqual(Object.keys(unauthenticated.data.error).sort(), ["code", "message"]);
 });
 
 // Reaches into the local database, to set up states the API itself never leaves behind.
@@ -514,6 +543,8 @@ test("included discovery holds the fee and is capped per account per day", async
     json: { kind: "discover", included: true, files: [{ name: "v.mp4", size: 3 }], max_cost_micro: 250_000 },
     headers: { "idempotency-key": "inc-11" } });
   assert.equal(eleventh.status, 429, "included discovery cannot be farmed");
+  assert.equal(eleventh.data.error.code, "limit_reached");
+  assert.equal(eleventh.data.error.reason, "discovery_quota");
   assert.equal(await balance(token), 10_000, "cancelled holds are released in full");
 });
 
@@ -660,6 +691,7 @@ test("monthly cap counts purged jobs through the ledger", async () => {
     const third = await create(token, "cap-c", { files: [{ name: "v.mp4", size: 3 }], frames: 300, max_cost_micro: 1_000_000 });
     assert.equal(third.status, 429, "19,800 purged units + 300 exceeds the 20,000 monthly cap");
     assert.equal(third.data.error.code, "limit_reached");
+    assert.equal(third.data.error.reason, "monthly_cap");
   } finally {
     sql(`UPDATE ledger SET units = CASE kind WHEN 'reservation' THEN 1 ELSE 0 END WHERE ref IN ('${jobs[0]}', '${jobs[1]}') AND kind IN ('reservation', 'capture')`);
   }
