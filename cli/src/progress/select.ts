@@ -7,8 +7,11 @@ export type Mode = Exclude<Requested, "auto">;
 type Env = Record<string, string | undefined>;
 export type Terminal = { isTTY: boolean; columns: number; rows: number; colorDepth: number };
 
-/** Set by the agent's own shell: Claude Code, Codex, Antigravity, and the shared AI_AGENT. */
-const AGENT_VARS = ["CLAUDECODE", "AI_AGENT", "CODEX_SANDBOX", "CODEX_THREAD_ID", "CODEX_CI", "ANTIGRAVITY_AGENT"];
+/** Set by an agent's own shell. The list follows std-env's agent detection, plus Antigravity.
+ *  Any agent not listed still gets no drawing when it captures the output. */
+const AGENT_VARS = ["AI_AGENT", "CLAUDECODE", "CLAUDE_CODE", "CODEX_SANDBOX", "CODEX_THREAD_ID", "CODEX_CI",
+  "ANTIGRAVITY_AGENT", "OPENCODE", "GEMINI_CLI", "CURSOR_AGENT", "COPILOT_AGENT", "COPILOT_CLI", "AUGMENT_AGENT",
+  "JUNIE_DATA", "JUNIE_SHIM_PATH"];
 
 export const isAgent = (env: Env): boolean => AGENT_VARS.some((name) => env[name] !== undefined);
 

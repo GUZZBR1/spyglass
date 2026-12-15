@@ -18,7 +18,8 @@ test("auto picks the drawing only for a person at a capable terminal", () => {
   assert.equal(pick({}), "full");
   assert.equal(pick({ json: true }), "json");
   assert.equal(pick({ terminal: { isTTY: false } }), "plain");
-  for (const env of [{ CI: "true" }, { TERM: "dumb" }, { TERM: "linux" }, { LANG: "C" }, { CLAUDECODE: "1" }, { CODEX_SANDBOX: "x" }, { CODEX_THREAD_ID: "x" }, { ANTIGRAVITY_AGENT: "1" }, { AI_AGENT: "x" }])
+  for (const env of [{ CI: "true" }, { TERM: "dumb" }, { TERM: "linux" }, { LANG: "C" }, { CLAUDECODE: "1" }, { CODEX_SANDBOX: "x" }, { CODEX_THREAD_ID: "x" }, { ANTIGRAVITY_AGENT: "1" }, { AI_AGENT: "x" },
+    { OPENCODE: "1" }, { GEMINI_CLI: "1" }, { CURSOR_AGENT: "1" }, { COPILOT_CLI: "1" }])
     assert.equal(pick({ env }), "plain", JSON.stringify(env));
   assert.equal(pick({ terminal: { columns: 20 } }), "plain");
   for (const terminal of [{ columns: 32 }, { rows: 10 }, { colorDepth: 1 }]) assert.equal(pick({ terminal }), "compact");
@@ -141,6 +142,7 @@ test("the classic Windows console gets bar glyphs its fonts have", () => {
   assert.deepEqual(barGlyphs({}, "win32"), ["■", "□"]);
   assert.deepEqual(barGlyphs({ WT_SESSION: "1" }, "win32"), ["▰", "▱"]);
   assert.deepEqual(barGlyphs({}, "linux"), ["▰", "▱"]);
+  assert.deepEqual(barGlyphs({ WSL_DISTRO_NAME: "Ubuntu" }, "linux"), ["■", "□"], "WSL draws in the same console");
 });
 
 /** Runs the built CLI against the simulated API with stdout and stderr piped. */

@@ -32,7 +32,7 @@ const ICONS = { done: "✓", failed: "✗", pending: "○", active: "" };
 
 /** The classic Windows console's fonts have no ▰▱: it gets squares they do have. */
 export const barGlyphs = (env: Record<string, string | undefined>, platform: string): [string, string] =>
-  platform === "win32" && !env.WT_SESSION && !env.TERM_PROGRAM ? ["■", "□"] : ["▰", "▱"];
+  (platform === "win32" || env.WSL_DISTRO_NAME) && !env.WT_SESSION && !env.TERM_PROGRAM ? ["■", "□"] : ["▰", "▱"];
 
 /** `Labeling frames  ▰▰▰▱▱▱  30/50 · 60%` on one line. */
 export function compactLine(state: State, columns: number, level: Level, tick: number, [on, off]: [string, string] = ["▰", "▱"]): string {
