@@ -221,6 +221,31 @@ def make_fixture(root, fmt):
     return out
 
 
+def verify_fixture(dataset, fmt, result):
+    """Check deterministic fixture output independently of dataset quality policy.
+
+    Empty labels are valid for arbitrary deliveries, but this predictor supplies
+    two detections for each of three frames. YOLO segmentation rows must contain
+    polygon coordinates, not detection boxes.
+    """
+    summary = result["summary"]
+    if summary["images"] != 3 or summary["annotations"] != 6:
+        raise ValueError(f"{fmt}: expected 3 images and 6 annotations, got "
+                         f"{summary['images']} images and {summary['annotations']} annotations")
+    if fmt in ("yolo", "yolo-seg"):
+        for index in range(3):
+            path = Path(dataset) / "labels" / f"{index:06d}.txt"
+            rows = [line.split() for line in path.read_text().splitlines() if line.strip()]
+            if len(rows) != 2 or sorted(row[0] for row in rows) != ["0", "1"]:
+                raise ValueError(f"{fmt}: expected one label per fixture class in {path}")
+            for row in rows:
+                coordinates = len(row) - 1
+                if fmt == "yolo-seg" and (coordinates < 6 or coordinates % 2):
+                    raise ValueError(f"{fmt}: expected polygon coordinates in {path}")
+                if fmt == "yolo" and coordinates != 4:
+                    raise ValueError(f"{fmt}: expected bounding box coordinates in {path}")
+
+
 def describe(result):
     lines = [f"{result['format']}: {result['summary']['images']} images, "
              f"{result['summary']['annotations']} annotations, "
@@ -248,7 +273,9 @@ def main():
     failed = False
     with tempfile.TemporaryDirectory(prefix="spyglass-labelint-") as tmp:
         for fmt in ("coco", "yolo", "yolo-seg"):
-            result = gate_dataset(make_fixture(tmp, fmt), fmt)
+            dataset = make_fixture(tmp, fmt)
+            result = gate_dataset(dataset, fmt)
+            verify_fixture(dataset, fmt, result)
             print("\n".join(describe(result)))
             failed = failed or bool(result["blocking"])
     if failed:

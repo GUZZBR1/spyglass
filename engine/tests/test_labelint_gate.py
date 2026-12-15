@@ -108,7 +108,9 @@ def test_unsplit_shape_detection(tmp_path):
 
 @pytest.mark.parametrize("fmt", ["coco", "yolo", "yolo-seg"])
 def test_valid_export_passes_the_gate(labelint, tmp_path, fmt):
-    result = gate.gate_dataset(gate.make_fixture(tmp_path, fmt), fmt)
+    dataset = gate.make_fixture(tmp_path, fmt)
+    result = gate.gate_dataset(dataset, fmt)
+    gate.verify_fixture(dataset, fmt, result)
     print("\n".join(gate.describe(result)))
     assert result["blocking"] == []
     if fmt == "coco":
@@ -225,3 +227,24 @@ def test_unexpected_labelint_exit_fails_even_with_json(monkeypatch):
         returncode=3, stdout='{"issues": [], "summary": {}}', stderr="crashed"))
     with pytest.raises(RuntimeError, match="exit 3"):
         gate.run_labelint("data.yaml")
+
+
+@pytest.mark.parametrize("fmt", ["yolo", "yolo-seg"])
+def test_fixture_rejects_lost_annotations(labelint, tmp_path, fmt):
+    dataset = gate.make_fixture(tmp_path, fmt)
+    for path in (dataset / "labels").glob("*.txt"):
+        path.write_text("")
+    result = gate.gate_dataset(dataset, fmt)
+    assert result["blocking"] == []  # Empty labels remain valid for real datasets.
+    with pytest.raises(ValueError, match="expected 3 images and 6 annotations"):
+        gate.verify_fixture(dataset, fmt, result)
+
+
+def test_segmentation_fixture_rejects_detection_boxes(labelint, tmp_path):
+    dataset = gate.make_fixture(tmp_path, "yolo-seg")
+    for path in (dataset / "labels").glob("*.txt"):
+        path.write_text("0 0.42 0.375 0.44 0.5\n1 0.725 0.78125 0.25 0.1875\n")
+    result = gate.gate_dataset(dataset, "yolo-seg")
+    assert result["blocking"] == []
+    with pytest.raises(ValueError, match="expected polygon coordinates"):
+        gate.verify_fixture(dataset, "yolo-seg", result)
