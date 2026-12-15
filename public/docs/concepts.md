@@ -25,7 +25,7 @@ A job moves through these states, in order:
 | `processing` | spyglass is selecting frames and labeling them. |
 | `completed` | The dataset is ready to download. |
 | `failed` | The job stopped. The `error` field says why. |
-| `cancelled` | The job was cancelled. It cost $0. |
+| `cancelled` | The job was cancelled. It cost $0, except that an `--objects auto` run cancelled while uploading keeps the $0.25 discovery hold. |
 
 ## Your data
 

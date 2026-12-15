@@ -17,38 +17,53 @@ All amounts are in US dollars (USD). The API accounts in microdollars
 |---|---|---|---|
 | Video annotation | $0.10 per minute at 1 FPS ($6.00 per hour) | per produced frame, `ceil(frames * 5000 / 3)` | 100,000 per minute at 1 FPS |
 | Image annotation | $2.00 per 1,000 images ($0.002 each) | per produced image | 2,000 per image |
-| Object discovery with `annotate --objects auto` | Included ($0 net) | up to 20 sampled frames | 0 net (see hold below) |
+| Object discovery with `annotate --objects auto` | Included, via a $0.25 hold that is refunded (one exception below) | up to 20 sampled frames, within a per-account daily cap on included discovery | 250,000 hold; 0 net when refunded |
 | Standalone `spyglass discover` | $0.25 flat per execution when it finds objects; $0 when it finds nothing | per execution, any number of sampled frames up to 20 | 250,000, or 0 when empty |
-| Failed, cancelled or timed-out job | $0 | per job | 0 |
+| Failed, cancelled or timed-out job | $0 for the job itself | per job | 0 (discovery-hold exception below) |
 
 Video density scales linearly: 2 FPS is $0.20 per minute, 0.5 FPS is $0.05
 per minute. You pay only for processed frames/images that are actually
 produced.
 
-Cancelling a job costs $0 in any state — uploading, queued or processing.
-The reserved amount is released in full. Frames of a job cancelled after
-queueing may still count toward service usage caps, but no money is charged.
+Cancelling a job costs $0 in any state — uploading, queued or processing —
+and its own reservation is released in full. Frames of a job cancelled after
+queueing may still count toward service usage caps, but no money is charged
+for the job itself.
+
+**One exception:** with `annotate --objects auto`, cancelling the annotation
+while it is still **uploading** does **not** refund the $0.25 discovery hold,
+so that run costs $0.25. Discovery was already delivered by then, and
+refunding it would make standalone discovery free on request. The hold is
+refunded when the annotation completes, fails, times out, or is cancelled
+after queueing (queued or processing).
 
 ## Four numbers that are not the same thing
 
 1. **Unit price** — the table above: $0.10 per minute of video at 1 FPS,
    $2.00 per 1,000 images, $0.25 for a standalone discovery that finds
    objects.
-2. **Promotional balance** — each invited account receives **$20.00**
-   (20,000,000 microdollars) of free processing balance. This is not a price
+2. **Promotional balance** — an invite grants free processing balance,
+   **$20.00 by default** (20,000,000 microdollars); an individual invite may
+   grant a different amount, so your balance is whatever your invite
+   granted. This is not a price
    and not unlimited use: it is a finite balance that job costs are charged
    against, and it cannot be bought or topped up while there are no payments.
-3. **Maximum authorized cost** — every job runs under a ceiling you set with
-   `--max-cost <dollars>` (API: `max_cost_micro`). The job's maximum is
-   reserved from your balance when it starts, and a job **never costs more
-   than the maximum you authorized**. If the estimate exceeds your ceiling,
-   nothing runs and nothing is charged. For `annotate --objects auto`, the
-   ceiling must also cover a $0.25 discovery hold that is refunded when the
-   annotation completes, so the net maximum is the annotation alone.
+3. **Maximum authorized cost** — the ceiling you set with
+   `--max-cost <dollars>` (API: `max_cost_micro`). It is a cap, not a charge
+   and not the amount reserved: what is reserved from your balance, when the
+   job is created, is the job's **estimated maximum** (the most the requested
+   frames/images can produce at the unit prices), and a job **never costs
+   more than the maximum you authorized**. If the estimated maximum exceeds
+   your ceiling, nothing runs and nothing is charged. For
+   `annotate --objects auto`, the ceiling must also cover the $0.25
+   discovery hold, so the amount to authorize is annotation plus hold; the
+   hold is refunded as described above, making the net maximum the
+   annotation alone — except cancelling while still uploading, which keeps
+   the $0.25 hold.
 4. **Actual (settled) cost** — what you finally pay: only the frames/images
    actually produced, at the unit prices above. The unused part of the
    reservation is released. A job that fails, is cancelled or times out
-   settles at $0.
+   settles at $0 for itself, subject to the discovery-hold exception above.
 
 ## The server is the price authority
 

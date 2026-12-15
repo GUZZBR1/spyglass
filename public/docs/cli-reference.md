@@ -41,7 +41,7 @@ spyglass <command> [options]
 | `jobs` | Lists the 20 most recent jobs. |
 | `status <job>` | Prints the state of a job. |
 | `download <job>` | Waits for the job, up to 90 minutes (45 before CLI 0.2.1), then downloads the dataset. |
-| `cancel <job>` | Cancels a job. Costs $0 in any state. |
+| `cancel <job>` | Cancels a job. Costs $0 in any state, except that cancelling an `--objects auto` run while uploading keeps the $0.25 discovery hold. |
 
 ## Options for `estimate` and `annotate`
 
@@ -147,7 +147,7 @@ With `--objects auto`, the estimate covers both steps:
 }
 ```
 
-`max_cost_micro` is the amount to authorize with `--max-cost`: the annotation plus the discovery hold. The hold is refunded when the annotation completes, so `net_max_cost_micro` is the most the run costs.
+`max_cost_micro` is the amount to authorize with `--max-cost`: the annotation plus the discovery hold. The hold is refunded when the annotation completes, fails, times out, or is cancelled after queueing, so `net_max_cost_micro` is then the most the run costs; cancelling while still uploading does not refund it, because discovery was already delivered.
 
 ### Annotate
 
@@ -228,7 +228,7 @@ Progress goes to stderr. When stdout is not a terminal, or with `--json`, each e
 - `uploaded`: a file is uploaded. Fields: `files` (done so far) and `total` (files in the job).
 - `job_state`: the job state changed while waiting. Fields: `job` and `state`.
 - `download`: the dataset download reached a multiple of 50 files, or the last file. Fields: `files` (done so far) and `total`.
-- `discovered`: `annotate --objects auto` finished discovery. Fields: `job` (the discovery job), `objects` (the names to label) and `cost_used_micro` (the discovery hold, refunded when the annotation completes).
+- `discovered`: `annotate --objects auto` finished discovery. Fields: `job` (the discovery job), `objects` (the names to label) and `cost_used_micro` (the discovery hold, refunded unless the annotation is cancelled while still uploading).
 - `downloading`: a direct media link is fetched to this machine before the upload. Fields: `file` (the file name).
 - `results_expired`: the results of an earlier job with the same settings were deleted, so a new job starts and is charged again. Fields: `job` (the expired job).
 - `rate_limited`: the API answered 429 to a read request, and the CLI waits and retries, up to three times. Fields: `wait_seconds`, always 30.
