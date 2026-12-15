@@ -51,10 +51,14 @@ test("CLI release plans follow package changes and recover a partial publish", a
   assert.equal(patch.version, "0.4.3");
   assert.match(patch.notes, /update instructions/);
   assert.doesNotMatch(patch.notes, /external components/);
+  const example = commit("docs(cli): show a commit example\n\n```\nBREAKING CHANGE: example\n```", {
+    "cli/README.md": "example",
+  });
+  assert.equal((await planRelease(example, metadata, missingRelease)).version, "0.4.3");
   const lockfile = commit("chore(deps): update CLI dependency", { "cli/package-lock.json": "{}" });
   assert.equal((await planRelease(lockfile, metadata, missingRelease)).version, "0.4.3");
 
-  const feature = commit("feat(cli): support a new mode", { "cli/src/index.ts": "second" });
+  const feature = commit("FEAT(cli): support a new mode", { "cli/src/index.ts": "second" });
   const minor = await planRelease(feature, metadata, missingRelease);
   assert.equal(minor.version, "0.5.0");
   const breaking = commit("fix(cli)!: remove an obsolete flag", { "cli/src/index.ts": "third" });
@@ -73,6 +77,13 @@ test("CLI release plans follow package changes and recover a partial publish", a
   assert.equal(recovery.source, feature);
   assert.equal(recovery.integrity, "sha512-test");
   assert.equal(recovery.next.version, "1.0.0");
+  for (const trailer of ["BREAKING CHANGE", "BREAKING-CHANGE"]) {
+    git("checkout", "--quiet", "--detach", feature);
+    const footer = commit(`fix(cli): rename an option\n\n${trailer}: update the client`, {
+      "cli/src/index.ts": trailer,
+    });
+    assert.equal((await planRelease(footer, metadata, missingRelease)).version, "1.0.0");
+  }
   git("tag", "cli-v0.5.0", feature);
   assert.deepEqual(await planRelease(feature, published, async () => ({ draft: false })), { mode: "skip" });
   assert.equal((await planRelease(feature, published, missingRelease)).mode, "recover");

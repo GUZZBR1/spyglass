@@ -42,8 +42,11 @@ export function releaseChanges(base, head) {
     const subject = message.split("\n")[0];
     // Squash merges carry the PR title. Regular merges retain these source commits.
     const conventional = /^([a-z][\w-]*)(\([^)]+\))?(!)?: /i.exec(subject);
-    if (conventional?.[3] || /^BREAKING[ -]CHANGE: /m.test(message)) bump = "major";
-    if (bump === "patch" && conventional?.[1] === "feat") bump = "minor";
+    const trailers = run("git", ["interpret-trailers", "--parse"], {
+      input: message.replace(/^BREAKING CHANGE:/gm, "BREAKING-CHANGE:") + "\n",
+    });
+    if (conventional?.[3] || /^BREAKING-CHANGE: /m.test(trailers)) bump = "major";
+    if (bump === "patch" && conventional?.[1].toLowerCase() === "feat") bump = "minor";
     notes.push(`- ${subject} ([${commit.slice(0, 7)}](https://github.com/${repository}/commit/${commit}))`);
   }
   if (notes.length === 0) notes.push("- Updated the distributed CLI files.");
@@ -148,7 +151,7 @@ function pack(plan, output, metadata) {
     npm(["ci", "--ignore-scripts"], cwd);
     npm(["run", "typecheck"], cwd);
     npm(["test"], cwd);
-    npm(["version", plan.version, "--no-git-tag-version", "--ignore-scripts"], cwd);
+    npm(["version", plan.version, "--allow-same-version", "--no-git-tag-version", "--ignore-scripts"], cwd);
     const manifestPath = join(cwd, "package.json");
     const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
     // npm retains these fields when publishing a tarball. They allow a retry
