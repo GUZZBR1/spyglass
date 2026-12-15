@@ -71,7 +71,10 @@ const run = (args, env = {}) => new Promise((resolve) => {
   let stdout = "", stderr = "";
   child.stdout.on("data", (c) => (stdout += c));
   child.stderr.on("data", (c) => (stderr += c));
-  const stable = (text) => text.replaceAll(home, "<home>").replaceAll(api, "<api>").replace(/elapsed_seconds":\d+/g, 'elapsed_seconds":0').replace(/"mtime":[\d.]+/g, '"mtime":0');
+  // Measured stage seconds are real clock readings; the fixture pins their
+  // presence and shape, not their values. Deterministic sampling seconds
+  // (requested/effective interval, source duration) keep their values.
+  const stable = (text) => text.replaceAll(home, "<home>").replaceAll(api, "<api>").replace(/elapsed_seconds":\d+/g, 'elapsed_seconds":0').replace(/"mtime":[\d.]+/g, '"mtime":0').replace(/"(?!(?:requested_interval|effective_interval|duration)_seconds")(\w+_seconds)":[\d.]+/g, '"$1":0');
   child.on("close", (code) => resolve({ code, stdout: stable(stdout), stderr: stable(stderr) }));
 });
 

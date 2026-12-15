@@ -51,8 +51,12 @@ function base64(bytes) {
  * per frame per round), any positive keeps the concept, and if the cap or
  * an error leaves frames unchecked the concept stays, verified null.
  * `readFrame(index)` returns the sampled frame bytes or null.
+ * `stats`, when given, is mutated with the measured shape of the stage:
+ * `calls` counts actual Clef invocations (attempted, failed included)
+ * and `ambiguous` the concepts selected for checking, so the caller can
+ * record verification_seconds beside verification_calls.
  */
-export async function verifyConcepts(ai, report, readFrame, onFailure = () => {}) {
+export async function verifyConcepts(ai, report, readFrame, onFailure = () => {}, stats = null) {
   const concepts = Array.isArray(report.concepts) ? report.concepts : [];
   for (const concept of concepts) concept.verified = null;
   let notified = false;
@@ -80,6 +84,7 @@ export async function verifyConcepts(ai, report, readFrame, onFailure = () => {}
       checks: [],
     }));
 
+  if (stats) { stats.calls ??= 0; stats.ambiguous = ambiguous.length; }
   for (let round = 0; round < MAX_FRAMES_PER_CONCEPT; round++) {
     const byFrame = new Map();
     for (const entry of ambiguous) {
@@ -100,6 +105,7 @@ export async function verifyConcepts(ai, report, readFrame, onFailure = () => {}
             instructions: `Is there a ${entry.concept.name} visible in this image?`,
           };
         });
+        if (stats) stats.calls += 1;
         const response = await ai.run("@cf/cloudflare/clef-2", {
           model: "clef-2",
           state: "A sampled frame from the user's input.",

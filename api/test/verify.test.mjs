@@ -181,3 +181,21 @@ test("evidence preservation failure or overflow never sinks delivery", async () 
     "evidence_preservation_failed");
   assert.equal(broken.evidence.verifier_rejections.length, 1);
 });
+
+test("stats count actual Clef calls, grouped per frame", async () => {
+  const ai = { run: async (model, input) => ({
+    answers: Object.fromEntries(Object.keys(input.questions).map((key) => [key, { noul: 0.9 }])),
+  }) };
+  const report = { concepts: [
+    { name: "chicken wing", categories: { food: 1 }, frames_seen: 1, frame_indices: [0] },
+    { name: "glasses", categories: { physical_object: 1, clothing: 1 }, frames_seen: 1, frame_indices: [1] },
+  ] };
+  const stats = { calls: 0, ambiguous: 0 };
+  await verifyConcepts(ai, report, frame, () => {}, stats);
+  assert.equal(stats.ambiguous, 2);
+  assert.equal(stats.calls, 2, "one call per frame round, not per concept");
+  const noAi = { concepts: report.concepts };
+  const noAiStats = { calls: 0, ambiguous: 0 };
+  await verifyConcepts(undefined, noAi, frame, () => {}, noAiStats);
+  assert.equal(noAiStats.calls, 0);
+});

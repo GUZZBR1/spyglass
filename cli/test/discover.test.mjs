@@ -189,6 +189,18 @@ test("discover prints concepts with categories and verified state", async () => 
   assert.ok(data.expires_at > Math.floor(Date.now() / 1000));
   assert.equal(data.cost_used_micro, 250_000);
   assert.equal(data.cost_used_usd, 0.25);
+  // Final JSON carries merged stage timings: client upload and command
+  // wall measured here, download not applicable, server fields explicit.
+  assert.equal(typeof data.timings.client_upload_seconds, "number");
+  assert.equal(data.timings.client_download_seconds, null);
+  assert.equal(data.timings.unavailable.client_download_seconds, "not_applicable");
+  assert.ok(data.timings.wall_seconds >= data.timings.client_upload_seconds);
+  assert.equal(data.timings.queue_seconds, null);
+  assert.equal(data.timings.unavailable.queue_seconds, "not_reported_by_server");
+  assert.equal(data.timings.first_caption_batch_seconds, null);
+  assert.equal(data.timings.unavailable.first_caption_batch_seconds, "not_reported_by_server");
+  assert.equal(data.timings.first_inference_seconds, null);
+  assert.equal(data.timings.unavailable.first_inference_seconds, "not_reported_by_server");
   const again = await run(["discover", input, "--frames", "5", "--max-cost", "0.25"]);
   assert.equal(JSON.parse(again.stdout).id, data.id, "same command resumes, never double-bills");
   assert.ok(resumeHeaders.length > 0 && resumeHeaders.every((h) => h === "1"), "CLI opts into sequence resolution on create and lookup");
@@ -250,6 +262,15 @@ test("annotate --objects auto discovers, skips verified-absent, annotates within
   assert.equal(annotateJob.config.files, undefined, "annotate leg sends no file specs");
   assert.equal(uploads - beforeUploads, 1, "the single input is uploaded once, for discovery only");
   assert.equal(uploadsByJob[annotateJob.id] ?? 0, 0, "nothing is uploaded to the annotate job");
+  // Annotate timings merge client upload/download/wall; the discovery job
+  // keeps its own timings beside them, clocks never fused.
+  assert.equal(typeof data.timings.client_upload_seconds, "number");
+  assert.equal(typeof data.timings.client_download_seconds, "number");
+  assert.ok(data.timings.wall_seconds >= data.timings.client_upload_seconds);
+  assert.ok(data.timings.wall_seconds >= data.timings.client_download_seconds);
+  assert.equal(typeof data.discovery_timings.client_upload_seconds, "number");
+  assert.equal(data.discovery_timings.client_download_seconds, null);
+  assert.equal(data.discovery_timings.unavailable.client_download_seconds, "not_applicable");
 });
 
 test("annotate --objects auto keeps the paid annotation when only the discovery expired", async () => {

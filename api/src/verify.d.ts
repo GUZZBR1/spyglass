@@ -8,4 +8,5 @@ export declare function verifyConcepts(
   report: { concepts?: Array<Record<string, unknown>> },
   readFrame: (index: number) => Promise<Uint8Array | null>,
   onFailure?: () => void,
+  stats?: { calls: number; ambiguous: number },
 ): Promise<{ concepts?: Array<Record<string, unknown>> }>;

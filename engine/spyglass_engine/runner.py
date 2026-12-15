@@ -74,21 +74,46 @@ class _Progress:
         return self.latest
 
 
-def _execute(job, produce):
-    """Download inputs, let produce(inputs, output, on_progress) build outputs + report, upload, report back."""
+def _execute(job, produce, model_load_seconds=None, model_load_unavailable_reason=None):
+    """Download inputs, let produce(inputs, output, on_progress) build outputs + report, upload, report back.
+
+    Input download and output upload are measured here (runner monotonic
+    clock) and merged into report.timings, with the container's model load
+    when the caller attributes one to this job. The dataset's report.json
+    is rewritten with the merged timings before upload, except
+    output_upload_seconds itself: it is only known after the upload, so
+    the file declares it unavailable (measured_after_dataset_upload) and
+    the copy sent to the API carries the measured value.
+    """
+    from .timings import measured, new_timings, unavailable
+
     with tempfile.TemporaryDirectory(prefix="spyglass-job-") as tmp:
         inputs, output = Path(tmp) / "in", Path(tmp) / "out"
         inputs.mkdir()
         progress = _Progress(job)
         try:
+            download_started = time.monotonic()
             for name in job["files"]:
                 if Path(name).name != name:
                     raise ValueError("unsafe file name")
                 with _call(job, "GET", f"inputs/{urllib.parse.quote(name)}") as response, open(inputs / name, "wb") as file:
                     shutil.copyfileobj(response, file)
+            input_download_seconds = time.monotonic() - download_started
             report = produce(inputs, output, progress)
+            timings = report.setdefault("timings", new_timings())
+            measured(timings, "input_download_seconds", input_download_seconds)
+            if model_load_seconds is not None:
+                measured(timings, "model_load_seconds", model_load_seconds)
+            elif model_load_unavailable_reason:
+                unavailable(timings, "model_load_seconds", model_load_unavailable_reason)
+            unavailable(timings, "output_upload_seconds", "measured_after_dataset_upload")
+            report_file = output / "report.json"
+            if report_file.is_file():
+                report_file.write_text(json.dumps(report, indent=2, ensure_ascii=False))
+            upload_started = time.monotonic()
             with ThreadPoolExecutor(8) as pool:  # thousands of small files; one at a time takes minutes
                 list(pool.map(lambda path: _upload(job, output, path), sorted(p for p in output.rglob("*") if p.is_file())))
+            measured(timings, "output_upload_seconds", time.monotonic() - upload_started)
             result = {"report": report}
         except Exception as error:
             print(f"job {job['id']} failed: {type(error).__name__}: {error}")
@@ -103,35 +128,73 @@ def _execute(job, produce):
                 raise
 
 
-def run_job(job, predict):
+def run_job(job, predict, first_use=None):
     # Lazy: the discover app imports this module for run_discover_job, and its
     # image must not need the annotate/export stack (cv2, pycocotools).
     from .pipeline import annotate
 
     config = job["config"]
-    _execute(job, lambda inputs, output, on_progress: annotate(
-        [inputs], config["objects"], output, predict, config["format"],
-        config["frames"], config["interval"], config["dedup"], on_progress=on_progress))
+    claim = first_use.begin() if first_use is not None else None
+    try:
+        _execute(job, lambda inputs, output, on_progress: annotate(
+            [inputs], config["objects"], output, predict, config["format"],
+            config["frames"], config["interval"], config["dedup"], on_progress=on_progress,
+            first_inference_expected=None if first_use is None else claim is not None,
+            on_first_inference=_first_call_marker(first_use, claim)),
+            model_load_seconds=claim.load_seconds if claim else None,
+            model_load_unavailable_reason=None if claim or first_use is None else "warm_container")
+    finally:
+        if claim is not None:
+            claim.finish()
 
 
-def run_discover_job(job, caption, extract, caption_batch=None, batch_size=8, caption_config=None):
+def _first_call_marker(first_use, claim):
+    """Callback for the first model call: consumes the claim if this job
+    holds it, and records container-wide that a call happened either way,
+    so a released claim can never be re-attributed after real inference."""
+    if first_use is None:
+        return None
+    return claim.mark_attempted if claim is not None else first_use.mark_attempted
+
+
+def run_discover_job(job, caption, extract, caption_batch=None, batch_size=8, caption_config=None,
+                     first_use=None):
     from .discover import discover
 
     config = job["config"]
-    _execute(job, lambda inputs, output, on_progress: discover(
-        inputs, output, caption, extract, config.get("frames", 20),
-        on_progress=on_progress, caption_batch=caption_batch, batch_size=batch_size,
-        caption_config=caption_config))
+    claim = first_use.begin() if first_use is not None else None
+    try:
+        _execute(job, lambda inputs, output, on_progress: discover(
+            inputs, output, caption, extract, config.get("frames", 20),
+            on_progress=on_progress, caption_batch=caption_batch, batch_size=batch_size,
+            caption_config=caption_config,
+            first_caption_expected=None if first_use is None else claim is not None,
+            on_first_caption=_first_call_marker(first_use, claim)),
+            model_load_seconds=claim.load_seconds if claim else None,
+            model_load_unavailable_reason=None if claim or first_use is None else "warm_container")
+    finally:
+        if claim is not None:
+            claim.finish()
 
 
 def main():
     from .model import Sam3
 
-    secret, model, lock = os.environ["RUNNER_SECRET"], Sam3(), threading.Lock()
+    secret, lock = os.environ["RUNNER_SECRET"], threading.Lock()
+    load_started = time.monotonic()
+    model = Sam3()
+    load_seconds = time.monotonic() - load_started
+    from .timings import ContainerFirstUse
+
+    first_use = ContainerFirstUse(load_seconds)
 
     def work(job):
         with lock:  # one inference at a time
-            run_job(job, model)
+            # The first job to reach inference carries the load and its
+            # first-call duration; a job failing before inference does not
+            # consume that attribution, and later jobs declare both
+            # unavailable (warm_container), never 0.
+            run_job(job, model, first_use=first_use)
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):

@@ -96,7 +96,13 @@ def test_discover_job_frame_failures_keep_stage_timings(tmp_path, monkeypatch):
     assert [(f["frame"], f["error"]) for f in report["failures"]] == [
         (0, "RuntimeError: caption exploded"), (1, "RuntimeError: extract exploded"),
     ]
-    assert report["timings"] == {
+    timings = report["timings"]
+    # Legacy keys keep their exact meanings; the shared fields sit beside
+    # them, with first_caption_batch the first (failed) caption call and every stage
+    # this layer does not measure null with its reason, never 0.
+    assert {key: timings[key] for key in (
+        "select_seconds", "aggregate_seconds", "total_seconds", "caption_seconds",
+        "extract_seconds", "caption_per_frame", "extract_per_frame")} == {
         "select_seconds": 0,
         "aggregate_seconds": 0,
         "total_seconds": 20.02,
@@ -105,6 +111,17 @@ def test_discover_job_frame_failures_keep_stage_timings(tmp_path, monkeypatch):
         "caption_per_frame": [12, 0, 0, 0],
         "extract_per_frame": [None, 8, 0, 0],
     }
+    assert timings["first_caption_batch_seconds"] == 12.0
+    assert timings["warmup_seconds"] is None
+    assert timings["unavailable"]["warmup_seconds"] == "not_isolated_from_first_call"
+    assert timings["frame_extraction_seconds"] == 0.0
+    assert timings["export_seconds"] == 0.0
+    assert timings["annotation_seconds"] is None
+    assert timings["unavailable"]["annotation_seconds"] == "not_applicable"
+    assert timings["verification_seconds"] is None
+    assert timings["unavailable"]["verification_seconds"] == "measured_by_api"
+    assert timings["queue_seconds"] is None
+    assert timings["client_upload_seconds"] is None
 
 
 def _truncated_jpeg(path):

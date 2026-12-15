@@ -38,10 +38,17 @@ app = modal.App("spyglass-discover", image=image)
 class Discover:
     @modal.enter()
     def load(self):
+        import time
+
         from spyglass_engine.discover import Discoverer, SpanExtractor
 
+        started = time.monotonic()
         self.discoverer = Discoverer()
         self.extractor = SpanExtractor()
+        load_seconds = time.monotonic() - started
+        from spyglass_engine.timings import ContainerFirstUse
+
+        self.first_use = ContainerFirstUse(load_seconds)
         weights.commit()
 
     @modal.method()
@@ -56,8 +63,14 @@ class Discover:
             except Exception:
                 return None
 
+        # Only the first job to reach captioning in this container carries
+        # the model load and its first-caption-batch duration; a job
+        # failing before captioning does not consume that attribution, and
+        # a job on a warm container declares both null (warm_container),
+        # never 0.
         run_discover_job(
             job,
+            first_use=self.first_use,
             caption=lambda image: self.discoverer.caption(image)["phrases"],
             extract=self.extractor.spans,
             # Batched captioning by default; SPYGLASS_CAPTION_BATCH=0

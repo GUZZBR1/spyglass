@@ -284,7 +284,13 @@ Read `report.json` in the output and summarize honestly: images produced, detect
 classes with zero detections, failures. If `sampling.interval_honoured` is `false`, the frame
 budget could not cover the requested `--interval`: tell the user the requested and effective
 spacing (`sampling.requested_interval_seconds` vs `sampling.effective_interval_seconds`) and
-the reason, instead of presenting the dataset as sampled at the interval they asked for. Annotations are model output (SAM 3), not human
+the reason, instead of presenting the dataset as sampled at the interval they asked for. For
+timing questions, read `timings` in the final JSON: measured stage seconds that may overlap
+(never sum them; `wall_seconds` is the total), with unmeasured stages `null` and the reason
+in `timings.unavailable`. `first_inference_seconds` / `first_caption_batch_seconds` are the
+whole first model call (ordinary work included), not isolated warmup — `warmup_seconds`
+stays `null` (`not_isolated_from_first_call`) until a measurement separates the overhead, so
+do not report the first call as warmup cost. Annotations are model output (SAM 3), not human
 reviewed; no detection does not prove an object is absent. If a class came back empty, say so
 and suggest the likely cause (name too specific, object absent, frames too sparse) instead of
 silently delivering a dataset missing a class. If the whole dataset has zero objects, the
