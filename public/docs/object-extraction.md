@@ -30,6 +30,24 @@ Examples that are rejected:
 --objects "hand,hand"        duplicate name
 ```
 
+## Separate the class from the detection prompt
+
+The class name is the label your dataset carries. What the model is asked to find can be a
+different expression, one prompt per class, chosen by you:
+
+```bash
+spyglass annotate ./boards --objects "pcb,cable" \
+  --prompt "pcb=green board with electronic components and copper traces" --max-cost 1.00
+```
+
+The dataset still contains the class `pcb`; the prompt actually used is recorded in
+`manifest.json` and `report.json`. Without `--prompt`, the class name itself is the prompt,
+and the price is identical either way. Use a visual-description prompt selectively — for a
+technical or jargon class the model may miss by name — not as a blanket rewrite of every
+class: on held-out images, describing every class indiscriminately made results worse, while
+a description rescued classes like `pcb` that the name alone never found. spyglass does not
+reformulate prompts or retry zero-detection classes automatically.
+
 ## Class IDs
 
 The order of the names sets the class IDs in the dataset. In YOLO and YOLO-seg labels, `data.yaml` and `manifest.json`, the first name is class `0`. In COCO, `category_id` starts at `1`.

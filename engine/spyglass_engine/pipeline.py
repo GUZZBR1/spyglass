@@ -38,13 +38,47 @@ class ModelInput(NamedTuple):
     height: int
 
 
-def clean_concepts(concepts):
-    cleaned = [c.strip() for c in concepts if c.strip()]
-    if not 0 < len(cleaned) <= MAX_CONCEPTS:
+def clean_object_specs(concepts):
+    """[{class, prompt, prompt_source}] from names and/or {class, prompt}.
+
+    The class is the identity the dataset carries; the prompt is the single
+    expression the model is asked to find, defaulting to the class name.
+    No reformulation happens here: choosing a prompt is the caller's job.
+    """
+    specs = []
+    for entry in concepts:
+        if isinstance(entry, dict):
+            if set(entry) - {"class", "prompt"}:
+                raise frames.InputError("concepts must be names or {class, prompt} objects")
+            name, prompt = entry.get("class"), entry.get("prompt")
+        else:
+            name, prompt = entry, None
+            if isinstance(name, str) and not name.strip():
+                continue  # blank entries were filtered before {class, prompt} existed
+        if not isinstance(name, str) or not name.strip():
+            raise frames.InputError("concepts must be names or {class, prompt} objects")
+        name = name.strip()
+        if prompt is not None:
+            if not isinstance(prompt, str) or not prompt.strip():
+                raise frames.InputError("prompt must be a non-empty string")
+            prompt = prompt.strip()
+        specs.append({"class": name, "prompt": prompt or name,
+                      "prompt_source": "explicit" if prompt and prompt != name else "class_name"})
+    if not 0 < len(specs) <= MAX_CONCEPTS:
         raise frames.InputError(f"give between 1 and {MAX_CONCEPTS} concepts")
-    if len(set(cleaned)) != len(cleaned) or any(len(c) > 100 or not c.isprintable() for c in cleaned):
+    classes = [spec["class"] for spec in specs]
+    if len(set(classes)) != len(classes) or any(len(c) > 100 or not c.isprintable() for c in classes):
         raise frames.InputError("concepts must be distinct, printable and at most 100 characters")
-    return cleaned
+    prompts = [spec["prompt"] for spec in specs]
+    if len(set(prompts)) != len(prompts):
+        raise frames.InputError("effective prompts must be distinct: two classes cannot ask the model for the same thing")
+    if any(len(spec["prompt"]) > 200 or not spec["prompt"].isprintable() for spec in specs):
+        raise frames.InputError("prompts must be printable and at most 200 characters")
+    return specs
+
+
+def clean_concepts(concepts):
+    return [spec["class"] for spec in clean_object_specs(concepts)]
 
 
 def prefetch_depth():
@@ -401,7 +435,9 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
     from . import export  # lazy: export needs cv2/pycocotools, discovery does not
 
     started = time.monotonic()
-    concepts = clean_concepts(concepts)
+    specs = clean_object_specs(concepts)
+    concepts = [spec["class"] for spec in specs]
+    prompts = [spec["prompt"] for spec in specs]
     if fmt not in export.FORMATS:
         raise frames.InputError(f"format must be one of {', '.join(export.FORMATS)}")
     if not 0 < max_frames <= MAX_FRAMES:
@@ -461,7 +497,7 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
                 if first_predict_seconds is None and on_first_inference is not None:
                     on_first_inference()
                 try:
-                    detections = predict(model_input if prepared_input else image, concepts)
+                    detections = predict(model_input if prepared_input else image, prompts)
                 finally:
                     # Failed attempts consumed the same GPU time; annotation
                     # time that hid them would understate the bottleneck.
@@ -521,8 +557,16 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
     strategy = getattr(predict, "last_concept_strategy", None)
     strategy_field = {"concept_batching": strategy} if strategy else {}
     split_state = _split_state(entries)
+    # Recorded only when a caller actually separated class from prompt, so
+    # a plain-names job delivers byte-identical manifest/report to before.
+    detection = ({"detection": {
+        "classes": specs,
+        "model": info,
+        "score_threshold": info.get("score_threshold"),
+        "consolidation": "single_prompt_per_class",
+    }} if any(spec["prompt_source"] == "explicit" for spec in specs) else {})
     export.write_json(output / "manifest.json", {
-        "classes": concepts, "format": fmt, "model": info, **strategy_field,
+        "classes": concepts, "format": fmt, "model": info, **strategy_field, **detection,
         "split": split_state,
         "settings": {"max_frames": max_frames, "interval": interval, "dedup_threshold": dedup},
         **sampling_field,
@@ -548,6 +592,7 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
         "timings": timings,
         **strategy_field,
         **sampling_field,
+        **detection,
         "split": split_state,
         "produced": {"video_frames": produced_video, "images": len(records) - produced_video},
         "images": len(records), "objects": sum(counts.values()), "objects_per_class": counts,

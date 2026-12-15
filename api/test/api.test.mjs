@@ -681,6 +681,45 @@ test("non-printable Unicode concepts are refused at estimate, matching the engin
   assert.equal(ok.status, 200);
 });
 
+test("a class may carry one agent-chosen detection prompt, priced like a plain name", async () => {
+  const { token } = await account("class-prompt", 500);
+  const files = [{ name: "a.jpg", size: 3 }];
+  const plain = await call("/v1/estimates", { method: "POST", token, json: { files, objects: ["pcb", "cable"], frames: 1 } });
+  const prompted = await call("/v1/estimates", { method: "POST", token,
+    json: { files, objects: [{ class: "pcb", prompt: "green board with electronic components and copper traces" }, "cable"], frames: 1 } });
+  assert.equal(prompted.status, 200, JSON.stringify(prompted.data));
+  assert.equal(prompted.data.max_cost_micro, plain.data.max_cost_micro, "one prompt is one inference: same price");
+  assert.deepEqual(prompted.data.config.objects,
+    [{ class: "pcb", prompt: "green board with electronic components and copper traces" }, "cable"]);
+  assert.deepEqual(plain.data.config.objects, ["pcb", "cable"], "plain names stay plain strings");
+  // No prompt, or the class name as prompt, normalizes to the plain string.
+  const bare = await call("/v1/estimates", { method: "POST", token,
+    json: { files, objects: [{ class: "pcb" }, { class: "cable", prompt: "cable" }], frames: 1 } });
+  assert.deepEqual(bare.data.config.objects, ["pcb", "cable"]);
+  // Blank entries are filtered, as before {class, prompt} existed.
+  const blanks = await call("/v1/estimates", { method: "POST", token, json: { files, objects: ["hand", "", "  "], frames: 1 } });
+  assert.equal(blanks.status, 200, JSON.stringify(blanks.data));
+  assert.deepEqual(blanks.data.config.objects, ["hand"]);
+  for (const objects of [
+    [{ class: "pcb", prompt: "board" }, "board"], // same effective prompt, two classes
+    [{ class: "pcb", prompt: "green board" }, { class: "cable", prompt: "green board" }],
+    ["", "  "], // nothing but blanks
+    [{ class: "pcb", prompt: "x" }, { class: "pcb", prompt: "y" }], // duplicate class, different prompts
+    ["pcb", { class: "pcb", prompt: "green board" }],
+    [{ class: "pcb", prompt: "" }],
+    [{ class: "pcb", prompt: "x".repeat(201) }],
+    [{ class: "pcb", prompt: "green\u200bboard" }],
+    [{ class: "pcb", prompt: ["green board"] }], // no prompt lists
+    [{ class: "pcb", prompt: "green board", extra: 1 }],
+    [{ prompt: "green board" }],
+    [42], [null], [["pcb"]],
+  ]) {
+    const res = await call("/v1/estimates", { method: "POST", token, json: { files, objects, frames: 1 } });
+    assert.equal(res.status, 400, JSON.stringify(objects));
+    assert.equal(res.data.error.code, "bad_objects");
+  }
+});
+
 test("discover standalone is a flat US$0.25, settled once on success", async () => {
   const { token } = await account("discover", 500);
   const estimate = await call("/v1/estimates", { method: "POST", token,

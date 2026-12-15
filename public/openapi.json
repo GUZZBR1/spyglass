@@ -1828,7 +1828,31 @@
           },
           "objects": {
             "items": {
-              "type": "string"
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "description": "A class with the single detection prompt the caller chose for it. The class is the dataset label; the prompt is only what the model is asked to find.",
+                  "properties": {
+                    "class": {
+                      "maxLength": 100,
+                      "type": "string"
+                    },
+                    "prompt": {
+                      "description": "Detection prompt, at most 200 characters and 30 model tokens (the text encoder truncates beyond that; longer prompts are rejected before inference). Effective prompts must be distinct across classes. Omit to use the class name.",
+                      "maxLength": 200,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "class"
+                  ],
+                  "type": "object"
+                }
+              ]
             },
             "type": "array"
           }
@@ -2092,13 +2116,40 @@
             "type": "string"
           },
           "objects": {
-            "description": "Concepts to label, required for annotate: 1 to 10 distinct names, each at most 100 characters.",
+            "description": "Concepts to label, required for annotate: 1 to 10 distinct classes. Each entry is a class name (at most 100 characters) or {class, prompt} with one caller-chosen detection prompt (at most 200 characters and 30 model tokens, distinct across classes); the class stays the dataset label and the prompt is recorded in the manifest and report. Same price either way.",
             "example": [
-              "hand"
+              "hand",
+              {
+                "class": "pcb",
+                "prompt": "green board with electronic components and copper traces"
+              }
             ],
             "items": {
-              "maxLength": 100,
-              "type": "string"
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "description": "A class with the single detection prompt the caller chose for it. The class is the dataset label; the prompt is only what the model is asked to find.",
+                  "properties": {
+                    "class": {
+                      "maxLength": 100,
+                      "type": "string"
+                    },
+                    "prompt": {
+                      "description": "Detection prompt, at most 200 characters and 30 model tokens (the text encoder truncates beyond that; longer prompts are rejected before inference). Effective prompts must be distinct across classes. Omit to use the class name.",
+                      "maxLength": 200,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "class"
+                  ],
+                  "type": "object"
+                }
+              ]
             },
             "maxItems": 10,
             "minItems": 1,

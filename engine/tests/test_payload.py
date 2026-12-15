@@ -52,6 +52,12 @@ def test_unicode_space_in_file_name_passes_both_kinds():
     validate_job(mutated(ANNOTATE, ["config", "objects"], ["red\u202fcar"]), "annotate")
 
 
+def test_class_with_detection_prompt_passes():
+    job = mutated(ANNOTATE, ["config", "objects"],
+                  [{"class": "pcb", "prompt": "green board with electronic components"}, "cable"])
+    assert validate_job(job, "annotate") == job
+
+
 def test_unknown_keys_are_forward_compatible():
     job = mutated(ANNOTATE, ["config", "future_field"], {"anything": True})
     job["future_top_level"] = 1
@@ -86,6 +92,11 @@ def test_unknown_keys_are_forward_compatible():
     (mutated(ANNOTATE, ["config", "objects"], ["hand"] * 11), "annotate"),
     (mutated(ANNOTATE, ["config", "objects"], ["hand", "hand"]), "annotate"),
     (mutated(ANNOTATE, ["config", "objects"], ["x" * 101]), "annotate"),
+    (mutated(ANNOTATE, ["config", "objects"], [{"class": "pcb", "prompt": "x"}, {"class": "pcb", "prompt": "y"}]), "annotate"),
+    (mutated(ANNOTATE, ["config", "objects"], [{"class": "pcb", "prompt": "x" * 201}]), "annotate"),
+    (mutated(ANNOTATE, ["config", "objects"], [{"class": "pcb", "prompt": ["x"]}]), "annotate"),
+    (mutated(ANNOTATE, ["config", "objects"], [{"class": "pcb", "prompt": "x", "extra": 1}]), "annotate"),
+    (mutated(ANNOTATE, ["config", "objects"], [{"prompt": "x"}]), "annotate"),
     (mutated(ANNOTATE, ["config", "format"], "xml"), "annotate"),
     (mutated(ANNOTATE, ["config", "dedup"], -1), "annotate"),
     (mutated(ANNOTATE, ["config", "interval"], "fast"), "annotate"),

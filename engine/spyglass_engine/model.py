@@ -146,6 +146,23 @@ def _cpu_only():
     return CudaToCpu()
 
 
+MAX_PROMPT_TOKENS = 30  # SAM 3 text context is 32 tokens incl. SOT/EOT; beyond that it truncates silently
+
+
+def check_prompt_tokens(tokenizer, prompts):
+    """Reject prompts the text encoder would silently truncate (tokens[:32]).
+
+    The manifest records the prompt as what was used, so a truncated prompt
+    would make the dataset lie about its own provenance. encode() excludes
+    SOT/EOT, hence 30."""
+    for prompt in prompts:
+        count = len(tokenizer.encode(prompt))
+        if count > MAX_PROMPT_TOKENS:
+            raise ValueError(
+                f"detection prompt {prompt!r} is {count} model tokens; "
+                f"the limit is {MAX_PROMPT_TOKENS} (the text encoder truncates beyond it)")
+
+
 class Sam3:
     """predict(image, concepts) -> detections, for the pipeline.
 
@@ -188,6 +205,7 @@ class Sam3:
         if compile_enabled() and self.device == "cuda":
             self._encode_image = GuardedCompile(torch, self._encode_image, "image_tower")
             self._compile_wrappers = {"image_tower": self._encode_image}
+        self._tokenizer = model.backbone.language_backbone.tokenizer
         self._language = OrderedDict()
         self._dummy_prompt = None
         self._find_stages = {}  # concepts-per-pass -> (FindStage, dummy prompt)
@@ -227,6 +245,7 @@ class Sam3:
         instance across jobs, so retention is capped: past MAX_CACHED_CONCEPTS the
         least recently used concept's tensors are dropped.
         """
+        check_prompt_tokens(self._tokenizer, [concept])
         cached = self._language.get(concept)
         if cached is not None:
             self._language.move_to_end(concept)

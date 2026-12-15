@@ -1,0 +1,31 @@
+{
+ "measured": "2026-12-15",
+ "operation": "class_vs_detection_prompt_holdout",
+ "code": "PR #113 (feat/class-prompt); experiment harness outside the repo, protocol frozen before seeing the holdout images",
+ "environment": {
+  "gpu": "L4",
+  "provider": "colab",
+  "model": "SAM 3 (official, bf16), threshold 0.5"
+ },
+ "workload": "36 held-out CC0/CC-BY images (12 robotics, 12 electronics/PCB, 12 industrial), none from the elaboration corpus; same concepts and identical inference budget, class name vs agent-formulated visual-description prompt; spatial references on 6 images, GT revised after seeing predictions (+38 references over 98 initial, pre/post preserved in the report)",
+ "metrics": {
+  "spatial_f1_name": 0.517,
+  "spatial_f1_description": 0.251,
+  "spatial_precision_name": 0.596,
+  "spatial_precision_description": 0.677,
+  "spatial_recall_name": 0.456,
+  "spatial_recall_description": 0.154,
+  "pcb_presence_name": "0/12",
+  "pcb_presence_description": "11/12",
+  "robot_arm_presence_name": "9/10",
+  "robot_arm_presence_description": "0/10",
+  "hex_bolt_presence_name": "9/10",
+  "hex_bolt_presence_description": "1/10",
+  "circuit_board_presence_name": "12/12",
+  "circuit_board_presence_description": "4/12",
+  "gripper_finger_presence_name": "1/10",
+  "gripper_finger_presence_description": "5/10 (presence only, no spatial gain)"
+ },
+ "conclusion": "Visual-description prompts rescue mute technical classes selectively (pcb) but destroy quality as a blanket replacement. Shipped as an optional per-class capacity chosen by the calling agent; no automatic reformulation.",
+ "caveats": "Agent-produced GT, small sample, permissive semantic matching, GT revised after predictions; external claims need independent human validation. Union of both arms was post-hoc at 2x inference and is not a winning strategy."
+}
