@@ -328,10 +328,12 @@ async function download(jobId: string, output: string) {
 const passing = (error: unknown) => error instanceof CliError && (["network", "internal"].includes(error.code) || /^http_5/.test(error.code));
 
 /** Seconds between job polls. An advanced knob for tests; the default is 2, and anything
- *  that is not a positive number falls back to it. */
+ *  that is not a positive number falls back to it. Clamped to [0.05, 30]: below that the
+ *  API rate limit kills the wait, and a huge value would sleep past the job's end (and
+ *  past setTimeout's 32-bit limit, which turns the pause into a 1 ms busy poll). */
 const pollSeconds = (): number => {
   const raw = Number(process.env.SPYGLASS_POLL_SECONDS ?? "");
-  return Number.isFinite(raw) && raw > 0 ? raw : 2;
+  return Number.isFinite(raw) && raw > 0 ? Math.min(30, Math.max(0.05, raw)) : 2;
 };
 
 async function follow(jobId: string, minutes = 90) {

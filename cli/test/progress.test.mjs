@@ -245,6 +245,28 @@ test("Ctrl+C while waiting detaches: it says so and cancels nothing", { skip: pr
   }
 });
 
+test("an absurd SPYGLASS_POLL_SECONDS is clamped, not a 1 ms busy poll", { skip: process.platform === "win32" }, async () => {
+  const { server, url } = await mockApi();
+  const { home, remove } = await sandbox();
+  try {
+    const child = spawn(process.execPath, [CLI, "--api", url, "annotate", home, "--objects", "hand", "--max-cost", "1", "--output", join(home, "out")],
+      { env: { HOME: home, XDG_CONFIG_HOME: home, SPYGLASS_TOKEN: "t", SPYGLASS_POLL_SECONDS: "1000000000000" } });
+    let stderr = "";
+    child.stderr.on("data", (c) => { stderr += c; });
+    // Long enough for an unclamped setTimeout overflow to warn and spin.
+    await new Promise((r) => setTimeout(r, 800));
+    assert.doesNotMatch(stderr, /TimeoutOverflowWarning/, stderr);
+    child.kill("SIGINT");
+    const signal = await new Promise((resolve) => child.on("close", (_, name) => resolve(name)));
+    assert.equal(signal, "SIGINT");
+    assert.doesNotMatch(stderr, /TimeoutOverflowWarning/, stderr);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+    await remove();
+  }
+});
+
 // A real pseudo-terminal, from util-linux `script`; elsewhere the drawn modes are checked by hand.
 const pty = process.platform === "linux" && spawnSync("script", ["--version"]).status === 0;
 
