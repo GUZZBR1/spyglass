@@ -215,3 +215,193 @@ def test_discover_skipped_files_do_not_fail_empty_discovery(tmp_path):
                       extract=lambda phrases: [], max_frames=1)
     assert report["sampled_frames"] == 1
     assert report["concepts"] == []
+
+
+# --- Captioner batching: fake model, heterogeneous padding -----------------
+# The fake processor makes prompt length depend on image width, so a batch
+# of different-sized images really pads. The fake model simulates a
+# decoder-only generate: a row whose last prompt token is pad (right
+# padding) generates duplicated garbage; a left-padded row generates the
+# phrase naming its own image width, then EOS, then post-EOS junk that
+# must be cut. This proves association/mask/EOS handling in our code;
+# real-model equivalence is measured separately on GPU (benchmarks/).
+
+_PAD, _EOS = 0, 1
+
+
+class _Rows(list):
+    @property
+    def shape(self):
+        return (len(self), len(self[0]) if self else 0)
+
+    def __getitem__(self, key):
+        if isinstance(key, tuple):
+            row, cols = key
+            return self[row][cols]
+        return super().__getitem__(key)
+
+
+class _Inputs(dict):
+    def to(self, _device):
+        return self
+
+
+class _FakeTokenizer:
+    padding_side = "right"  # SAMTok tokenizer default: the bug
+    pad_token_id = _PAD
+    eos_token_id = _EOS
+
+
+class _FakeProcessor:
+    def __init__(self):
+        self.tokenizer = _FakeTokenizer()
+        self.seen = []  # (input_ids, attention_mask) per generate call
+
+    def apply_chat_template(self, messages, padding=False, **_kw):
+        rows = []
+        for message in messages:
+            image = message[0]["content"][0]["image"]
+            rows.append([100 + image.size[0]] * (image.size[0] // 10))
+        width = max(len(r) for r in rows)
+        input_ids, attention_mask = [], []
+        for row in rows:
+            pad = [_PAD] * (width - len(row))
+            if self.tokenizer.padding_side == "left":
+                input_ids.append(pad + row)
+                attention_mask.append([0] * len(pad) + [1] * len(row))
+            else:
+                input_ids.append(row + pad)
+                attention_mask.append([1] * len(row) + [0] * len(pad))
+        self.seen.append((input_ids, attention_mask))
+        return _Inputs(input_ids=_Rows(input_ids),
+                       attention_mask=_Rows(attention_mask))
+
+    def decode(self, token_ids, skip_special_tokens=False):
+        words = []
+        for token in token_ids:
+            if token == _EOS:
+                words.append("<|im_end|>")
+            elif token == 999:
+                words.append("post-eos-junk")
+            elif token == 555:
+                words.append("<p>duplicated</p> <p>duplicated</p>")
+            else:
+                words.append(f"<p>object-{token}</p>")
+        return " ".join(words)
+
+
+class _FakeModel:
+    device = "cpu"
+
+    def __init__(self, fail_batch=False):
+        self.fail_batch = fail_batch
+        self.pad_token_ids = []
+
+    def generate(self, input_ids, attention_mask, pad_token_id=None, **_kw):
+        self.pad_token_ids.append(pad_token_id)
+        if self.fail_batch and len(input_ids) > 1:
+            raise RuntimeError("CUDA out of memory")
+        rows = []
+        for row, mask in zip(input_ids, attention_mask):
+            real = [t for t, m in zip(row, mask) if m]
+            if row[-1] == _PAD:  # generation starts from a pad position
+                generated = [555, 555, _EOS]
+            else:
+                generated = [real[0] - 100, _EOS, 999]
+            rows.append(list(row) + generated)
+        width = max(len(r) for r in rows)
+        return _Rows([r + [_PAD] * (width - len(r)) for r in rows])
+
+
+def _fake_discoverer(batch_size=8, fail_batch=False):
+    from types import SimpleNamespace
+
+    from spyglass_engine.discover import Discoverer
+
+    discoverer = object.__new__(Discoverer)
+    discoverer._torch = SimpleNamespace(
+        cuda=SimpleNamespace(empty_cache=lambda: None))
+    discoverer.batch_size = batch_size
+    discoverer.model = _FakeModel(fail_batch=fail_batch)
+    discoverer.processor = _FakeProcessor()
+    return discoverer
+
+
+def test_caption_batch_heterogeneous_padding_association_and_eos():
+    from PIL import Image
+
+    discoverer = _fake_discoverer()
+    images = [Image.new("RGB", (w, 40)) for w in (30, 120, 70, 200)]
+    results = discoverer.caption_batch(images)
+    # Each caption names its own image: association preserved, no
+    # duplication, post-EOS junk cut.
+    assert [r["phrases"] for r in results] == [
+        ["object-30"], ["object-120"], ["object-70"], ["object-200"]]
+    input_ids, attention_mask = discoverer.processor.seen[-1]
+    assert len({len(r) for r in input_ids}) == 1  # padded to one width
+    assert input_ids[0][0] == _PAD and input_ids[0][-1] != _PAD  # left pad
+    assert [sum(m) for m in attention_mask] == [3, 12, 7, 20]
+    assert discoverer.model.pad_token_ids == [_PAD]  # explicit pad id
+    assert discoverer.processor.tokenizer.padding_side == "left"
+
+
+def test_caption_batch_chunk_failure_falls_back_per_frame():
+    from PIL import Image
+
+    discoverer = _fake_discoverer(fail_batch=True)
+    images = [Image.new("RGB", (w, 40)) for w in (30, 120)]
+    results = discoverer.caption_batch(images)
+    assert [r["phrases"] for r in results] == [["object-30"], ["object-120"]]
+
+
+def test_caption_batch_flag_and_dtype_by_gpu():
+    from spyglass_engine.discover import caption_batch_size, caption_dtype_name
+
+    # Default off: the fp16-vs-bf16 equivalence gate failed (see
+    # discover.caption_batch_size), so batching is opt-in.
+    assert caption_batch_size({}) == 1
+    assert caption_batch_size({"SPYGLASS_CAPTION_BATCH": "0"}) == 1
+    assert caption_batch_size({"SPYGLASS_CAPTION_BATCH": "1"}) == 8
+    assert caption_batch_size({"SPYGLASS_CAPTION_BATCH": "4"}) == 4
+    assert caption_batch_size({"SPYGLASS_CAPTION_BATCH": "junk"}) == 1
+    # Batched path opted in: T4 sm75 bf16 is emulated -> fp16;
+    # L4 sm89 bf16 is native -> stays bf16.
+    on = {"SPYGLASS_CAPTION_BATCH": "1"}
+    assert caption_dtype_name((7, 5), on) == "float16"
+    assert caption_dtype_name((8, 9), on) == "bfloat16"
+    assert caption_dtype_name((7, 5), {}) == "bfloat16"  # default legacy
+    # Kill switch restores the legacy bf16 path whole, unless overridden.
+    assert caption_dtype_name((7, 5), {"SPYGLASS_CAPTION_BATCH": "0"}) == "bfloat16"
+    assert caption_dtype_name((7, 5), {"SPYGLASS_CAPTION_DTYPE": "bf16"}) == "bfloat16"
+    assert caption_dtype_name((8, 9), {"SPYGLASS_CAPTION_DTYPE": "fp16"}) == "float16"
+
+
+def test_discover_job_batched_caption_path(tmp_path):
+    from PIL import Image
+
+    from spyglass_engine.concepts import Span
+    from spyglass_engine.discover import discover
+
+    inputs = tmp_path / "in"
+    inputs.mkdir()
+    for name in ("a.jpg", "b.jpg", "c.jpg"):
+        Image.new("RGB", (32, 32), "red").save(inputs / name)
+    batches = []
+
+    def caption_batch(images):
+        batches.append(len(images))
+        return [{"phrases": ["a cat"], "seconds": 3.3},
+                {"phrases": None, "seconds": 0, "error": "RuntimeError: oom"},
+                {"phrases": ["a dog"], "seconds": 3.3}]
+
+    report = discover(inputs, tmp_path / "out",
+                      caption=lambda image: ["unused"],
+                      extract=lambda phrases: [Span(p.split()[-1], "animal")
+                                               for p in phrases],
+                      max_frames=20, caption_batch=caption_batch)
+    assert batches == [3]  # one batched call for all decoded frames
+    assert report["sampled_frames"] == 3
+    assert report["caption_failed"] == 1
+    assert [c["name"] for c in report["concepts"]] == ["cat", "dog"]
+    assert report["timings"]["caption_per_frame"] == [3.3, 0, 3.3]
+    assert report["frames"][1] == "frames/frame_001.jpg"

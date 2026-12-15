@@ -1,0 +1,64 @@
+{
+ "operation": "discover_caption_fp16_batch8",
+ "measured": "2026-12-15",
+ "code": "feat/captioner-fp16-batch8 (this PR); flag SPYGLASS_CAPTION_BATCH, default off",
+ "environment": {
+  "gpu": "Tesla T4 (sm75)",
+  "provider": "kaggle",
+  "model": "SAMTok-v2-2B",
+  "torch": "2.11.0+cu130",
+  "transformers": "5.20.2"
+ },
+ "workload": "20 street-traffic frames (Wikimedia Street_traffic, fps=20/35, scale=1280, thumbnail 1024), 512 max tokens, greedy; plus 8 frames resized to heterogeneous sizes (256-1024 px wide) for padding validation",
+ "metrics": {
+  "fp16_batch1_20_seconds": 348.5,
+  "fp16_batch8_20_seconds": 66.4,
+  "fp16_batch8_seconds_per_frame": 3.32,
+  "bf16_batch1_20_seconds": 748.6,
+  "bf16_batch1_seconds_per_frame": 37.43,
+  "speedup_fp16_batch8_vs_fp16_batch1": 5.25,
+  "vram_peak_gb_fp16_batch8": 3.9,
+  "vram_peak_gb_fp16_batch1": 3.09,
+  "equivalence_fp16_batch8_vs_fp16_batch1": {
+   "concept_recall": 0.965,
+   "concept_precision": 0.962,
+   "rare_recall": 0.969,
+   "empty": 0,
+   "max_dup8": 0.024
+  },
+  "heterogeneous_left_pad_vs_fp16_batch1": {
+   "concept_recall": 0.888,
+   "concept_precision": 0.926,
+   "rare_recall": 0.844,
+   "empty": 0,
+   "max_dup8": 0.0183,
+   "seconds": 21.8
+  },
+  "heterogeneous_right_pad_vs_fp16_batch1": {
+   "concept_recall": 0.449,
+   "concept_precision": 0.657,
+   "max_dup8": 0.9786,
+   "note": "original padding corruption reproduced on the real model"
+  },
+  "equivalence_fp16_batch8_vs_bf16_batch1": {
+   "concept_recall": 0.713,
+   "concept_precision": 0.727,
+   "rare_recall": 0.703,
+   "empty": 0,
+   "max_dup8": 0.024,
+   "token_ratio": 0.976,
+   "predeclared_gate": "recall>=0.85 and precision>=0.85",
+   "gate_passed": false,
+   "head_noun_agreement_exploratory": {
+    "recall": 0.83,
+    "precision": 0.826
+   },
+   "aggregate_union_exploratory": {
+    "recall": 0.774,
+    "precision": 0.774
+   }
+  }
+ },
+ "caveats": "Equivalence between configurations (exact <p> phrases), not discovery quality against ground truth. fp16 captions name similar objects in different words; the pre-declared exact-phrase gate failed, so the batched fp16 path ships opt-in (default off) pending acceptance of the tradeoff or a quality measure against ground truth. Kaggle T4 timing; production Modal job latency not yet measured (post-merge smoke). No projection of total job time is claimed.",
+ "source": "Kaggle kernels guzzbr/spyglass-captioner-padding-batch8 v1 and guzzbr/spyglass-captioner-fp16-validation v1 (private); raw predictions preserved with sha256 verified against kernel logs"
+}

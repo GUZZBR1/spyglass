@@ -9,6 +9,7 @@ image, 2026-12-13) and masks are SAM 3's job anyway. Phrases go through
 
 from __future__ import annotations
 
+import os
 import re
 import time
 
@@ -31,12 +32,71 @@ def parse_phrases(answer: str) -> list[str]:
     return phrases
 
 
-class Discoverer:
-    """SAMTok-v2-2B loaded once; caption one frame at a time.
+CAPTION_BATCH_SIZE = 8
 
-    Measured on a Modal T4 (2026-12-13): ~30 s/frame warm for a 512-token
-    caption, 8.19 GB VRAM peak. Discovery runs on sampled frames only
-    (about one per minute of video), never on every labeled frame.
+
+def caption_batch_size(env=None) -> int:
+    """Frames per captioning pass, from SPYGLASS_CAPTION_BATCH.
+
+    Default (unset or "0"): 1, the previous production path (bf16, one
+    frame at a time). "1" opts in to 8; any other integer > 1 caps the
+    chunk size. Measured 2026-12-15 on a Kaggle T4, same 20 street
+    frames: fp16 batch 8 = 66.4 s vs fp16 batch 1 = 348.5 s (5.25x),
+    concept equivalence vs fp16 batch 1 recall 0.965 / precision 0.962,
+    and heterogeneous left-padding validated against batch 1
+    (0.888 / 0.926; right padding reproduced the corruption, 0.449).
+    BUT the pre-declared fp16-vs-bf16 equivalence gate FAILED
+    (fp16 batch 8 vs bf16 batch 1 exact-phrase recall 0.713 /
+    precision 0.727 against a 0.85 threshold; head-noun agreement
+    0.830 — captions name similar objects in different words). So the
+    batched fp16 path ships opt-in, not default-on, until that
+    tradeoff is accepted or closed. Equivalence between
+    configurations is not discovery quality against ground truth.
+    """
+    raw = (os.environ if env is None else env).get(
+        "SPYGLASS_CAPTION_BATCH", "").strip()
+    if raw in ("", "0"):
+        return 1
+    if raw == "1":
+        return CAPTION_BATCH_SIZE
+    try:
+        size = int(raw)
+    except ValueError:
+        return 1
+    return size if size > 1 else 1
+
+
+def caption_dtype_name(capability, env=None) -> str:
+    """Captioner dtype for a GPU compute capability (major, minor).
+
+    T4 (sm75) has no bf16 tensor cores: PyTorch emulates bf16, measured
+    25.10 s/frame vs fp16 17.80 s/frame batch 1 (2026-12-15). Ampere+
+    (L4 sm89 included) runs bf16 natively, so bf16 stays there — fp16 is
+    not forced where bf16 is native without evidence. Explicit override:
+    SPYGLASS_CAPTION_DTYPE=fp16|bf16. The batch kill switch
+    (SPYGLASS_CAPTION_BATCH=0) also restores bf16 unless the dtype is
+    overridden explicitly, so one flag returns to the old path whole.
+    """
+    env = os.environ if env is None else env
+    override = env.get("SPYGLASS_CAPTION_DTYPE", "").strip().lower()
+    if override in ("fp16", "float16"):
+        return "float16"
+    if override in ("bf16", "bfloat16"):
+        return "bfloat16"
+    if caption_batch_size(env) == 1:
+        return "bfloat16"
+    return "float16" if tuple(capability) < (8, 0) else "bfloat16"
+
+
+class Discoverer:
+    """SAMTok-v2-2B loaded once; caption sampled frames in batches.
+
+    Default path: bf16, one frame at a time, ~30 s/frame
+    warm on a Modal T4 (2026-12-13). Batched path: 8 frames per pass,
+    fp16 on pre-Ampere GPUs (T4), bf16 where native; 3.32 s/frame
+    measured on a Kaggle T4 over 20 frames (2026-12-15), VRAM peak
+    3.90 GB vs 3.09 GB sequential fp16. Discovery runs on sampled
+    frames only, never on every labeled frame.
     """
 
     def __init__(self) -> None:
@@ -44,37 +104,92 @@ class Discoverer:
         from transformers import AutoModelForImageTextToText, AutoProcessor
 
         self._torch = torch
+        self.batch_size = caption_batch_size()
+        capability = (torch.cuda.get_device_capability()
+                      if torch.cuda.is_available() else (0, 0))
+        self.dtype_name = caption_dtype_name(capability)
         self.model = AutoModelForImageTextToText.from_pretrained(
-            MODEL_ID, dtype=torch.bfloat16, device_map="auto").eval()
+            MODEL_ID, dtype=getattr(torch, self.dtype_name),
+            device_map="auto").eval()
         self.processor = AutoProcessor.from_pretrained(MODEL_ID)
+        # Decoder-only generation pads on the left. The tokenizer default
+        # is "right" and generation_config.pad_token_id is None: with
+        # right padding, shorter rows in a heterogeneous batch end in
+        # pads and generation starts from a pad position, duplicating /
+        # corrupting tokens (measured 2026-12-15; uniform-size frames
+        # hide it because nothing gets padded).
+        self.processor.tokenizer.padding_side = "left"
 
-    def caption(self, image) -> dict:
+    @staticmethod
+    def _prepare(image):
         # Cap the frame before the processor: visual tokens scale with
         # pixels, and a full-resolution frame OOMs the T4 (measured
-        # 13.6/14.6 GiB in production) where the 8.19 GB peak above was
-        # measured on smaller frames. Concepts do not need full res.
+        # 13.6/14.6 GiB in production) where smaller frames fit.
+        # Concepts do not need full res.
         if max(image.size) > 1024:
             image = image.copy()
             image.thumbnail((1024, 1024))
-        messages = [{"role": "user", "content": [
-            {"type": "image", "image": image},
+        return image
+
+    def _generate(self, images) -> list[dict]:
+        """One generate() pass over images; phrases per image, in order."""
+        tokenizer = self.processor.tokenizer
+        tokenizer.padding_side = "left"  # defensive: see __init__
+        messages = [[{"role": "user", "content": [
+            {"type": "image", "image": self._prepare(image)},
             {"type": "text", "text": PROMPT},
-        ]}]
+        ]}] for image in images]
         inputs = self.processor.apply_chat_template(
             messages, add_generation_prompt=True, tokenize=True,
-            return_dict=True, return_tensors="pt",
+            return_dict=True, return_tensors="pt", padding=True,
             enable_thinking=False).to(self.model.device)
         started = time.monotonic()
         try:
             output = self.model.generate(
-                **inputs, max_new_tokens=512, do_sample=False)
+                **inputs, max_new_tokens=512, do_sample=False,
+                pad_token_id=tokenizer.pad_token_id)
         finally:
             self._torch.cuda.empty_cache()
-        seconds = time.monotonic() - started
-        answer = self.processor.decode(
-            output[0, inputs["input_ids"].shape[1]:],
-            skip_special_tokens=False).split("<|im_end|>")[0]
-        return {"phrases": parse_phrases(answer), "seconds": round(seconds, 1)}
+        # Amortized per frame: a chunk's wall time divided by its size.
+        seconds = (time.monotonic() - started) / len(images)
+        prompt_len = inputs["input_ids"].shape[1]
+        results = []
+        for row in range(len(images)):
+            answer = self.processor.decode(
+                output[row, prompt_len:],
+                skip_special_tokens=False).split("<|im_end|>")[0]
+            results.append({"phrases": parse_phrases(answer),
+                            "seconds": round(seconds, 1)})
+        return results
+
+    def caption(self, image) -> dict:
+        return self._generate([image])[0]
+
+    def caption_batch(self, images) -> list[dict]:
+        """Caption images in chunks of batch_size, order preserved.
+
+        A chunk that fails (e.g. OOM on heterogeneous sizes) falls back
+        to one frame at a time on the same model; a frame that still
+        fails is reported as {"phrases": None, "error": ...} so the
+        caller records it as a per-frame failure instead of losing the
+        whole job to an optimisation.
+        """
+        results = []
+        for start in range(0, len(images), self.batch_size):
+            chunk = images[start:start + self.batch_size]
+            try:
+                results.extend(self._generate(chunk))
+            except Exception:
+                for image in chunk:
+                    try:
+                        results.append(self.caption(image))
+                    except Exception as error:
+                        results.append({
+                            "phrases": None,
+                            "seconds": 0,
+                            "error": f"{type(error).__name__}: {error}",
+                        })
+        return results
 
 
 SPAN_MODEL_ID = "fastino/gliner2.5-small-v1"
@@ -120,10 +235,14 @@ class SpanExtractor:
 MAX_SAMPLED_FRAMES = 20
 
 
-def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES, on_progress=None):
+def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES, on_progress=None, caption_batch=None):
     """Sample frames, caption each, aggregate concepts. Returns the report.
 
     caption(image) -> phrases; extract(phrases) -> spans with category.
+    caption_batch(images) -> [{"phrases", "seconds", optional "error"}]
+    captions all decoded frames in chunks when given (Discoverer.
+    caption_batch); per-frame caption timings are then amortized chunk
+    times. Without it, frames are captioned one at a time as before.
     Sampled frames are written to output/frames/ so the API can verify
     ambiguous concepts against the exact pixels the caption came from.
     One frame failing never sinks the job; it is recorded in failures.
@@ -166,6 +285,8 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES, on
             raise frames.InputError(f"no usable input: {failures}")
         total, frames_failed = len(selected), 0
         notify("discovering", 0, total, 0)
+        decoded = []  # (index, source, timestamp, image) that reached captioning
+        resolved = 0  # progress count, monotonic even when captioning is batched
         for index, (path, source, _source_index, timestamp) in enumerate(selected):
             name = f"frames/frame_{index:03d}.jpg"
             try:
@@ -179,31 +300,84 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES, on
                 per_frame_spans.append([])
                 frame_names.append(None)
                 frames_failed += 1
-                notify("discovering", index + 1, total, frames_failed)
+                resolved += 1
+                notify("discovering", resolved, total, frames_failed)
                 continue
             sampled += 1
+            per_frame_spans.append([])
+            frame_names.append(name)
+            decoded.append((index, source, timestamp, image))
             try:
                 image.save(output / name, quality=90)
-                caption_started = time.monotonic()
-                try:
-                    phrases = caption(image)
-                finally:
-                    caption_per_frame[index] = time.monotonic() - caption_started
-                extract_started = time.monotonic()
-                try:
-                    per_frame_spans.append(extract(phrases))
-                finally:
-                    extract_per_frame[index] = time.monotonic() - extract_started
-                frame_names.append(name)
-            except Exception as error:  # reached captioning: counted, recorded
+            except Exception as error:  # reached captioning stage: counted
                 caption_failed += 1
                 failures.append({"source": source, "timestamp": timestamp,
                                  "frame": index,
                                  "error": f"{type(error).__name__}: {error}"})
-                per_frame_spans.append([])
-                frame_names.append(name if (output / name).exists() else None)
+                decoded.pop()
+                if not (output / name).exists():
+                    frame_names[index] = None
                 frames_failed += 1
-            notify("discovering", index + 1, total, frames_failed)
+                resolved += 1
+                notify("discovering", resolved, total, frames_failed)
+        if caption_batch is not None:
+            # One batched pass over every decoded frame (chunked inside).
+            results = (caption_batch([image for *_meta, image in decoded])
+                       if decoded else [])
+        else:
+            # Legacy path: caption and extract interleaved per frame.
+            results = []
+            for index, _source, _timestamp, image in decoded:
+                caption_started = time.monotonic()
+                try:
+                    phrases = caption(image)
+                except Exception as error:
+                    phrases = None
+                    results.append({"phrases": None,
+                                    "error": f"{type(error).__name__}: {error}"})
+                finally:
+                    caption_per_frame[index] = time.monotonic() - caption_started
+                if phrases is not None:
+                    extract_started = time.monotonic()
+                    try:
+                        per_frame_spans[index] = extract(phrases)
+                        results.append({"phrases": phrases, "extracted": True})
+                    except Exception as error:
+                        results.append({"phrases": phrases, "extracted": False,
+                                        "error": f"{type(error).__name__}: {error}"})
+                    finally:
+                        extract_per_frame[index] = time.monotonic() - extract_started
+        for (index, source, timestamp, _image), result in zip(decoded, results, strict=True):
+            if caption_batch is not None:
+                caption_per_frame[index] = result.get("seconds", 0)
+            if result.get("phrases") is None:  # reached captioning: counted
+                caption_failed += 1
+                failures.append({"source": source, "timestamp": timestamp,
+                                 "frame": index,
+                                 "error": result.get("error", "caption failed")})
+                frames_failed += 1
+                resolved += 1
+                notify("discovering", resolved, total, frames_failed)
+                continue
+            if result.get("extracted") is False:
+                caption_failed += 1
+                failures.append({"source": source, "timestamp": timestamp,
+                                 "frame": index, "error": result["error"]})
+                frames_failed += 1
+            elif not result.get("extracted"):
+                extract_started = time.monotonic()
+                try:
+                    per_frame_spans[index] = extract(result["phrases"])
+                except Exception as error:
+                    caption_failed += 1
+                    failures.append({"source": source, "timestamp": timestamp,
+                                     "frame": index,
+                                     "error": f"{type(error).__name__}: {error}"})
+                    frames_failed += 1
+                finally:
+                    extract_per_frame[index] = time.monotonic() - extract_started
+            resolved += 1
+            notify("discovering", resolved, total, frames_failed)
     if not sampled:
         raise frames.InputError(f"no frame could be decoded: {failures}")
     if caption_failed >= sampled:
