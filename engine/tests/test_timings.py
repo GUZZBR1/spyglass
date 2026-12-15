@@ -233,3 +233,83 @@ def test_runner_first_job_failing_before_inference_does_not_consume_attribution(
     assert timings["unavailable"]["model_load_seconds"] == "warm_container"
     assert timings["first_inference_seconds"] is None
     assert timings["unavailable"]["first_inference_seconds"] == "warm_container"
+
+
+def test_runner_reports_container_stamps_and_process_to_enter(tmp_path, monkeypatch):
+    sent = {}
+
+    class Reply(io.BytesIO):
+        def close(self):
+            pass
+
+    def fake_call(job, method, path, data=None, headers=None, timeout=300):
+        if method == "GET":
+            return Reply(b"abc")
+        sent[path] = data
+        return Reply(b"{}")
+
+    monkeypatch.setattr(runner, "_call", fake_call)
+
+    def produce(inputs, output, on_progress):
+        output.mkdir(parents=True, exist_ok=True)
+        from spyglass_engine.timings import new_timings
+        report = {"images": 1, "timings": new_timings()}
+        (output / "report.json").write_text(json.dumps(report))
+        return report
+
+    job = {"id": "job_x", "api": "http://api", "secret": "s", "files": ["a.jpg"]}
+    stamps = {"container_process_started_at_ms": 1_000_000,
+              "container_enter_started_at_ms": 1_004_500,
+              "container_enter_finished_at_ms": 1_034_500}
+    runner._execute(job, produce, model_load_seconds=30.0, container_stamps=stamps)
+    timings = json.loads(sent["done"])["report"]["timings"]
+    # Raw instants ride beside the durations; the same-clock field is
+    # measured here, the cross-clock fields stay for the API to derive.
+    assert timings["container_process_started_at_ms"] == 1_000_000
+    assert timings["container_enter_finished_at_ms"] == 1_034_500
+    assert timings["process_to_enter_seconds"] == 4.5
+    assert timings["dispatch_to_process_seconds"] is None
+    assert timings["unavailable"]["dispatch_to_process_seconds"] == "measured_by_api"
+    assert timings["queued_to_dispatch_seconds"] is None
+    assert timings["enter_to_first_contact_seconds"] is None
+
+
+def test_runner_declares_clock_skew_for_impossible_stamps(tmp_path, monkeypatch):
+    sent = {}
+
+    class Reply(io.BytesIO):
+        def close(self):
+            pass
+
+    def fake_call(job, method, path, data=None, headers=None, timeout=300):
+        if method == "GET":
+            return Reply(b"abc")
+        sent[path] = data
+        return Reply(b"{}")
+
+    monkeypatch.setattr(runner, "_call", fake_call)
+
+    def produce(inputs, output, on_progress):
+        output.mkdir(parents=True, exist_ok=True)
+        from spyglass_engine.timings import new_timings
+        return {"images": 1, "timings": new_timings()}
+
+    job = {"id": "job_x", "api": "http://api", "secret": "s", "files": ["a.jpg"]}
+    runner._execute(job, produce, container_stamps={
+        "container_process_started_at_ms": 2_000_000,
+        "container_enter_started_at_ms": 1_999_000})
+    timings = json.loads(sent["done"])["report"]["timings"]
+    assert timings["process_to_enter_seconds"] is None
+    assert timings["unavailable"]["process_to_enter_seconds"] == "clock_skew"
+
+
+def test_container_first_use_carries_stamps_for_warm_jobs_too():
+    first_use = ContainerFirstUse(
+        load_seconds=12.5, process_started_at_ms=100,
+        enter_started_at_ms=200, enter_finished_at_ms=300)
+    assert first_use.container_stamps["container_process_started_at_ms"] == 100
+    claim = first_use.begin()
+    claim.mark_attempted()
+    claim.finish()
+    assert first_use.begin() is None  # warm now, stamps still describe it
+    assert first_use.container_stamps["container_enter_finished_at_ms"] == 300

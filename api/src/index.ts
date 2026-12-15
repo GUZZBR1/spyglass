@@ -55,7 +55,7 @@ type FileSpec = { name: string; size: number };
  *  carries; the prompt is only what the model is asked to find. */
 type ObjectSpec = string | { class: string; prompt: string };
 type Config = { kind: "annotate" | "discover"; objects: ObjectSpec[]; format: string; frames: number; dedup: number | null; interval: number | null; included?: boolean; images?: number; included_discovery_job?: string; discovery_refund_micro?: number; asset_job?: string };
-type Job = { id: string; user_id: string; state: string; config: string; files: string; reserved: number; used: number | null; unit: string; error: string | null; report: string | null; progress: string | null; callback_hash: string | null; created_at: number; updated_at: number; purged_at: number | null; queued_at_ms: number | null; processing_at_ms: number | null; finished_at_ms: number | null };
+type Job = { id: string; user_id: string; state: string; config: string; files: string; reserved: number; used: number | null; unit: string; error: string | null; report: string | null; progress: string | null; callback_hash: string | null; created_at: number; updated_at: number; purged_at: number | null; queued_at_ms: number | null; dispatched_at_ms: number | null; processing_at_ms: number | null; finished_at_ms: number | null };
 
 /** Optional structured recovery detail on an error. Additive only: the
  *  {error:{code,message}} shape clients already parse never changes. */
@@ -89,7 +89,9 @@ const now = () => Math.floor(Date.now() / 1000);
  *  sum of stages. An unmeasured field is null with its reason in
  *  `unavailable`, never 0. The engine's copy of this contract is
  *  spyglass_engine/timings.py; keep the field list in sync. */
-const TIMING_FIELDS = ["client_upload_seconds", "queue_seconds", "model_load_seconds",
+const TIMING_FIELDS = ["client_upload_seconds", "queue_seconds", "queued_to_dispatch_seconds",
+  "dispatch_to_process_seconds", "process_to_enter_seconds", "enter_to_first_contact_seconds",
+  "model_load_seconds",
   "warmup_seconds", "first_inference_seconds", "first_caption_batch_seconds",
   "input_download_seconds", "frame_extraction_seconds", "caption_seconds",
   "verification_seconds", "annotation_seconds", "export_seconds", "output_upload_seconds",
@@ -127,6 +129,7 @@ function jobTimings(job: Job, report: Record<string, unknown> | null): Timings {
       ? (job.state === "uploading" ? "not_queued_yet" : "transition_not_recorded")
       : "runner_not_started";
   }
+  deriveQueueDecomposition(job, timings, reasons);
   if (job.finished_at_ms !== null) {
     // created_at is whole seconds, so the creation edge carries up to a
     // second of resolution; the finish edge is exact.
@@ -139,6 +142,62 @@ function jobTimings(job: Job, report: Record<string, unknown> | null): Timings {
   }
   return timings;
 }
+
+/** Queue decomposition: where queue_seconds actually went.
+ *  queued_to_dispatch_seconds is API-clock only. dispatch_to_process_seconds
+ *  (dispatch -> container process start; Modal capacity wait and container
+ *  start combined, the split Modal never exposes per job) and
+ *  enter_to_first_contact_seconds (enter finished -> runner's first contact)
+ *  subtract a Modal-container instant from a Cloudflare instant: both clocks
+ *  are NTP-synced, but a negative result is clock skew, not a duration, so
+ *  it becomes null with reason clock_skew, never a clamped or invented
+ *  number. A container process that predates the job was already warm: its
+ *  start explains nothing about this job's wait, so both cross-clock fields
+ *  are null with reason warm_container. process_to_enter_seconds is measured
+ *  by the runner on its own clock and only validated here. Raw instants
+ *  (dispatched_at_ms here, container_*_at_ms from the runner report) ride
+ *  beside the durations so the derivation stays auditable. */
+function deriveQueueDecomposition(job: Job, timings: Timings, reasons: Record<string, string>) {
+  const stamp = (value: unknown) =>
+    typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
+  const processAt = stamp(timings.container_process_started_at_ms);
+  const enterStartedAt = stamp(timings.container_enter_started_at_ms);
+  const enterFinishedAt = stamp(timings.container_enter_finished_at_ms);
+  timings.container_process_started_at_ms = processAt;
+  timings.container_enter_started_at_ms = enterStartedAt;
+  timings.container_enter_finished_at_ms = enterFinishedAt;
+  timings.dispatched_at_ms = job.dispatched_at_ms;
+  const set = (field: string, seconds: number | null, reason?: string) => {
+    timings[field] = seconds;
+    if (seconds !== null) delete reasons[field];
+    else reasons[field] = reason ?? "not_measured";
+  };
+  const notYet = job.state === "uploading" ? "not_queued_yet" : "transition_not_recorded";
+  if (job.queued_at_ms !== null && job.dispatched_at_ms !== null) {
+    const delta = job.dispatched_at_ms - job.queued_at_ms;
+    if (delta >= 0) set("queued_to_dispatch_seconds", round3(delta / 1000));
+    else set("queued_to_dispatch_seconds", null, "clock_skew");
+  } else set("queued_to_dispatch_seconds", null, notYet);
+  const warm = processAt !== null && job.queued_at_ms !== null && processAt < job.queued_at_ms;
+  if (processAt === null)
+    set("dispatch_to_process_seconds", null,
+      ["completed", "failed", "cancelled"].includes(job.state) ? "not_reported_by_runner" : "job_not_completed");
+  else if (warm) set("dispatch_to_process_seconds", null, "warm_container");
+  else if (job.dispatched_at_ms === null) set("dispatch_to_process_seconds", null, notYet);
+  else if (processAt < job.dispatched_at_ms) set("dispatch_to_process_seconds", null, "clock_skew");
+  else set("dispatch_to_process_seconds", round3((processAt - job.dispatched_at_ms) / 1000));
+  if (processAt !== null && enterStartedAt !== null && enterStartedAt < processAt)
+    set("process_to_enter_seconds", null, "clock_skew");
+  // A runner-measured process_to_enter_seconds otherwise stands as reported.
+  if (enterFinishedAt === null)
+    set("enter_to_first_contact_seconds", null,
+      ["completed", "failed", "cancelled"].includes(job.state) ? "not_reported_by_runner" : "job_not_completed");
+  else if (warm) set("enter_to_first_contact_seconds", null, "warm_container");
+  else if (job.processing_at_ms === null) set("enter_to_first_contact_seconds", null, "runner_not_started");
+  else if (job.processing_at_ms < enterFinishedAt) set("enter_to_first_contact_seconds", null, "clock_skew");
+  else set("enter_to_first_contact_seconds", round3((job.processing_at_ms - enterFinishedAt) / 1000));
+}
+
 const id = (prefix: string) => `${prefix}_${crypto.randomUUID().replaceAll("-", "")}`;
 const sha = async (value: string) =>
   [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)))].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -1214,6 +1273,7 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
           reportTimings.queue_seconds = round3((job.processing_at_ms - job.queued_at_ms) / 1000);
           delete reportTimings.unavailable.queue_seconds;
         }
+        deriveQueueDecomposition(job, reportTimings, reportTimings.unavailable);
         reportTimings.wall_seconds = round3(Date.now() / 1000 - job.created_at);
         delete reportTimings.unavailable.wall_seconds;
         // Settlement: discovery settles the flat fee only when it found
@@ -1635,11 +1695,21 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
       if (claimed.meta.changes) {
         const config = JSON.parse(job.config) as Config;
         const target = config.kind === "discover" ? env.DISCOVER_URL : env.RUNNER_URL;
+        // Dispatch instant for the queue decomposition, taken immediately
+        // before the submit fetch: stamping after the 202 could land after
+        // the container process already started and fake a clock skew. The
+        // submit round-trip therefore sits inside dispatch_to_process_seconds,
+        // declared there rather than hidden. Persisted only when the runner
+        // accepted; a failed dispatch leaves it null (transition_not_recorded).
+        const dispatchedAtMs = Date.now();
         const response = !target ? null : await fetch(target, {
           method: "POST", headers: { authorization: `Bearer ${env.RUNNER_SECRET}`, "content-type": "application/json" },
           body: JSON.stringify({ id: jobId, api: url.origin, secret, files: files.map((f) => f.name), config: JSON.parse(job.config) }),
         }).catch(() => null);
         if (!response?.ok) await finish(env, job, "failed", 0, { error: "Could not reach the processing service. Nothing was charged." });
+        else await env.DB.prepare("UPDATE jobs SET dispatched_at_ms = ? WHERE id = ?")
+          .bind(dispatchedAtMs, jobId).run()
+          .catch((error) => console.error("Could not record dispatch instant:", jobId, String(error)));
       }
       return Response.json(await view(env, await ownJob(env, me.id, jobId)));
     }

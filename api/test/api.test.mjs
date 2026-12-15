@@ -186,8 +186,19 @@ test("job timings are measured per stage, null with reasons before they happen",
   assert.equal(timings.unavailable.caption_seconds, "not_applicable");
   assert.equal(timings.verification_seconds, null);
   assert.equal(timings.unavailable.verification_seconds, "not_applicable");
+  // Queue decomposition: dispatch was stamped, the runner reported no
+  // container instants, so cross-clock fields declare that, never guess.
+  assert.equal(typeof timings.dispatched_at_ms, "number");
+  assert.equal(typeof timings.queued_to_dispatch_seconds, "number");
+  assert.ok(timings.queued_to_dispatch_seconds >= 0);
+  assert.equal(timings.dispatch_to_process_seconds, null);
+  assert.equal(timings.unavailable.dispatch_to_process_seconds, "not_reported_by_runner");
+  assert.equal(timings.enter_to_first_contact_seconds, null);
+  assert.equal(timings.unavailable.enter_to_first_contact_seconds, "not_reported_by_runner");
+  assert.equal(timings.container_process_started_at_ms, null);
   // The stored report carries the same API-measured stages as the view.
   assert.equal(done.report.timings.queue_seconds, timings.queue_seconds);
+  assert.equal(done.report.timings.queued_to_dispatch_seconds, timings.queued_to_dispatch_seconds);
   assert.equal(typeof done.report.timings.wall_seconds, "number");
 });
 
@@ -1808,4 +1819,55 @@ test("agent-guided annotate with zero objects refunds the included discovery and
   assert.equal(view.used_micro, 0);
   assert.equal(await balanceMicro(token), before,
     "empty dataset plus refunded discovery: the whole flow nets $0");
+});
+
+test("queue decomposition derives cross-clock fields, warm and skew declared", async () => {
+  const run = async (name, stamps) => {
+    const { token } = await account(name, 5);
+    const { data: job } = await create(token, name);
+    await upload(token, job.id);
+    await start(token, job.id);
+    const secret = lastJob.secret;
+    await call(`/internal/jobs/${job.id}/inputs/a.jpg`, { token: secret });
+    const report = { images: 1, timings: { unavailable: {}, ...stamps } };
+    assert.equal((await call(`/internal/jobs/${job.id}/done`,
+      { method: "POST", token: secret, json: { report } })).status, 200);
+    return (await call(`/v1/jobs/${job.id}`, { token })).data.timings;
+  };
+  const now = Date.now();
+  // Cold container: process starts after dispatch, enter after process.
+  // enter_finished is ahead of the runner's first contact on this fake
+  // clock, so that one field must declare clock_skew, not a duration.
+  let timings = await run("queue-cold", {
+    container_process_started_at_ms: now + 60_000,
+    container_enter_started_at_ms: now + 65_000,
+    container_enter_finished_at_ms: now + 90_000,
+    process_to_enter_seconds: 5,
+  });
+  assert.ok(timings.dispatch_to_process_seconds > 50);
+  assert.equal(timings.process_to_enter_seconds, 5);
+  assert.equal(timings.enter_to_first_contact_seconds, null);
+  assert.equal(timings.unavailable.enter_to_first_contact_seconds, "clock_skew");
+  // Warm container: the process predates the job, so its start explains
+  // nothing about this wait.
+  timings = await run("queue-warm", {
+    container_process_started_at_ms: now - 3_600_000,
+    container_enter_started_at_ms: now - 3_590_000,
+    container_enter_finished_at_ms: now - 3_560_000,
+    process_to_enter_seconds: 10,
+  });
+  assert.equal(timings.dispatch_to_process_seconds, null);
+  assert.equal(timings.unavailable.dispatch_to_process_seconds, "warm_container");
+  assert.equal(timings.enter_to_first_contact_seconds, null);
+  assert.equal(timings.unavailable.enter_to_first_contact_seconds, "warm_container");
+  assert.equal(timings.process_to_enter_seconds, 10);
+  // Impossible runner stamps: enter before process is skew, not negative.
+  timings = await run("queue-skew", {
+    container_process_started_at_ms: now + 60_000,
+    container_enter_started_at_ms: now + 59_000,
+    container_enter_finished_at_ms: now + 90_000,
+    process_to_enter_seconds: 5,
+  });
+  assert.equal(timings.process_to_enter_seconds, null);
+  assert.equal(timings.unavailable.process_to_enter_seconds, "clock_skew");
 });

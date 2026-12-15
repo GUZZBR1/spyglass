@@ -305,7 +305,12 @@ timing questions, read `timings` in the final JSON: measured stage seconds that 
 in `timings.unavailable`. `first_inference_seconds` / `first_caption_batch_seconds` are the
 whole first model call (ordinary work included), not isolated warmup — `warmup_seconds`
 stays `null` (`not_isolated_from_first_call`) until a measurement separates the overhead, so
-do not report the first call as warmup cost. Annotations are model output (SAM 3), not human
+do not report the first call as warmup cost. `queue_seconds` decomposes into
+`queued_to_dispatch_seconds`, `dispatch_to_process_seconds` (Modal capacity wait and
+container start combined — that split is not exposed per job), `process_to_enter_seconds`,
+`model_load_seconds` and `enter_to_first_contact_seconds`; on a warm container the
+cross-clock fields are `null` (`warm_container`), and a negative cross-clock subtraction
+is `null` (`clock_skew`), never a clamped number. Annotations are model output (SAM 3), not human
 reviewed; no detection does not prove an object is absent. If a class came back empty, say so
 and suggest the likely cause (name too specific, object absent, frames too sparse) instead of
 silently delivering a dataset missing a class. If the whole dataset has zero objects, the

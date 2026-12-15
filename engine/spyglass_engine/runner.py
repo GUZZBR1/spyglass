@@ -16,6 +16,11 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+# Epoch ms when this process started importing the runner: the earliest
+# instant the container can honestly claim. The Modal apps stamp their
+# own module import and pass it in; this covers the local runner.
+PROCESS_STARTED_AT_MS = int(time.time() * 1000)
+
 
 def _call(job, method, path, data=None, headers=None, timeout=300):
     request = urllib.request.Request(f"{job['api']}/internal/jobs/{job['id']}/{path}", data=data, method=method,
@@ -74,7 +79,8 @@ class _Progress:
         return self.latest
 
 
-def _execute(job, produce, model_load_seconds=None, model_load_unavailable_reason=None):
+def _execute(job, produce, model_load_seconds=None, model_load_unavailable_reason=None,
+             container_stamps=None):
     """Download inputs, let produce(inputs, output, on_progress) build outputs + report, upload, report back.
 
     Input download and output upload are measured here (runner monotonic
@@ -106,6 +112,21 @@ def _execute(job, produce, model_load_seconds=None, model_load_unavailable_reaso
                 measured(timings, "model_load_seconds", model_load_seconds)
             elif model_load_unavailable_reason:
                 unavailable(timings, "model_load_seconds", model_load_unavailable_reason)
+            if container_stamps:
+                # Raw container instants ride beside the durations; the API
+                # derives the cross-clock queue fields from them. The one
+                # decomposition field on this clock alone is measured here.
+                for key, value in container_stamps.items():
+                    if isinstance(value, (int, float)) and value > 0:
+                        timings[key] = int(value)
+                process_at = timings.get("container_process_started_at_ms")
+                enter_at = timings.get("container_enter_started_at_ms")
+                if process_at is not None and enter_at is not None:
+                    if enter_at >= process_at:
+                        measured(timings, "process_to_enter_seconds",
+                                 (enter_at - process_at) / 1000)
+                    else:
+                        unavailable(timings, "process_to_enter_seconds", "clock_skew")
             unavailable(timings, "output_upload_seconds", "measured_after_dataset_upload")
             report_file = output / "report.json"
             if report_file.is_file():
@@ -142,7 +163,8 @@ def run_job(job, predict, first_use=None):
             first_inference_expected=None if first_use is None else claim is not None,
             on_first_inference=_first_call_marker(first_use, claim)),
             model_load_seconds=claim.load_seconds if claim else None,
-            model_load_unavailable_reason=None if claim or first_use is None else "warm_container")
+            model_load_unavailable_reason=None if claim or first_use is None else "warm_container",
+            container_stamps=first_use.container_stamps if first_use is not None else None)
     finally:
         if claim is not None:
             claim.finish()
@@ -171,7 +193,8 @@ def run_discover_job(job, caption, extract, caption_batch=None, batch_size=8, ca
             first_caption_expected=None if first_use is None else claim is not None,
             on_first_caption=_first_call_marker(first_use, claim)),
             model_load_seconds=claim.load_seconds if claim else None,
-            model_load_unavailable_reason=None if claim or first_use is None else "warm_container")
+            model_load_unavailable_reason=None if claim or first_use is None else "warm_container",
+            container_stamps=first_use.container_stamps if first_use is not None else None)
     finally:
         if claim is not None:
             claim.finish()
@@ -181,12 +204,16 @@ def main():
     from .model import Sam3
 
     secret, lock = os.environ["RUNNER_SECRET"], threading.Lock()
+    enter_started_at_ms = int(time.time() * 1000)
     load_started = time.monotonic()
     model = Sam3()
     load_seconds = time.monotonic() - load_started
     from .timings import ContainerFirstUse
 
-    first_use = ContainerFirstUse(load_seconds)
+    first_use = ContainerFirstUse(
+        load_seconds, process_started_at_ms=PROCESS_STARTED_AT_MS,
+        enter_started_at_ms=enter_started_at_ms,
+        enter_finished_at_ms=int(time.time() * 1000))
 
     def work(job):
         with lock:  # one inference at a time
