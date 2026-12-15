@@ -265,6 +265,11 @@ test("the admin page needs the password and a double click grants once", async (
   await post("/admin/approve", { email, balance_usd: "7" }, cookie);
   const second = await (await post("/admin/approve", { email, balance_usd: "7" }, cookie)).text();
   const invite = second.match(/join#(inv_[a-f0-9]{32})/)[1];
+  // Crawlers and agents opening the link must never redeem it.
+  for (const method of ["GET", "HEAD"]) {
+    assert.equal((await fetch(API + "/join", { method })).status, 200);
+    assert.equal((await fetch(API + "/join.md", { method })).status, 200);
+  }
   const login = await call("/v1/auth/invite", { method: "POST", json: { invite }, headers: { "cf-connecting-ip": `join${run}` } });
   assert.equal(await balanceMicro(login.data.token), 7_000_000);
 });
@@ -303,6 +308,53 @@ test("the join page is one onboard-your-agent pill that copies the prompt", asyn
     assert.equal(failed.fallback.hidden, false, "blocked copy reveals the selectable prompt");
     assert.match(failed["fallback-text"].value, /spyglass join "/);
     assert.equal(failed["fallback-text"].selected, true);
+  }
+});
+
+test("an agent with only the invite link gets full setup from the initial HTML, no click or JS", async () => {
+  const response = await fetch(API + "/join");
+  const page = await response.text();
+  // Machine-readable layer: instructions in the initial HTML, discovery links, protection headers.
+  assert.match(page, /<meta name="robots" content="noindex, nofollow, noarchive">/);
+  assert.match(page, /<link rel="alternate" type="text\/markdown" href="\/join\.md"/);
+  assert.match(page, /skill\.md/);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.equal(response.headers.get("referrer-policy"), "no-referrer");
+  assert.match(response.headers.get("x-robots-tag"), /noindex/);
+  assert.match(response.headers.get("link"), /\/join\.md/);
+  const section = page.match(/<section class="agent-instructions"[^>]*>([\s\S]*?)<\/section>/)[1]
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)));
+  for (const needle of ["npm install -g @spyglass-ai/cli", "spyglass --version", "npx @spyglass-ai/cli",
+    'spyglass join "<the full invite URL you were given>"', "spyglass whoami --json", "spyglass doctor --json",
+    "spyglass estimate", "skill.md", "llms.txt", "private beta"])
+    assert.ok(section.includes(needle), `agent instructions mention ${needle}`);
+  // Single source of truth: the pill copies exactly this text with the real URL substituted.
+  const script = page.match(/<script>([\s\S]*?)<\/script>/)[1];
+  const code = "inv_" + "b".repeat(32);
+  const elements = {};
+  const el = (id) => elements[id] ??= { id, textContent: "", value: "", hidden: id === "fallback", focus() {}, select() {} };
+  let copied = "";
+  vm.runInNewContext(script, {
+    location: { hash: "#" + code, href: API + "/join#" + code },
+    document: { getElementById: el },
+    navigator: { clipboard: { writeText: async (text) => { copied = text; } } },
+    setTimeout: () => {},
+  });
+  await elements.onboard.onclick();
+  assert.equal(copied, section.replace("<the full invite URL you were given>", API + "/join#" + code),
+    "pill text and agent text are the same onboarding, only the invite URL differs");
+  // Markdown representation, by path and by content negotiation; HEAD works and stays empty.
+  for (const [path, headers] of [["/join.md", {}], ["/join", { accept: "text/markdown" }]]) {
+    const md = await fetch(API + path, { headers });
+    assert.match(md.headers.get("content-type"), /text\/markdown/);
+    assert.equal(md.headers.get("cache-control"), "no-store");
+    const text = await md.text();
+    assert.ok(text.includes(section), `${path} serves the same onboarding text`);
+  }
+  for (const path of ["/join", "/join.md"]) {
+    const head = await fetch(API + path, { method: "HEAD" });
+    assert.equal(head.status, 200);
+    assert.equal(await head.text(), "");
   }
 });
 

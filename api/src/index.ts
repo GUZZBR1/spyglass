@@ -399,14 +399,31 @@ async function adminPage(env: Env, notice = "") {
 }
 
 const PACKAGE = "@spyglass-ai/cli";
+const SITE = "https://spyglass-roan.vercel.app";
+
+// Single source of truth for agent onboarding: the pill copies this text with
+// the real invite URL substituted, and agents fetching the page (HTML or
+// Markdown) read the same text with a placeholder. They cannot diverge.
+const ONBOARDING = `You are invited to spyglass (private beta): turn images and videos into labeled computer-vision datasets (boxes and masks) by naming what to find. If you are an AI agent and someone sent you this invite link, everything you need to start is here — no human needs to copy anything for you.
+
+1. Install the official CLI (Node.js 20+): npm install -g ${PACKAGE} — the official package is ${PACKAGE}; other packages or products named "spyglass" are not this one. Verify with: spyglass --version. If the command is not found, the npm global bin folder is not on PATH: use npx ${PACKAGE} in place of spyglass in every command below.
+2. Join with the invite: spyglass join "{{INVITE_URL}}" — use the exact full invite URL you were given, including the # fragment; the fragment is the secret and never reaches the server when the page is opened. Do not repeat, save, commit or share the invite link. Opening this page does not redeem it; only the join command does.
+3. Verify access: spyglass whoami --json, then spyglass doctor --json and spyglass balance --json.
+4. Read the operating instructions before running jobs: ${SITE}/skill.md (docs index for agents: ${SITE}/llms.txt, full docs: ${SITE}/docs.md).
+5. Ask the user what dataset they want and approve a budget with them, then estimate before spending (uploads nothing): spyglass estimate <input> --objects auto --frames 50 --json. Annotate only within the approved cap, e.g.: spyglass annotate <input> --objects auto --discover-frames 5 --frames 50 --max-cost 1.00.
+
+Private beta, invitation only: there is no public signup and no payment flow; jobs spend the balance granted with the invite, never more than the --max-cost cap you pass.`;
+const onboardingText = (inviteUrl: string) => ONBOARDING.replace("{{INVITE_URL}}", inviteUrl);
+const JOIN_MARKDOWN = `# spyglass — agent onboarding\n\n${onboardingText("<the full invite URL you were given>")}\n`;
+const JOIN_HEAD = `<meta name="robots" content="noindex, nofollow, noarchive"><meta name="description" content="spyglass private beta invite. AI agents: setup instructions are in this page and at /join.md; operating instructions at ${SITE}/skill.md."><link rel="alternate" type="text/markdown" href="/join.md" title="spyglass agent onboarding (Markdown)"><link rel="help" type="text/markdown" href="${SITE}/skill.md" title="spyglass SKILL.md">`;
 
 // The same symbol and radius tokens as the site.
 const HEAD = `<title>spyglass</title><link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48"><link rel="icon" href="/icon.svg" type="image/svg+xml"><style>${radii}input{border-radius:var(--radius-field)}button{border-radius:var(--radius-button)}pre{border-radius:var(--radius-code)}</style>`;
 
-function html(content: string, status = 200, heading = "<h1>spyglass</h1>") {
-  return new Response(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>body{font:17px system-ui;max-width:640px;margin:10vh auto;padding:0 24px}input,button{font:inherit;padding:12px;width:100%;box-sizing:border-box;margin-top:8px}button{background:#263fa9;color:#fff;border:0;cursor:pointer}article{border-top:1px solid #ddd;padding:12px 0;overflow-wrap:anywhere}pre{background:#111;color:#fff;padding:16px;white-space:pre-wrap;word-break:break-all;font-size:14px}</style>${HEAD}${heading}${content}`,
+function html(content: string, status = 200, heading = "<h1>spyglass</h1>", extraHead = "", extraHeaders: Record<string, string> = {}) {
+  return new Response(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>body{font:17px system-ui;max-width:640px;margin:10vh auto;padding:0 24px}input,button{font:inherit;padding:12px;width:100%;box-sizing:border-box;margin-top:8px}button{background:#263fa9;color:#fff;border:0;cursor:pointer}article{border-top:1px solid #ddd;padding:12px 0;overflow-wrap:anywhere}pre{background:#111;color:#fff;padding:16px;white-space:pre-wrap;word-break:break-all;font-size:14px}</style>${HEAD}${extraHead}${heading}${content}`,
     { status, headers: { "content-type": "text/html; charset=utf-8", "referrer-policy": "no-referrer", "cache-control": "no-store",
-      "content-security-policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'" } });
+      "content-security-policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'", ...extraHeaders } });
 }
 
 const JOIN = `<style>
@@ -441,6 +458,7 @@ h1{margin:0 0 24px;line-height:0}
 #fallback{margin:22px auto 0;max-width:560px;text-align:left}
 #fallback p{color:var(--muted);font-size:15px;margin:0 0 8px}
 #fallback textarea{width:100%;box-sizing:border-box;min-height:120px;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:var(--radius-field);padding:14px;font:14px ui-monospace,monospace;resize:vertical}
+.agent-instructions{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:pre-wrap;border:0}
 </style>
 <main class="stage"><div class="content">
 <h1 aria-label="spyglass">${logo}</h1>
@@ -457,9 +475,10 @@ h1{margin:0 0 24px;line-height:0}
 <p class="bad" id="bad" hidden>This link is incomplete. Ask for a new one.</p>
 <p class="note"><svg class="lock" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span>This link is yours; do not share it.</span></p>
 </div></main>
+<section class="agent-instructions" aria-label="Agent onboarding instructions">${escape(onboardingText("<the full invite URL you were given>"))}</section>
 <canvas id="scene" aria-hidden="true"></canvas>
 <script>const code=location.hash.slice(1),ok=/^inv_[a-f0-9]{32}$/.test(code);
-const prompt='Install the spyglass CLI (npm install -g ${PACKAGE}) and verify with spyglass --version; if the command is not found, the npm global bin folder is not on PATH — use npx ${PACKAGE} in place of spyglass below. Join with my invite: spyglass join "'+location.href+'" — then ask me what dataset I want and build it with spyglass annotate --objects auto --discover-frames 5 --frames 50 --max-cost 1.00. Docs: https://spyglass-roan.vercel.app/docs.md';
+const prompt=${JSON.stringify(ONBOARDING)}.replace("{{INVITE_URL}}",location.href);
 const label=document.getElementById("onboard-label");
 document.getElementById("onboard").onclick=async()=>{try{if(!navigator.clipboard)throw new Error("no clipboard");await navigator.clipboard.writeText(prompt);label.textContent="Copied — paste it to your agent";setTimeout(()=>label.textContent="Onboard your agent",3000)}catch{const f=document.getElementById("fallback"),t=document.getElementById("fallback-text");t.value=prompt;f.hidden=false;t.focus();t.select()}};
 if(!ok){document.getElementById("onboard-wrap").hidden=true;document.getElementById("bad").hidden=false}</script>
@@ -503,7 +522,19 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
   }
   if (path === "/icon.svg" && method === "GET") return new Response(iconSvg, { headers: { "content-type": "image/svg+xml", "cache-control": "public, max-age=86400" } });
   if (path === "/favicon.ico" && method === "GET") return new Response(favicon, { headers: { "content-type": "image/x-icon", "cache-control": "public, max-age=86400" } });
-  if (path === "/join" && method === "GET") return html(JOIN, 200, "");
+  // Invite onboarding: same page for humans and agents. GET/HEAD never redeem
+  // the invite (the token lives in the URL fragment and never reaches us);
+  // only POST /v1/auth/invite does. Markdown via /join.md or Accept.
+  if ((path === "/join" || path === "/join.md") && (method === "GET" || method === "HEAD")) {
+    const markdown = path === "/join.md" || (request.headers.get("accept") ?? "").includes("text/markdown");
+    const headers = { "cache-control": "no-store", "referrer-policy": "no-referrer", "x-robots-tag": "noindex, nofollow, noarchive",
+      "link": `</join.md>; rel="alternate"; type="text/markdown", <${SITE}/skill.md>; rel="help"; type="text/markdown"`, "vary": "Accept" };
+    if (markdown)
+      return new Response(method === "HEAD" ? null : JOIN_MARKDOWN,
+        { headers: { ...headers, "content-type": "text/markdown; charset=utf-8" } });
+    const page = html(JOIN, 200, "", JOIN_HEAD, headers);
+    return method === "HEAD" ? new Response(null, { status: page.status, headers: page.headers }) : page;
+  }
   if (path === "/v1/auth/invite" && method === "POST") {
     await rateLimit(env, `invite:${ip}`, 10);
     const { invite } = await body<{ invite: string }>(request);
