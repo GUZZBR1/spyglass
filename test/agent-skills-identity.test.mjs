@@ -143,3 +143,13 @@ test("home JSON-LD is an honest Organization + SoftwareApplication graph", () =>
   assert.match(offers["Standalone object discovery"].description, /\$0 when it finds nothing/);
   assert.ok(!JSON.stringify(ld).includes("InStock"));
 });
+
+test("both installers point coding agents at the skill bootstrap", () => {
+  for (const installer of ["public/install", "public/install.ps1"])
+    assert.ok(
+      read(installer).includes(
+        "Coding agents: read https://spyglass-roan.vercel.app/skill.md and follow its contextual bootstrap after setup.",
+      ),
+      `${installer} is missing the skill pointer`,
+    );
+});

@@ -66,7 +66,7 @@ const run = (args) => new Promise((resolve) => {
   let stdout = "", stderr = "";
   child.stdout.on("data", (c) => (stdout += c));
   child.stderr.on("data", (c) => (stderr += c));
-  const stable = (text) => text.replaceAll(home, "<home>").replaceAll(api, "<api>").replace(/elapsed_seconds":\d+/g, 'elapsed_seconds":0');
+  const stable = (text) => text.replaceAll(home, "<home>").replaceAll(api, "<api>").replace(/elapsed_seconds":\d+/g, 'elapsed_seconds":0').replace(/"mtime":[\d.]+/g, '"mtime":0');
   child.on("close", (code) => resolve({ code, stdout: stable(stdout), stderr: stable(stderr) }));
 });
 
