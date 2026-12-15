@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
@@ -12,6 +12,8 @@ import { fileURLToPath } from "node:url";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 let server, api;
+const controlText = "line\nnext\tcolumn\rreturn\u001b\u009b\u202e";
+const escapedText = "line\\u000anext\\u0009column\\u000dreturn\\u001b\\u009b\\u202e";
 
 function handler(req, res) {
   const json = (body) => res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
@@ -19,6 +21,9 @@ function handler(req, res) {
   if (req.headers.authorization !== "Bearer test-token") return res.writeHead(401, { "content-type": "application/json" })
     .end(JSON.stringify({ error: { code: "not_authenticated", message: "bad token" } }));
   if (req.url === "/v1/estimates") return json({ max_cost_micro: 2_000, balance_micro: 42_000_000, breakdown: { video_frames: 0, images: 1 } });
+  if (req.url === "/v1/jobs/server-error") return res.writeHead(400, { "content-type": "application/json" })
+    .end(JSON.stringify({ error: { code: "bad_input", message: controlText } }));
+  if (req.url === "/v1/jobs/failed") return json({ id: "failed", state: "failed", error: controlText });
   if (req.url === "/v1/me") return json({ email: "a@example.com" });
   if (req.url === "/v1/balance") return json({ balance_micro: 42_000_000, balance_usd: 42, unit: "micro_usd", history: [] });
   if (req.url === "/v1/jobs?active=1") return json({ jobs: [{ id: "job_1", state: "processing", reserved_micro: 10_000, used_micro: null, reserved_usd: 0.01, used_usd: null, error: null, report: null }] });
@@ -221,6 +226,51 @@ test("ignored file names cannot drive the terminal or forge lines", async () => 
     const piped = await run(["estimate", folder, "--objects", "screw"]);
     assert.doesNotMatch(piped.stderr, raw);
     assert.deepEqual(JSON.parse(piped.stderr).ignored, [hostile]);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test("server errors render as one human line and round-trip in JSON", async () => {
+  const args = ["status", "server-error"];
+  const human = await run(["--no-json", ...args]);
+  assert.equal(human.code, 2);
+  assert.equal(human.stderr.split("\n")[0], `error: ${escapedText}`);
+  assert.match(human.stderr, /\nSupported:[^\n]+\n$/);
+  const json = await run(args);
+  assert.equal(json.code, 2);
+  assert.equal(JSON.parse(json.stdout).error.message, controlText);
+});
+
+test("job status escapes server text on human stdout", async () => {
+  const args = ["status", "failed"];
+  const human = await run(["--no-json", ...args]);
+  assert.equal(human.code, 0);
+  assert.equal(human.stdout, `failed  failed  ${escapedText}\n`);
+  const json = await run(args);
+  assert.equal(JSON.parse(json.stdout).error, controlText);
+});
+
+test("local path errors escape human output and keep the original paths in JSON", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "spyglass-path-errors-"));
+  try {
+    const path = join(folder, controlText);
+    const escapedPath = join(folder, escapedText);
+    const missingArgs = ["estimate", path, "--objects", "screw"];
+    const missing = await run(["--no-json", ...missingArgs]);
+    assert.equal(missing.code, 2);
+    assert.equal(missing.stderr.split("\n")[0], `error: No such file or directory: ${escapedPath}`);
+    assert.match(missing.stderr, /\nSupported:[^\n]+\n$/);
+    assert.equal(JSON.parse((await run(missingArgs)).stdout).error.message, `No such file or directory: ${path}`);
+
+    mkdirSync(path);
+    writeFileSync(join(path, "existing.txt"), "");
+    const outputArgs = ["annotate", "frame.jpg", "--objects", "screw", "--max-cost", "0.01", "--output", path];
+    const output = await run(["--no-json", ...outputArgs]);
+    assert.equal(output.code, 2);
+    assert.equal(output.stderr.split("\n")[0], `error: Output directory is not empty: ${escapedPath}`);
+    assert.match(output.stderr, /\nPick an empty or new[^\n]+\n$/);
+    assert.equal(JSON.parse((await run(outputArgs)).stdout).error.message, `Output directory is not empty: ${path}`);
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
