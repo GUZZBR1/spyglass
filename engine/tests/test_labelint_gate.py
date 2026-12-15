@@ -215,3 +215,13 @@ def test_planted_coco_dangling_reference_blocks(labelint, tmp_path):
     result = gate.gate_dataset(dataset, "coco")
     assert result["blocking"], "dangling COCO category must block"
     assert set(rules(result["blocking"])) & {"invalid-reference", "class-out-of-range"}
+
+
+def test_unexpected_labelint_exit_fails_even_with_json(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(gate, "labelint_binary", lambda: "labelint")
+    monkeypatch.setattr(gate.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(
+        returncode=3, stdout='{"issues": [], "summary": {}}', stderr="crashed"))
+    with pytest.raises(RuntimeError, match="exit 3"):
+        gate.run_labelint("data.yaml")

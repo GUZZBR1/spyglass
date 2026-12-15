@@ -93,7 +93,7 @@ def run_labelint(target):
     proc = subprocess.run(
         [binary, "lint", str(target), "--deep", "--output", "json"],
         capture_output=True, text=True, timeout=300)
-    if proc.returncode == 2 or not proc.stdout.strip():
+    if proc.returncode not in (0, 1) or not proc.stdout.strip():
         raise RuntimeError(f"labelint could not read {target} "
                            f"(exit {proc.returncode}): {proc.stderr.strip()}")
     return proc.returncode, json.loads(proc.stdout)

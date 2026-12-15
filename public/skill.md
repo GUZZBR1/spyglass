@@ -127,9 +127,10 @@ your own train/val split — you may audit the result with
 never required, and most useful exactly there, where leakage between splits, duplicate or
 conflicting boxes, and labels a trainer silently drops actually occur.
 
-Two findings on a raw Spyglass delivery are expected, not defects to fix: `split-leakage`,
-because the delivery is a single unsplit set (`data.yaml` points train and val at the same
-images; split by source — the manifest records each frame's origin — before evaluating), and
-COCO `area-mismatch`, because `area` is the mask area in pixels, not the box area. Do not
-"repair" either. And do not use a tool's automatic split to turn one video's frames into
-train and validation and call the resulting metrics honest.
+On a raw Spyglass delivery, investigate these findings before deciding they are expected:
+`split-leakage` is expected only when train and val point to the same images directory
+and the finding describes that shared directory. Split by source before evaluating; the
+manifest records each frame's origin. Other leakage needs investigation. COCO
+`area-mismatch` can occur because `area` is mask pixels rather than box area; verify it
+against the decoded segmentation mask before accepting it. Do not use an automatic split
+to turn one video's frames into train and validation and call the resulting metrics honest.
