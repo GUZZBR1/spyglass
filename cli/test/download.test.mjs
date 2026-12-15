@@ -88,3 +88,26 @@ test("failed download removes its unique staging directory", async () => {
     failImageDownload = false;
   }
 });
+
+test("download lands in a folder holding only OS junk, and removes the junk", async () => {
+  const output = join(scratch, "junk-dataset");
+  await mkdir(output);
+  await writeFile(join(output, ".DS_Store"), "finder junk");
+  await writeFile(join(output, "Thumbs.db"), "explorer junk");
+
+  const result = await runDownload(output);
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(await readFile(join(output, "images/000000.jpg")), payload);
+  assert.deepEqual((await readdir(output)).sort(), ["images"], "the junk is gone, only the dataset remains");
+});
+
+test("download still refuses a folder holding a real dotfile", async () => {
+  const output = join(scratch, "git-dataset");
+  await mkdir(join(output, ".git"), { recursive: true });
+  await writeFile(join(output, ".git", "HEAD"), "ref: refs/heads/main");
+
+  const result = await runDownload(output);
+  assert.notEqual(result.code, 0);
+  assert.match(result.stdout + result.stderr, /output_not_empty|not empty/);
+  assert.equal(await readFile(join(output, ".git", "HEAD"), "utf8"), "ref: refs/heads/main", "nothing was touched");
+});

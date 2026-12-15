@@ -170,6 +170,10 @@ test("the runner reports progress: per-job secret, never backwards, visible to t
     assert.equal((await report(bad)).status, 400);
   assert.equal((await report(at(2))).status, 200);
   assert.equal((await read()).progress.frames_processed, 3, "an older report is ignored");
+  // A null total means "not known yet" (extracting), not zero: progress
+  // already made is still accepted and the null is carried through.
+  assert.equal((await report({ stage: "labeling", frames_processed: 3, frames_total: null, frames_failed: 1 })).status, 200);
+  assert.equal((await read()).progress.frames_total, null);
   const done = await call(`/internal/jobs/${job.id}/done`, { method: "POST", token: secret, json: { report: { images: 3 }, progress: at(4, 1, "exporting") } });
   assert.equal(done.status, 200);
   assert.equal((await read()).progress.frames_processed, 4);

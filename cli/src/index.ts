@@ -361,10 +361,24 @@ function checkDiscoveryInput(input: string | undefined, o: Options) {
     throw new CliError('--objects auto cannot combine with --discovery-id: name the classes you chose from the discovery candidates.', 2, "bad_input");
 }
 
+// Operating-system junk a folder collects by being opened (.DS_Store on
+// macOS, Thumbs.db/desktop.ini on Windows) does not make it occupied:
+// a dataset may land where only these sit, and they are removed at
+// publish time. Any other entry, dotfiles included (.git above all),
+// still blocks: existing files are never overwritten or mixed into.
+const OS_JUNK = new Set([".DS_Store", "Thumbs.db", "desktop.ini"]);
+async function outputEntries(output: string) {
+  const entries = await readdir(output, { withFileTypes: true }).catch(() => []);
+  return {
+    blockers: entries.filter((e) => !(e.isFile() && OS_JUNK.has(e.name))),
+    junk: entries.filter((e) => e.isFile() && OS_JUNK.has(e.name)).map((e) => e.name),
+  };
+}
+
 async function download(jobId: string, output: string) {
   const root = resolve(output);
-  const existing = await readdir(root).catch(() => []);
-  if (existing.length) throw new CliError(`Output directory is not empty: ${root}`, 2, "output_not_empty", jobId);
+  if ((await outputEntries(root)).blockers.length)
+    throw new CliError(`Output directory is not empty: ${root}`, 2, "output_not_empty", jobId);
   const { files } = await json<{ files: string[] }>(`/v1/jobs/${jobId}/result`);
   // Use a unique sibling directory: never remove a pre-existing `<output>.partial` belonging to the user.
   const parent = dirname(root);
@@ -387,6 +401,12 @@ async function download(jobId: string, output: string) {
     const settled = await Promise.allSettled(Array.from({ length: 8 }, worker));
     const failed = settled.find((result) => result.status === "rejected");
     if (failed?.status === "rejected") throw failed.reason;
+    // Re-check at publish time: only OS junk may sit in the destination,
+    // and it is removed so the staging tree can take the root's place. A
+    // failed download leaves the destination exactly as it was.
+    const { blockers, junk } = await outputEntries(root);
+    if (blockers.length) throw new CliError(`Output directory is not empty: ${root}`, 2, "output_not_empty", jobId);
+    for (const name of junk) await rm(join(root, name), { force: true });
     await rmdir(root).catch(() => {}); // only succeeds on an empty destination, checked above
     // Keep the tree private while downloading, then publish the root with normal mkdir/umask permissions.
     await chmod(staging, 0o777 & ~process.umask());
@@ -771,7 +791,7 @@ annotation(program.command("annotate"))
     requireCapWhenNonInteractive(o.maxCost); // before any download
     checkObjects(o.objects);
     checkDiscoveryInput(input, o);
-    if ((await readdir(o.output).catch(() => [])).length) throw new CliError(`Output directory is not empty: ${o.output}`, 2, "output_not_empty");
+    if ((await outputEntries(o.output)).blockers.length) throw new CliError(`Output directory is not empty: ${o.output}`, 2, "output_not_empty");
     if (o.discoveryId) {
       // Agent-guided: classes chosen from the discovery candidates, media
       // reused server-side. No collect, no upload — POST the job with the
