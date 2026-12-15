@@ -639,7 +639,7 @@ test("included discovery is refunded only by a completed linked annotate", async
   await start(token, discover.id);
   const discoverSecret = lastJob.secret;
   await call(`/internal/jobs/${discover.id}/done`, { method: "POST", token: discoverSecret,
-    json: { report: { kind: "discover", sampled_frames: 1, images: 1, concepts: [], failures: [] } } });
+    json: { report: { kind: "discover", sampled_frames: 1, images: 1, concepts: [{ name: "cat" }], failures: [] } } });
   assert.equal(await balanceMicro(token), before - 250_000, "no annotation yet: the fee stands");
 
   const { data: annotate } = await create(token, "refund-ann", { included_discovery_job: discover.id });
@@ -661,7 +661,7 @@ const includedDiscovery = async (token, key) => {
   await upload(token, job.id);
   await start(token, job.id);
   await call(`/internal/jobs/${job.id}/done`, { method: "POST", token: lastJob.secret,
-    json: { report: { kind: "discover", sampled_frames: 1, images: 1, concepts: [], failures: [] } } });
+    json: { report: { kind: "discover", sampled_frames: 1, images: 1, concepts: [{ name: "cat" }], failures: [] } } });
   return job.id;
 };
 
@@ -727,9 +727,22 @@ test("credit-era discover settles at 10 credits per frame and never reads as dol
   await start(token, job.id);
   const secret = lastJob.secret;
   await call(`/internal/jobs/${job.id}/done`, { method: "POST", token: secret,
-    json: { report: { kind: "discover", sampled_frames: 3, images: 3, concepts: [], failures: [] } } });
+    json: { report: { kind: "discover", sampled_frames: 3, images: 3, concepts: [{ name: "cat" }], failures: [] } } });
   const done = (await call(`/v1/jobs/${job.id}`, { token })).data;
   assert.equal(done.used, 30, "3 sampled frames at the historical 10 credits each");
   assert.equal(done.used_micro, undefined);
   assert.equal(done.used_usd, undefined);
+});
+
+test("empty discovery is free and consumes the daily quota", async () => {
+  const { token } = await account("empty-free", 10_000);
+  const before = await balanceMicro(token);
+  const { data: discover } = await call("/v1/jobs", { method: "POST", token,
+    json: { kind: "discover", files: [{ name: "a.jpg", size: 3 }], max_cost_micro: 250_000 },
+    headers: { "idempotency-key": "empty-disc" } });
+  await upload(token, discover.id);
+  await start(token, discover.id);
+  await call(`/internal/jobs/${discover.id}/done`, { method: "POST", token: lastJob.secret,
+    json: { report: { kind: "discover", sampled_frames: 1, images: 1, concepts: [], failures: [] } } });
+  assert.equal(await balanceMicro(token), before, "no result, no charge");
 });

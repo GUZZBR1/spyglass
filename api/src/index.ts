@@ -551,8 +551,10 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
           await env.FILES.put(`${jobId}/out/concepts.json`,
             JSON.stringify({ concepts: result.report.concepts ?? [] })).catch(() => {});
         }
-        // Settlement: discovery settles the flat fee (refunded by finish
-        // when a linked annotate job completes), annotate pays for produced
+        // Settlement: discovery settles the flat fee only when it found
+        // something (refunded by finish when a linked annotate job
+        // completes); an empty discovery is free — never pay for no
+        // result. Annotate pays for produced
         // frames/images only.
         // A job reserved in historical credits settles in credits as before.
         const config2 = config;
@@ -563,7 +565,8 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
               // the x10 into images.
               ? (result.report.sampled_frames !== undefined ? result.report.sampled_frames * 10 : result.report.images)
               : result.report.images)
-          : config2.kind === "discover" ? PRICING.discover_standalone_micro
+          : config2.kind === "discover"
+            ? ((result.report.concepts?.length ?? 0) > 0 ? PRICING.discover_standalone_micro : 0)
           : producedMicro(config2, result.report, job.reserved);
         const producedUnits = config2.kind === "discover" ? (result.report.sampled_frames ?? config2.frames) : result.report.images;
         await finish(env, job, "completed", spent, { report: JSON.stringify(result.report), units: producedUnits });
@@ -634,9 +637,14 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     // Included discovery is free, so its abuse bound is a count, not money:
     // at most LIMITS.includedDiscoverPerDay included executions per account
     // per day, checked inside the same atomic reservation statement.
-    const includedToday = config.kind === "discover" && config.included
+    // Free discoveries consume the daily anti-abuse quota: included ones
+    // and empty standalone ones (settled at $0) alike, so empty results
+    // cannot be farmed indefinitely.
+    const includedToday = config.kind === "discover"
       ? `AND (SELECT COUNT(*) FROM jobs j WHERE j.user_id = ?1 AND j.created_at > ?12
-           AND json_extract(j.config, '$.kind') = 'discover' AND json_extract(j.config, '$.included') = 1) < ?13`
+           AND json_extract(j.config, '$.kind') = 'discover'
+           AND (json_extract(j.config, '$.included') = 1
+                OR COALESCE(json_array_length(json_extract(j.report, '$.concepts')), 1) = 0)) < ?13`
       : "";
     const reserve = env.DB.prepare(
       `INSERT INTO ledger (user_id, kind, amount, units, ref, at, unit) SELECT ?1, 'reservation', -?2, ?14, ?3, ?4, 'micro_usd'
