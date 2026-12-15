@@ -22,13 +22,23 @@ with numbers attached.
 - File and folder names of the media itself.
 
 Object names are short noun phrases (`hand`, `screwdriver`, `red car`). If the context names
-them, use them. If nothing in the project or conversation says what to label, do not ask:
-discovery names them. Discovery captions up to 20 sampled frames and returns concepts with
-categories and frame counts. For a dataset, prefer `annotate --objects auto` with a single
-`--max-cost` cap: discovery is included, and it labels up to 10 of the concepts found.
-Standalone `discover` is a paid job (flat $0.25 when it finds objects, $0 when it finds
-nothing) that runs only after budget approval. Pick from
-the discovered list yourself; never present a form.
+them, use them. Three modalities, pick by what the context gives you:
+
+1. **Explicit** — the project or conversation names the classes:
+   `annotate <input> --objects "a,b"`. No discovery needed.
+2. **Agent-guided** (recommended when there is a contextual objective — the user wants
+   *something specific out of* this media, but the exact class names should come from what
+   is actually in it): run `discover` first, choose up to 10 classes yourself from its
+   `candidates` using the objective, then `annotate --discovery-id <job> --objects "a,b"`.
+   The discovery's uploaded media is reused server-side, so there is no second upload.
+3. **Auto** — nothing names the classes and there is no specific objective:
+   `annotate <input> --objects auto` with a single `--max-cost` cap. Discovery is included,
+   and it labels up to 10 of the concepts found, chosen by frequency ranking alone.
+
+Discovery captions up to 20 sampled frames and returns concepts with categories and frame
+counts. Standalone `discover` is a paid job (flat $0.25 when it finds objects, $0 when it finds
+nothing) that runs only after budget approval. Pick from the discovered list yourself; never
+present a form.
 
 Format: spyglass exports only `coco`, `yolo` and `yolo-seg`. Within those, the project's
 existing format wins over any default — `yolo-seg` if it trains YOLO segmentation, `yolo` for
@@ -53,10 +63,12 @@ labels to the project's IDs, then verify the IDs in the final dataset.
 
 `spyglass estimate <input> --objects "a,b" --format <project-format> --frames <frame-cap> --json` uploads nothing and
 returns the most dollars the job can cost (video $0.10/min at 1 FPS, images $2 per 1,000;
-you pay only for processed frames). With `--objects auto` it returns `max_cost_usd`, the amount to
+you pay only for processed frames). After a discovery, `spyglass estimate --discovery-id <job>
+--objects "a,b" --json` prices the agent-guided annotate leg with no input. With `--objects auto` it returns `max_cost_usd`, the amount to
 authorize for the whole run, and `net_max_cost_usd`, the net maximum with
-discovery included. Present the net cost and maximum authorized; use
-`max_cost_usd` as the cap. Do not explain internal reservation mechanics. Run it before talking about cost, so the number you
+discovery included. Present the final cost, the upfront amount and the temporarily required balance from the
+estimate `budget` fields — they differ whenever a discovery refund is in play (see the
+agent-guided flow). Use `max_cost_usd` as the cap for that command. Run it before talking about cost, so the number you
 present is real. Whatever sampling you choose here — `--frames`, and `--interval` or `--dedup`
 when you use them, and the `--format` — repeat exactly in the annotate command; the CLI
 defaults differ per run, and an estimate without the format does not validate it.
@@ -69,19 +81,75 @@ upload and that spend. Pass that maximum as `--max-cost <approved-max>`; never r
 your own. A previous approval covers only the files and plan it named: if this job uploads
 different or additional files, ask again, even when the budget was already approved.
 
-### Discovery only
+### Agent-guided flow (discover, choose, annotate)
 
-If the user approved only discovery, run it alone. It makes no dataset. Use its concepts as the
-object names in section 2. It can return more than 10 concepts: pick at most 10, leaving out parts
-and irrelevant names.
+When the objective is contextual, discovery is the first step of the same approved plan, not
+a separate question. If the user already authorised the objective and a budget that covers
+discovery plus annotation, do not ask for human confirmation between the steps: run
+discovery, choose the classes, and annotate, all inside the approved cap.
 
-`spyglass discover <input> --max-cost <approved-max> --json`
+`spyglass discover <input> --max-cost 0.25 --json`
+
+Discovery is included by default: the flat $0.25 is taken upfront, settled when discovery
+completes, and refunded when the linked annotate job settles, so the final discovery cost
+of a finished dataset is $0. An abandoned discovery (never annotated) still pays the
+$0.25. `--standalone` opts out of the refund.
+
+Four numbers, kept separate everywhere (estimate `budget` fields): the **final cost**, the
+**upfront amount** taken from balance, the **balance temporarily required**, and the
+**conditional refund**. Example: annotation priced at $0.10 after included discovery —
+discovery takes $0.25 upfront, annotation reserves $0.10 before the refund lands, so $0.35
+of balance is temporarily required, then $0.25 is refunded when the linked annotate settles
+(completes, fails, or is cancelled after starting; not if cancelled while uploading, and
+not if discovery is abandoned) and the final cost is $0.10. `--max-cost` caps the upfront
+amount one command may take: `discover --max-cost 0.25` authorises that upfront fee, and
+`annotate --discovery-id ... --max-cost <cap>` caps the annotate leg with the refund on
+top. Before starting the flow, estimate it whole (`estimate <input> --objects auto` prices
+both legs even if you then choose classes yourself) and do not start if the temporarily
+required total exceeds what the user authorised having taken from balance, even when the
+final cost is lower.
+
+The output carries:
+
+- `discovery_id` — pass it to annotate; the media is reused, nothing uploads again.
+- `candidates[]` — every concept found, with `aliases`, `categories`, `frames_seen`,
+  `example_phrases`, `verified` (`false` means checked and absent) and advisory
+  `warnings` (`meta_or_stuff_term`, `part_term`, `contains_digit`, `fragment`,
+  `unverified`, `contained_duplicate`). Warnings never block a class; they mark names to
+  look at twice before spending one of the `max_classes` (10) slots.
+- `suggested[]` — the current frequency ranking's top 10 (the same selection
+  `--objects auto` makes). Start from it, then apply the objective: drop parts, stuff and
+  irrelevant names, prefer the classes the project actually needs.
+- `experimental_suggestion[]` — a warnings-first heuristic inspired by an offline sanity
+  ranking, not an exact reproduction of it (`experimental_suggestion_note` says so). It is
+  published for comparison only and does not replace `suggested`; treat it as a second
+  opinion, not the default.
+- `reusable`, `reusable_unavailable_reason` and `linked_annotate_job_id` — whether this
+  discovery can still back an annotate, and if not, why (`linked_annotate_active`,
+  `linked_annotate_completed`, `expired`, `not_completed`) and which annotate holds it.
+- `expires_at` — authorisation to start a new annotate from this discovery ends 24 hours
+  after creation; after that, discovery must run (and be paid) again. An annotate started
+  in time keeps its inputs until it finishes plus retention, even past `expires_at`.
+
+You may add concepts discovery did not find — the objective or project may name a class the
+sampled frames missed. `--objects` is your final list of at most 10, discovered or not.
+
+`spyglass annotate --discovery-id <discovery_id> --objects "bus,car" --format <project-format> --frames <frame-cap> --max-cost <approved-max> --output ./dataset --json`
+
+One discovery backs one live or completed annotate job; a failed or cancelled annotate
+frees it for a retry. If the discover response was lost (interruption, new session),
+recover the candidates with `spyglass status <discovery_id> --json` instead of re-running
+discovery. If the user approved only discovery, run it alone and stop: it makes no dataset.
 
 ## 4. Annotate
 
 Before annotate, check that the output folder does not exist or is empty. If it is occupied, pick another one; never delete.
 
 `spyglass annotate <input> --objects "a,b" --format <project-format> --frames <frame-cap> --max-cost <approved-max> --output ./dataset --json`
+
+Agent-guided runs replace `<input>` with `--discovery-id <discovery_id>` (section 3): same
+flags otherwise, no upload, and `--objects auto` is not allowed there — the classes are the
+ones you chose. Repeating that command unchanged resumes the same job.
 
 Exit codes: 0 done, 1 failed, 2 usage, 3 not logged in, 4 budget or balance, 5 still running.
 If it exits 5 with explicit object names, resume with `spyglass download <job> --output ./dataset`.

@@ -37,7 +37,7 @@ spyglass <command> [options]
 |---|---|
 | `estimate <input>` | Prints the most dollars a job can cost. Uploads nothing. |
 | `annotate <input>` | Uploads, runs the job, and downloads the dataset. |
-| `discover <input>` | Names the objects in sampled frames, without labeling. Flat $0.25; $0 if it finds nothing. |
+| `discover <input>` | Names the objects in sampled frames, without labeling. Flat $0.25, included by default (refunded by a linked annotate). |
 | `jobs` | Lists the 20 most recent jobs. |
 | `status <job>` | Prints the state of a job. |
 | `download <job>` | Waits for the job, up to 90 minutes (45 before CLI 0.2.1), then downloads the dataset. |
@@ -53,6 +53,7 @@ spyglass <command> [options]
 | `--interval <seconds>` | None | Time between video frames. |
 | `--dedup <difference>` | None | Drop near-identical video frames. Lower values drop fewer frames. |
 | `--discover-frames <n>` | `20` | Only with `--objects auto`. Frames to sample for discovery, 1 to 20. Discovery is included. |
+| `--discovery-id <job>` | None | Reuse a completed discovery's media instead of an input: no upload, `--objects` names the classes (not `auto`). |
 
 ## Options for `annotate` only
 
@@ -80,11 +81,12 @@ spyglass discover ./video.mp4 --frames 10 --max-cost 0.25
 |---|---|---|
 | `--frames <n>` | `20` | Frames to sample, 1 to 20. |
 | `--max-cost <dollars>` | Required | The job never costs more than this many dollars. |
+| `--standalone` | Off | Pay the flat $0.25 with no refund when annotating from this discovery. |
 | `--no-wait` | Off | Submit the job and return at once: the job ID in human mode, the full job object in JSON mode, without the concepts. |
 
-Standalone discovery is a flat $0.25 per execution when it finds objects, whatever the number of sampled frames, and $0 when it finds nothing.
+Discovery is a flat $0.25 per execution when it finds objects, whatever the number of sampled frames, $0 when it finds nothing, and included by default: `annotate --discovery-id <discovery_id> --objects "bus,car"` within 24 hours reuses the uploaded media and refunds the fee when the annotation completes. `--standalone` opts out of the refund; an abandoned discovery still pays the fee. One discovery backs one live or completed annotate job.
 
-With waiting, the output is the job with more fields: `cost_used_micro`, `cost_used_usd`, and `concepts`, the names found. `concepts` is ranked by `frames_seen`, highest first. Each concept has:
+With waiting, the output is the job with more fields: `cost_used_micro`, `cost_used_usd`, `concepts` (the names found), `discovery_id`, structured `candidates` (each concept plus `aliases` and advisory `warnings`), `suggested` and `experimental_suggestion` (top-10 name lists; a warnings-first heuristic inspired by an offline sanity ranking, not an exact reproduction, and it does not replace `suggested`), `max_classes`, `reusable` with `reusable_unavailable_reason` and `linked_annotate_job_id`, and `expires_at` (authorisation to start an annotate ends 24 hours after creation; an annotate started in time keeps the inputs until it finishes plus retention). Estimates carry a `budget` object separating final cost, upfront amount, temporarily required balance and conditional refund. `concepts` is ranked by `frames_seen`, highest first. Each concept has:
 
 - `name`: the object name.
 - `categories`: how many times each category label was given to the name, such as `{"animal": 3}`. It can be empty.

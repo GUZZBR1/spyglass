@@ -1,5 +1,7 @@
 # Documentation for AI agents
 
+We're not building an AI that does everything. We're building the infrastructure that enables any AI to do more.
+
 spyglass documentation is written so that a coding agent can read it without a browser. Every docs page is available as Markdown by adding `.md` to its URL, the home page as Markdown is `/index.md`, and the full documentation is in one file.
 
 ## Files

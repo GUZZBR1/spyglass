@@ -7,11 +7,11 @@ Annotate images and videos by naming what to find. Your files are uploaded to sp
 spyglass join "<your invite link>"
 spyglass estimate ./video.mp4 --objects "hand,screwdriver" --frames 200
 spyglass annotate ./video.mp4 --objects "hand,screwdriver" --frames 200 --format yolo-seg --max-cost 0.50 --output ./dataset
-spyglass discover ./video.mp4 --max-cost 0.25   # name the objects first (flat $0.25 standalone)
+spyglass discover ./video.mp4 --max-cost 0.25   # name the objects first (flat $0.25, refunded when you annotate from its discovery_id)
 spyglass annotate ./video.mp4 --objects auto --frames 200 --max-cost 1.00 --output ./dataset
 ```
 
-`--max-cost` authorizes a dollar cap: required in JSON/non-interactive mode, confirmed interactively in a terminal. A job never costs more. Video is $0.10 per minute at 1 frame per second, images are $2 per 1,000, discovery is included with `--objects auto` (standalone discovery is a flat $0.25), and you pay only for processed frames. Output is JSON automatically when piped (`--json` forces it, `--no-json` forces text); progress is on stderr (a Tetris bar at a terminal, plain lines or JSON Lines elsewhere; `--progress` chooses), and errors include a `hint` and the `next` command. `spyglass limits` and `spyglass doctor` orient an agent in one call.
+`--max-cost` authorizes a dollar cap: required in JSON/non-interactive mode, confirmed interactively in a terminal. A job never costs more. Video is $0.10 per minute at 1 frame per second, images are $2 per 1,000, discovery is included with `--objects auto` and with `annotate --discovery-id` after `discover` (flat $0.25, refunded on the linked annotation; `--standalone` opts out), and you pay only for processed frames. Output is JSON automatically when piped (`--json` forces it, `--no-json` forces text); progress is on stderr (a Tetris bar at a terminal, plain lines or JSON Lines elsewhere; `--progress` chooses), and errors include a `hint` and the `next` command. `spyglass limits` and `spyglass doctor` orient an agent in one call.
 Without a browser (CI), set `SPYGLASS_TOKEN` and `SPYGLASS_API`.
 
 Exit codes: 0 ok, 1 failed, 2 bad usage, 3 not logged in, 4 over budget or insufficient balance, 5 still running.
