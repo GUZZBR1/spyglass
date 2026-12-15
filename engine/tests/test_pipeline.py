@@ -667,3 +667,40 @@ def test_strategy_field_absent_for_predictors_that_do_not_declare_it(images, tmp
     assert "concept_batching" not in report
     manifest = json.loads((tmp_path / "out" / "manifest.json").read_text())
     assert "concept_batching" not in manifest
+
+
+def test_preview_contact_sheet_is_delivered(images, tmp_path):
+    report = annotate([images], ["hand"], tmp_path / "out", fake, "coco")
+    preview = tmp_path / "out" / "preview.jpg"
+    assert report["preview"] == "preview.jpg"
+    assert preview.exists() and report["preview_bytes"] == preview.stat().st_size > 0
+    with Image.open(preview) as sheet:
+        assert sheet.size[0] == 1440
+
+
+def test_preview_yolo_seg_shows_only_exported_polygons(tmp_path):
+    folder = tmp_path / "in"
+    folder.mkdir()
+    Image.new("RGB", (100, 80), "white").save(folder / "a.png")
+
+    def two_regions(image, concepts):
+        mask = np.zeros((80, 100), bool)
+        mask[10:30, 10:40] = True   # largest contour: exported
+        mask[50:58, 70:78] = True   # second region: dropped by YOLO-seg
+        tiny = np.zeros((80, 100), bool)
+        tiny[60, 10] = True         # no valid contour: not exported at all
+        return [{"class_id": 0, "score": 0.9, "box": [10.0, 10.0, 78.0, 58.0], "mask": mask},
+                {"class_id": 0, "score": 0.8, "box": [10.0, 60.0, 11.0, 61.0], "mask": tiny}]
+
+    report = annotate([folder], ["screw"], tmp_path / "out", two_regions, "yolo-seg")
+    labels = (tmp_path / "out" / "labels" / "000000.txt").read_text().strip().splitlines()
+    assert len(labels) == 1, "only the largest contour was exported"
+    with Image.open(tmp_path / "out" / "preview.jpg") as sheet:
+        pixels = np.asarray(sheet.convert("RGB")).astype(int)
+    # Frame scaled 3.75x: dropped region centre ~(277, 202) stays white;
+    # exported region centre ~(93, 75) is tinted.
+    assert (pixels[202, 277] > 240).all(), "dropped region must not be coloured"
+    assert not (pixels[75, 93] > 240).all(), "exported region is coloured"
+    # Box derives from the exported polygon (ends x=39,y=29 -> 146,108
+    # scaled), not the model box (78,58): below/right of it stays white.
+    assert (pixels[150, 200] > 240).all(), "no box extending over the dropped region"
