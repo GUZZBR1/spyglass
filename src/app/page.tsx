@@ -30,6 +30,7 @@ const LD = {
     {
       "@type": "Organization", "@id": "https://spyglass-roan.vercel.app/#organization",
       name: "spyglass", url: "https://spyglass-roan.vercel.app",
+      description: "spyglass turns images and videos into annotated computer vision datasets for AI agents. Private beta, invite only.",
       sameAs: ["https://github.com/santleme/spyglass", "https://www.npmjs.com/package/@spyglass-ai/cli"],
     },
     {

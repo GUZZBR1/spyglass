@@ -35,8 +35,8 @@ const nextConfig: NextConfig = {
       // Serve the same skill bytes under the media type advertised by the catalogs.
       { source: ARD_SKILL, headers: [{ key: "Content-Type", value: "application/agent-skills+md" }] },
       { source: "/.well-known/agent-skills/index.json", headers: [{ key: "Content-Type", value: "application/json; charset=utf-8" }, { key: "Access-Control-Allow-Origin", value: "*" }] },
-      { source: "/.well-known/ard.json", headers: [{ key: "Content-Type", value: "application/ard+json; charset=utf-8" }] },
-      { source: "/.well-known/ai-catalog.json", headers: [{ key: "Content-Type", value: "application/ai-catalog+json; charset=utf-8" }] },
+      { source: "/.well-known/ard.json", headers: [{ key: "Content-Type", value: "application/ard+json; charset=utf-8" }, { key: "Access-Control-Allow-Origin", value: "*" }] },
+      { source: "/.well-known/ai-catalog.json", headers: [{ key: "Content-Type", value: "application/ai-catalog+json; charset=utf-8" }, { key: "Access-Control-Allow-Origin", value: "*" }] },
     ];
   },
   // Pages that moved when the docs were reorganized. Old links keep working.
