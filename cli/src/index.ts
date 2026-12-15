@@ -419,16 +419,22 @@ annotation(program.command("estimate")).action(async (input, o: Options) => {
 /** Authorize a real cap: explicit --max-cost, or interactive confirmation
  *  of the estimated maximum. JSON/non-interactive always requires the flag,
  *  even on a pseudoterminal. Returns the cap in microdollars. */
+function requireCapWhenNonInteractive(maxCostUsd: number | undefined) {
+  if (maxCostUsd === undefined && (jsonMode() || !process.stdin.isTTY || !process.stdout.isTTY))
+    throw new CliError("--max-cost is required in JSON and non-interactive mode. Estimate first, then pass the authorized cap.", 2, "max_cost_required");
+}
+
 async function authorize(maxCostUsd: number | undefined, estimateMicro: () => Promise<{ total: number; balance: number }>): Promise<number> {
   if (maxCostUsd !== undefined) return maxCostUsd; // money() already parses to microdollars
-  if (jsonMode() || !process.stdin.isTTY || !process.stdout.isTTY)
-    throw new CliError("--max-cost is required in JSON and non-interactive mode. Estimate first, then pass the authorized cap.", 2, "max_cost_required");
+  requireCapWhenNonInteractive(maxCostUsd);
   const { total, balance } = await estimateMicro();
   const { createInterface } = await import("node:readline/promises");
   const rl = createInterface({ input: process.stdin, output: process.stderr });
   try {
-    const answer = await rl.question(
-      `Maximum charge: ${dollars(total)}\nAvailable balance: ${dollars(balance)}\nContinue? [y/N] `);
+    const answer = await Promise.race([
+      rl.question(`Maximum charge: ${dollars(total)}\nAvailable balance: ${dollars(balance)}\nContinue? [y/N] `),
+      new Promise<string>((resolve) => rl.once("close", () => resolve(""))),
+    ]);
     if (!/^y(es)?$/i.test(answer.trim()))
       throw new CliError("Cancelled. Nothing was charged.", 1, "cancelled");
   } finally { rl.close(); }
@@ -441,6 +447,7 @@ program.command("discover")
   .option("--max-cost <usd>", "your dollar cap; required in JSON/non-interactive mode, confirmed interactively otherwise", money)
   .option("--no-wait", "submit the job and return at once: the job ID in human mode, the full job object in JSON mode")
   .action(async (input, o: { frames: number; maxCost?: number; wait: boolean }) => {
+    requireCapWhenNonInteractive(o.maxCost); // before any download
     const files = await collect(input);
     const config = discoverSettings(files, o.frames);
     const cap = await authorize(o.maxCost, async () => {
@@ -492,6 +499,7 @@ annotation(program.command("annotate"))
   .option("--no-wait", "submit the job and return at once: the job ID in human mode, the full job object in JSON mode (with --objects auto, discovery runs first and the object also has discovered_objects)")
   .action(async (input, o: Options) => {
     const started = Date.now();
+    requireCapWhenNonInteractive(o.maxCost); // before any download
     if ((await readdir(o.output).catch(() => [])).length) throw new CliError(`Output directory is not empty: ${o.output}`, 2, "output_not_empty");
     const files = await collect(input);
     let objects = o.objects;
@@ -555,7 +563,7 @@ ${partial} inputs failed; see report.json.` : ""));
         .sort((a, b) => b.frames_seen - a.frames_seen)
         .slice(0, 10);
       if (!discovered.length)
-        throw new CliError(`Discovery found no ${jsonMode() ? "concepts" : "objects"} to annotate. Nothing was charged.`, 1, "no_concepts", done.id);
+        throw new CliError(`Discovery found no ${jsonMode() ? "concepts" : "objects"} to annotate. ${done.used_micro ? `Discovery cost ${dollars(done.used_micro)}; no annotation was charged.` : "Nothing was charged."}`, 1, "no_concepts", done.id);
       objects = discovered.map((c) => c.name).join(",");
       discoveryJobId = done.id;
       budget -= done.used_micro ?? discoverEst.max_cost_micro;
