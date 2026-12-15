@@ -4,3 +4,4 @@ User-agent: *
 Allow: /
 
 Sitemap: https://spyglass-roan.vercel.app/sitemap.xml
+Agentmap: https://spyglass-roan.vercel.app/.well-known/ard.json

@@ -22,6 +22,7 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      - run: node --test test/ard-discovery.http.mjs
 
   api:
     name: API and local integration tests

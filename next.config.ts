@@ -2,6 +2,7 @@ import type { NextConfig } from "next";
 
 // A docs page: /docs/<slug> or /docs/<group>/<slug>, lowercase words separated by hyphens.
 const DOC_PAGE = "/docs/:path((?:[a-z-]+/)*[a-z-]+)";
+const ARD_SKILL = "/skill.ard.md";
 
 const nextConfig: NextConfig = {
   /* config options here */
@@ -12,6 +13,7 @@ const nextConfig: NextConfig = {
     const markdown = [{ type: "header" as const, key: "accept", value: ".*text/markdown.*" }];
     return {
       beforeFiles: [
+        { source: ARD_SKILL, destination: "/skill.md" },
         { source: "/", has: markdown, destination: "/index.md" },
         { source: "/docs", has: markdown, destination: "/docs/quickstart.md" },
         // A page path is lowercase words and slashes, so a page that already ends in .md is never rewritten again.
@@ -21,15 +23,19 @@ const nextConfig: NextConfig = {
   },
   async headers() {
     const agents = [
-      { key: "Link", value: '</llms.txt>; rel="llms-txt", </llms-full.txt>; rel="llms-full-txt", </skill.md>; rel="agent-skills"' },
+      { key: "Link", value: '</llms.txt>; rel="llms-txt", </llms-full.txt>; rel="llms-full-txt", </skill.md>; rel="agent-skills", </.well-known/ard.json>; rel="ard"' },
       { key: "Vary", value: "Accept" },
     ];
     return [
-      { source: "/", headers: [{ key: "Link", value: '</llms.txt>; rel="describedby"; type="text/plain", </index.md>; rel="alternate"; type="text/markdown"' }, { key: "Vary", value: "Accept" }] },
+      { source: "/", headers: [{ key: "Link", value: '</llms.txt>; rel="describedby"; type="text/plain", </index.md>; rel="alternate"; type="text/markdown", </.well-known/ard.json>; rel="ard"' }, { key: "Vary", value: "Accept" }] },
       { source: "/docs", headers: agents },
       { source: DOC_PAGE, headers: agents },
       { source: `${DOC_PAGE}.md`, headers: [{ key: "Content-Type", value: "text/markdown; charset=utf-8" }] },
       { source: "/:file(skill|docs|index).md", headers: [{ key: "Content-Type", value: "text/markdown; charset=utf-8" }] },
+      // Serve the same skill bytes under the media type advertised by the catalogs.
+      { source: ARD_SKILL, headers: [{ key: "Content-Type", value: "application/agent-skills+md" }] },
+      { source: "/.well-known/ard.json", headers: [{ key: "Content-Type", value: "application/ard+json; charset=utf-8" }] },
+      { source: "/.well-known/ai-catalog.json", headers: [{ key: "Content-Type", value: "application/ai-catalog+json; charset=utf-8" }] },
     ];
   },
   // Pages that moved when the docs were reorganized. Old links keep working.
