@@ -24,6 +24,9 @@ const AMBIGUOUS_HEADS = new Set([
 const THRESHOLD = 0.05;
 const MAX_VERIFIED = 20;
 const MAX_FRAMES_PER_CONCEPT = 3;
+// Matches the engine's evidence budget (discover.EVIDENCE_MAX_BYTES);
+// chars here, bytes there — same order, both declared in degradation.
+const EVIDENCE_MAX_CHARS = 512 * 1024;
 
 export function isAmbiguous(concept) {
   const categories = concept.categories ?? {};
@@ -133,13 +136,43 @@ export async function verifyConcepts(ai, report, readFrame) {
   if (rejections.length) {
     // Preserve what did not survive, next to the engine's evidence. An
     // older engine report without an evidence block gets a minimal one so
-    // a rejection is never lost for lack of the vehicle.
-    if (!report.evidence || typeof report.evidence !== "object"
-        || Array.isArray(report.evidence))
-      report.evidence = { version: 1, verifier_rejections: [] };
-    if (!Array.isArray(report.evidence.verifier_rejections))
-      report.evidence.verifier_rejections = [];
-    report.evidence.verifier_rejections.push(...rejections);
+    // a rejection is never lost for lack of the vehicle. Preservation is
+    // best-effort like the preview: a failure or size overflow here
+    // degrades the evidence block (declared), never the paid delivery —
+    // the concepts above are already final either way.
+    try {
+      if (!report.evidence || typeof report.evidence !== "object"
+          || Array.isArray(report.evidence))
+        report.evidence = { version: 1, verifier_rejections: [] };
+      if (!Array.isArray(report.evidence.verifier_rejections))
+        report.evidence.verifier_rejections = [];
+      report.evidence.verifier_rejections.push(...rejections);
+      if (JSON.stringify(report.evidence).length > EVIDENCE_MAX_CHARS) {
+        for (const frame of report.evidence.frames ?? []) {
+          if (frame && frame.raw_caption != null) {
+            frame.raw_caption = null;
+            frame.raw_caption_truncated = true;
+          }
+        }
+        report.evidence.degradation = {
+          reason: "evidence_size_budget", dropped: ["raw_caption"],
+          budget_chars: EVIDENCE_MAX_CHARS,
+        };
+      }
+      if (JSON.stringify(report.evidence).length > EVIDENCE_MAX_CHARS) {
+        report.evidence = { version: 1, frames: [], relations: [],
+          verifier_rejections: rejections,
+          degradation: { reason: "evidence_size_budget",
+            dropped: ["frames", "relations"],
+            budget_chars: EVIDENCE_MAX_CHARS } };
+      }
+    } catch {
+      try {
+        report.evidence = { version: 1, verifier_rejections: rejections,
+          degradation: { reason: "evidence_preservation_failed",
+            dropped: ["frames", "relations"] } };
+      } catch { /* delivery stands even if evidence cannot be written */ }
+    }
   }
   return report;
 }

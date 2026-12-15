@@ -478,8 +478,10 @@ def evidence_relations(names: list[str]) -> list[dict]:
     """Suggested, never-applied relations between surviving concepts.
 
     Only the lexical fact is recorded: a concept whose name ends with
-    another concept's whole name ("city bus" / "bus") is suggested as its
-    subtype, basis ``head_noun``. Subtypes stay separate concepts (#76);
+    another concept's whole name ("city bus" / "bus") is recorded as a
+    ``possible_subtype`` — a name coincidence, not a semantic claim —
+    with basis ``lexical_name_suffix``. Subtypes stay separate
+    concepts (#76);
     whether the relation means anything is the calling agent's call, so
     nothing here merges, ranks or removes. Richer relations
     (possible_duplicate, part_of) need a heuristic we do not have yet and
@@ -492,6 +494,7 @@ def evidence_relations(names: list[str]) -> list[dict]:
         for start in range(1, len(words)):
             target = " ".join(words[start:])
             if target in present:
-                relations.append({"type": "subtype_of", "source": name,
-                                  "target": target, "basis": "head_noun"})
+                relations.append({"type": "possible_subtype",
+                                  "source": name, "target": target,
+                                  "basis": "lexical_name_suffix"})
     return relations

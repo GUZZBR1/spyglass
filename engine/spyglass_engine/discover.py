@@ -21,6 +21,19 @@ MODEL_ID = "MSALabPKU/SAMTok-v2-2B"
 TOKENIZER_ID = "MSALabPKU/SAMTok-v2-Tokenizer"
 _PHRASE_RE = re.compile(r"<p>(.*?)</p>", re.DOTALL)
 
+# Evidence preservation caps (phase 0). The raw SAMTok answer is kept
+# whole up to a declared per-frame cap: measured 2026-12-15 on the 36
+# specialized-benchmark images, raw answers ran 733-5,539 bytes (mean
+# 1,718), and generation is capped at 512 tokens, so 8,192 chars keeps
+# every observed answer intact with headroom; anything longer is cut
+# and flagged (raw_caption_truncated + original length), never silent.
+RAW_CAPTION_MAX_CHARS = 8192
+# Whole evidence block budget. Worst declared case: 20 frames at the
+# raw cap (160 KiB) plus parsed phrases/spans derived from them.
+# Overflow degrades the evidence (raw bodies dropped first), declared
+# in the block; it never fails the discovery delivery.
+EVIDENCE_MAX_BYTES = 512 * 1024
+
 
 def parse_phrases(answer: str) -> list[str]:
     """Object phrases from a dense grounded caption, in order."""
@@ -171,6 +184,7 @@ class Discoverer:
                 output[row, prompt_len:],
                 skip_special_tokens=False).split("<|im_end|>")[0]
             results.append({"phrases": parse_phrases(answer),
+                            "raw_caption": answer,
                             "seconds": seconds})
         return results
 
@@ -198,7 +212,8 @@ class Discoverer:
         answer = self.processor.decode(
             output[0, inputs["input_ids"].shape[1]:],
             skip_special_tokens=False).split("<|im_end|>")[0]
-        return {"phrases": parse_phrases(answer), "seconds": round(seconds, 1)}
+        return {"phrases": parse_phrases(answer), "raw_caption": answer,
+                "seconds": round(seconds, 1)}
 
     def caption(self, image) -> dict:
         if self.batch_size <= 1:
@@ -363,6 +378,11 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES, on
         # phrases and is tracked apart, so "no spans extracted" is never
         # confused with "extraction never ran".
         per_frame_phrases: list[list[str] | None] = [None] * len(selected)
+        # Raw SAMTok answer per frame, before parse_phrases discards
+        # everything outside <p>...</p> (prose, mask tokens). None when
+        # the caption path did not provide one (legacy callable, fakes)
+        # or the frame never captioned — never reconstructed.
+        per_frame_raw: list[str | None] = [None] * len(selected)
         extract_failed: set[int] = set()
         frame_names = [None for _ in selected]
         pending = []
@@ -383,6 +403,8 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES, on
                     if result.get("phrases") is None:
                         raise RuntimeError(result.get("error", "caption failed"))
                     per_frame_phrases[index] = list(result["phrases"])
+                    raw = result.get("raw_caption")
+                    per_frame_raw[index] = raw if isinstance(raw, str) else None
                     extract_started = time.monotonic()
                     try:
                         per_frame_spans[index] = extract(result["phrases"])
@@ -512,8 +534,9 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES, on
             "aliases": concept.aliases,
             "frame_indices": concept.frame_indices,
         })
-    evidence = _evidence(per_frame_phrases, span_records, extract_failed,
-                         [concept["name"] for concept in concepts])
+    evidence = _evidence_safe(per_frame_phrases, per_frame_raw, span_records,
+                              extract_failed,
+                              [concept["name"] for concept in concepts])
     (output / "concepts.json").write_text(
         json.dumps({"concepts": concepts}, indent=2, ensure_ascii=False))
     finished = time.monotonic()
@@ -546,25 +569,32 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES, on
     }
 
 
-def _evidence(per_frame_phrases, span_records, extract_failed, concept_names):
-    """Evidence block v1: original phrases, every span with its fate.
+def _evidence(per_frame_phrases, per_frame_raw, span_records, extract_failed,
+              concept_names):
+    """Evidence block v1: raw captions, parsed phrases, span fates.
 
-    ``phrases`` is None when the frame never captioned; ``spans`` records
-    carry text/category/phrase_index/normalized/concept/dropped_reason
-    (see concepts.aggregate_span_discoveries_with_evidence).
-    ``phrases_without_spans`` lists phrase indices the extractor produced
-    nothing for, or is None when that is unknowable (no caption, extract
-    failed, or the extractor did not attribute spans to phrases) — never
-    a guessed empty list. ``verifier_rejections`` starts empty; the API
-    appends Clef-2 rejections with scores before storing the report.
-    No caps in phase 0: the block is internal and bounded by the sampled
-    frames (<=20) and the caption token cap; compact/detailed exposure
-    caps are a phase-1 decision, declared there, not silent here.
+    Per frame: ``raw_caption`` is the SAMTok answer verbatim (prose,
+    ``<p>`` tags and mask tokens included), capped at
+    RAW_CAPTION_MAX_CHARS with ``raw_caption_truncated`` and the
+    original ``raw_caption_chars`` declared when cut; None when the
+    caption path provided no raw answer. ``parsed_phrases`` is what
+    parse_phrases extracted from it — only the ``<p>...</p>`` contents,
+    inner tags and edge punctuation removed; everything else in the
+    raw answer (measured: most of its bytes) never reaches extraction,
+    which is exactly why both are preserved separately. None means the
+    frame never captioned. ``parsed_phrases_without_spans`` lists
+    parsed-phrase indices the extractor produced nothing for, or is
+    None when unknowable (no caption, extract failed, unattributed
+    spans) — never a guessed empty list. ``verifier_rejections``
+    starts empty; the API appends Clef-2 rejections with scores.
+    ``degradation`` is None unless preservation had to drop something
+    to stay inside EVIDENCE_MAX_BYTES (see _evidence_safe).
     """
     from .concepts import evidence_relations
 
     frames = []
     phrases_total = spans_total = dropped_total = without_total = 0
+    raw_total = raw_truncated = 0
     for index, phrases in enumerate(per_frame_phrases):
         spans = span_records[index] if index < len(span_records) else []
         if phrases is None or index in extract_failed or any(
@@ -579,23 +609,78 @@ def _evidence(per_frame_phrases, span_records, extract_failed, concept_names):
         phrases_total += len(phrases) if phrases else 0
         spans_total += len(spans)
         dropped_total += sum(1 for span in spans if span["dropped_reason"])
+        raw = per_frame_raw[index] if index < len(per_frame_raw) else None
+        if raw is not None:
+            raw_total += 1
+            raw_truncated += len(raw) > RAW_CAPTION_MAX_CHARS
         frames.append({
             "frame": index,
-            "phrases": phrases,
+            "raw_caption": (raw[:RAW_CAPTION_MAX_CHARS]
+                            if raw is not None else None),
+            "raw_caption_chars": len(raw) if raw is not None else None,
+            "raw_caption_truncated": (len(raw) > RAW_CAPTION_MAX_CHARS
+                                      if raw is not None else None),
+            "parsed_phrases": phrases,
             "spans": spans,
-            "phrases_without_spans": without,
+            "parsed_phrases_without_spans": without,
         })
     return {
         "version": 1,
         "frames": frames,
         "relations": evidence_relations(concept_names),
         "verifier_rejections": [],
+        "degradation": None,
         "counts": {
             "frames": len(frames),
-            "phrases": phrases_total,
+            "raw_captions": raw_total,
+            "raw_captions_truncated": raw_truncated,
+            "parsed_phrases": phrases_total,
             "spans": spans_total,
             "dropped_spans": dropped_total,
-            "phrases_without_spans": without_total,
+            "parsed_phrases_without_spans": without_total,
         },
     }
 
+
+def _evidence_safe(per_frame_phrases, per_frame_raw, span_records,
+                   extract_failed, concept_names):
+    """Evidence preservation must never sink a paid discovery.
+
+    Same principle as the preview (#94): any failure or size overflow
+    while building the block degrades the evidence — declared in
+    ``degradation`` — and the concepts/report are delivered regardless.
+    Overflow drops raw caption bodies first (lengths/flags stay), then
+    falls back to a minimal block; the report size stays bounded by
+    EVIDENCE_MAX_BYTES either way.
+    """
+    import json
+
+    def minimal(reason):
+        return {"version": 1, "frames": [], "relations": [],
+                "verifier_rejections": [],
+                "degradation": {"reason": reason,
+                                "dropped": ["frames", "relations"]},
+                "counts": {"frames": len(per_frame_phrases)}}
+
+    try:
+        evidence = _evidence(per_frame_phrases, per_frame_raw, span_records,
+                             extract_failed, concept_names)
+        size = len(json.dumps(evidence, ensure_ascii=False).encode())
+        if size <= EVIDENCE_MAX_BYTES:
+            return evidence
+        for frame in evidence["frames"]:
+            if frame["raw_caption"] is not None:
+                frame["raw_caption"] = None
+                frame["raw_caption_truncated"] = True
+        evidence["degradation"] = {
+            "reason": "evidence_size_budget",
+            "dropped": ["raw_caption"],
+            "budget_bytes": EVIDENCE_MAX_BYTES,
+            "size_bytes_before": size,
+        }
+        size = len(json.dumps(evidence, ensure_ascii=False).encode())
+        if size <= EVIDENCE_MAX_BYTES:
+            return evidence
+        return minimal("evidence_size_budget")
+    except Exception as error:  # preservation is best-effort, delivery is not
+        return minimal(f"evidence_build_failed:{type(error).__name__}")

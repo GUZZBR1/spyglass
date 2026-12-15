@@ -606,13 +606,18 @@ test("discover standalone is a flat US$0.25, settled once on success", async () 
 test("evidence is preserved internally, never exposed, and dies with purge", async () => {
   const { token } = await account("evidence", 1000);
   const evidence = { version: 1,
-    frames: [{ frame: 0, phrases: ["a silver city bus", "the robot arm"],
+    frames: [{ frame: 0,
+      raw_caption: "A street. <p>a silver city bus</p><|mt_start|><|mt_0001|><|mt_end|> and <p>the robot arm</p><|mt_start|><|mt_0002|><|mt_end|>.",
+      raw_caption_chars: 118, raw_caption_truncated: false,
+      parsed_phrases: ["a silver city bus", "the robot arm"],
       spans: [{ text: "robot arm", category: "physical object", phrase_index: 1,
         normalized: null, concept: null, dropped_reason: "part_head" }],
-      phrases_without_spans: [] }],
-    relations: [{ type: "subtype_of", source: "city bus", target: "bus", basis: "head_noun" }],
-    verifier_rejections: [],
-    counts: { frames: 1, phrases: 2, spans: 1, dropped_spans: 1, phrases_without_spans: 0 } };
+      parsed_phrases_without_spans: [] }],
+    relations: [{ type: "possible_subtype", source: "city bus", target: "bus", basis: "lexical_name_suffix" }],
+    verifier_rejections: [], degradation: null,
+    counts: { frames: 1, raw_captions: 1, raw_captions_truncated: 0,
+      parsed_phrases: 2, spans: 1, dropped_spans: 1,
+      parsed_phrases_without_spans: 0 } };
   const concepts = [
     { name: "city bus", categories: { vehicle: 1 }, frames_seen: 1, example_phrases: ["silver city bus"], aliases: [], frame_indices: [0] },
     { name: "bus", categories: { vehicle: 1 }, frames_seen: 1, example_phrases: ["bus"], aliases: [], frame_indices: [0] },
