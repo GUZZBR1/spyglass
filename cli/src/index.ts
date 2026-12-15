@@ -407,7 +407,7 @@ annotation(program.command("estimate")).action(async (input, o: Options) => {
         net_max_cost_micro: annotate.max_cost_micro, net_max_cost_usd: annotate.max_cost_micro / 1_000_000,
         balance_micro: discover.balance_micro, balance_usd: discover.balance_usd,
         affordable: discover.balance_micro >= total, breakdown: annotate.breakdown },
-      `Annotation up to ${dollars(annotate.max_cost_micro)} plus a ${dollars(discover.max_cost_micro)} discovery hold, refunded when annotation completes: ${dollars(total)} authorized at most, ${dollars(annotate.max_cost_micro)} net. Balance: ${dollars(discover.balance_micro)}. You pay only for processed frames.`);
+      `Up to ${dollars(total)} authorized, ${dollars(annotate.max_cost_micro)} net (discovery included). Balance: ${dollars(discover.balance_micro)}. You pay only for processed frames.`);
   }
   const data = await estimate(settings(files, o));
   const parts = [data.breakdown.video_frames ? `${data.breakdown.video_frames} video frames` : "",
@@ -415,16 +415,40 @@ annotation(program.command("estimate")).action(async (input, o: Options) => {
   print(data, `Up to ${dollars(data.max_cost_micro)}${parts ? ` (${parts})` : ""}. Balance: ${dollars(data.balance_micro)}. You pay only for processed frames.`);
 });
 
+
+/** Authorize a real cap: explicit --max-cost, or interactive confirmation
+ *  of the estimated maximum. JSON/non-interactive always requires the flag,
+ *  even on a pseudoterminal. Returns the cap in microdollars. */
+async function authorize(maxCostUsd: number | undefined, estimateMicro: () => Promise<{ total: number; balance: number }>): Promise<number> {
+  if (maxCostUsd !== undefined) return maxCostUsd; // money() already parses to microdollars
+  if (jsonMode() || !process.stdin.isTTY || !process.stdout.isTTY)
+    throw new CliError("--max-cost is required in JSON and non-interactive mode. Estimate first, then pass the authorized cap.", 2, "max_cost_required");
+  const { total, balance } = await estimateMicro();
+  const { createInterface } = await import("node:readline/promises");
+  const rl = createInterface({ input: process.stdin, output: process.stderr });
+  try {
+    const answer = await rl.question(
+      `Maximum charge: ${dollars(total)}\nAvailable balance: ${dollars(balance)}\nContinue? [y/N] `);
+    if (!/^y(es)?$/i.test(answer.trim()))
+      throw new CliError("Cancelled. Nothing was charged.", 1, "cancelled");
+  } finally { rl.close(); }
+  return total;
+}
+
 program.command("discover")
   .argument("<input>", INPUT)
   .option("--frames <n>", "frames to look at, 1 to 20; standalone discovery is a flat $0.25", integer, 20)
-  .requiredOption("--max-cost <usd>", "your dollar cap, required; you are never charged above it", money)
+  .option("--max-cost <usd>", "your dollar cap; required in JSON/non-interactive mode, confirmed interactively otherwise", money)
   .option("--no-wait", "submit the job and return at once: the job ID in human mode, the full job object in JSON mode")
-  .action(async (input, o: { frames: number; maxCost: number; wait: boolean }) => {
+  .action(async (input, o: { frames: number; maxCost?: number; wait: boolean }) => {
     const files = await collect(input);
     const config = discoverSettings(files, o.frames);
-    const key = jobKey([config, files.map((f) => [f.source, f.mtime]), o.maxCost]);
-    const job = await submit(config, files, key, o.maxCost);
+    const cap = await authorize(o.maxCost, async () => {
+      const est = await estimate(config);
+      return { total: est.max_cost_micro, balance: est.balance_micro };
+    });
+    const key = jobKey([config, files.map((f) => [f.source, f.mtime]), cap]);
+    const job = await submit(config, files, key, cap);
     if (!o.wait) return print(job, job.id);
     const done = await follow(job.id);
     const concepts = done.report?.concepts ?? [];
@@ -463,7 +487,7 @@ async function datasetSummary(done: Job, output: string, o: Options, started: nu
 }
 
 annotation(program.command("annotate"))
-  .requiredOption("--max-cost <usd>", "your dollar cap, required, discovery included; you are never charged above it", money)
+  .option("--max-cost <usd>", "your dollar cap, discovery included; required in JSON/non-interactive mode, confirmed interactively otherwise", money)
   .option("--output <dir>", "where to put the dataset", "./dataset")
   .option("--no-wait", "submit the job and return at once: the job ID in human mode, the full job object in JSON mode (with --objects auto, discovery runs first and the object also has discovered_objects)")
   .action(async (input, o: Options) => {
@@ -471,7 +495,17 @@ annotation(program.command("annotate"))
     if ((await readdir(o.output).catch(() => [])).length) throw new CliError(`Output directory is not empty: ${o.output}`, 2, "output_not_empty");
     const files = await collect(input);
     let objects = o.objects;
-    let budget = o.maxCost!;
+    let budget = await authorize(o.maxCost, async () => {
+      if (o.objects.trim() === "auto") {
+        const [d, a] = await Promise.all([
+          estimate(discoverSettings(files, o.discoverFrames, true)),
+          estimate({ ...settings(files, o), objects: ["object"] })]);
+        return { total: d.max_cost_micro + a.max_cost_micro, balance: d.balance_micro };
+      }
+      const est = await estimate(settings(files, o));
+      return { total: est.max_cost_micro, balance: est.balance_micro };
+    });
+    o.maxCost = budget;
     let discovered: Concept[] | undefined;
     let discoveryJobId: string | undefined;
     // An auto run's annotate key depends only on files and options, never on
@@ -503,7 +537,7 @@ ${partial} inputs failed; see report.json.` : ""));
       ]);
       if (discoverEst.max_cost_micro + annotateEst.max_cost_micro > budget)
         throw new CliError(
-          `Annotation (up to ${dollars(annotateEst.max_cost_micro)}) plus the ${dollars(discoverEst.max_cost_micro)} discovery hold exceeds --max-cost ${dollars(budget)}. Nothing was charged.`,
+          `This run needs up to ${dollars(discoverEst.max_cost_micro + annotateEst.max_cost_micro)} authorized (${dollars(annotateEst.max_cost_micro)} net), above --max-cost ${dollars(budget)}. Nothing was charged.`,
           4, "over_max_cost");
       const config = discoverSettings(files, o.discoverFrames, true);
       const key = jobKey([config, files.map((f) => [f.source, f.mtime]), "auto", budget]);
@@ -512,7 +546,7 @@ ${partial} inputs failed; see report.json.` : ""));
       if (!(await resumableJob(key))
           && discoverEst.balance_micro < discoverEst.max_cost_micro + annotateEst.max_cost_micro)
         throw new CliError(
-          `Annotation plus the discovery hold needs up to ${dollars(discoverEst.max_cost_micro + annotateEst.max_cost_micro)} but the balance is ${dollars(discoverEst.balance_micro)}. Nothing was charged.`,
+          `This run needs up to ${dollars(discoverEst.max_cost_micro + annotateEst.max_cost_micro)} authorized but the balance is ${dollars(discoverEst.balance_micro)}. Nothing was charged.`,
           4, "insufficient_balance");
       const discoverJob = await submit(config, files, key, discoverEst.max_cost_micro);
       const done = await follow(discoverJob.id);
@@ -521,12 +555,12 @@ ${partial} inputs failed; see report.json.` : ""));
         .sort((a, b) => b.frames_seen - a.frames_seen)
         .slice(0, 10);
       if (!discovered.length)
-        throw new CliError(`Discovery found no ${jsonMode() ? "concepts" : "objects"} to annotate. The ${dollars(done.used_micro)} discovery fee stands; no annotation was charged.`, 1, "no_concepts", done.id);
+        throw new CliError(`Discovery found no ${jsonMode() ? "concepts" : "objects"} to annotate. Nothing was charged.`, 1, "no_concepts", done.id);
       objects = discovered.map((c) => c.name).join(",");
       discoveryJobId = done.id;
       budget -= done.used_micro ?? discoverEst.max_cost_micro;
       progress("discovered", { job: done.id, objects: discovered.map((c) => c.name), cost_used_micro: done.used_micro },
-        `discovered: ${objects} (discovery hold refunded when annotation completes)`);
+        `discovered: ${objects}`);
       if (annotateEst.max_cost_micro > budget)
         throw new CliError(
           `Annotation can cost ${dollars(annotateEst.max_cost_micro)} but only ${dollars(budget)} remains of --max-cost ${dollars(o.maxCost!)}. Stopping before annotation.`,
