@@ -565,3 +565,64 @@ def test_discover_batch_callable_failure_records_frames_and_time(tmp_path, monke
     assert [c["name"] for c in report["concepts"]] == ["cat"]
     discovering = [e[1] for e in events if e[0] == "discovering"]
     assert discovering == [0, 1, 2, 3]
+
+
+def test_batch_prepare_failure_is_isolated_and_reported(tmp_path, monkeypatch):
+    from PIL import Image
+
+    from spyglass_engine.concepts import Span
+    from spyglass_engine.discover import Discoverer, discover
+
+    inputs = tmp_path / "in"
+    inputs.mkdir()
+    for name, width in (("a.png", 40), ("b.png", 50), ("c.png", 60)):
+        Image.new("RGB", (width, 32)).save(inputs / name)
+    original = Discoverer._prepare
+
+    def prepare(image):
+        if image.width == 50:
+            raise MemoryError("resize failed")
+        return original(image)
+
+    monkeypatch.setattr(Discoverer, "_prepare", staticmethod(prepare))
+    batches, progress = [], []
+
+    def batch(images):
+        batches.append([image.width for image in images])
+        return [{"phrases": ["cat"], "seconds": 1} for _ in images]
+
+    report = discover(inputs, tmp_path / "out", caption=lambda _: [],
+                      extract=lambda _: [Span("cat", "animal")],
+                      caption_batch=batch, batch_size=2,
+                      on_progress=lambda *event: progress.append(event))
+    assert batches == [[40, 60]]
+    assert report["sampled_frames"] == 3
+    assert report["caption_failed"] == 1
+    assert report["failures"][0]["frame"] == 1
+    assert report["failures"][0]["error"] == "MemoryError: resize failed"
+    assert report["frames"][1] == "frames/frame_001.jpg"
+    assert report["timings"]["caption_per_frame"][1] is not None
+    assert report["timings"]["extract_per_frame"][1] is None
+    assert report["concepts"][0]["frame_indices"] == [0, 2]
+    assert [event[1:] for event in progress if event[0] == "discovering"] == [
+        (0, 3, 0), (1, 3, 1), (2, 3, 1), (3, 3, 1)]
+
+
+def test_all_prepare_failures_fail_job(tmp_path, monkeypatch):
+    import pytest
+    from PIL import Image
+
+    from spyglass_engine import frames
+    from spyglass_engine.discover import Discoverer, discover
+
+    inputs = tmp_path / "in"
+    inputs.mkdir()
+    Image.new("RGB", (32, 32)).save(inputs / "a.png")
+
+    def fail(_image):
+        raise MemoryError("resize failed")
+
+    monkeypatch.setattr(Discoverer, "_prepare", staticmethod(fail))
+    with pytest.raises(frames.InputError, match="captioning failed on every frame"):
+        discover(inputs, tmp_path / "out", caption=lambda _: [], extract=lambda _: [],
+                 caption_batch=lambda _: [])

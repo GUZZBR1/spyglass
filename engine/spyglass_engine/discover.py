@@ -460,9 +460,20 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES, on
                 continue
             # Keep the stored verification image unchanged, but bound RAM for
             # pending caption inputs just as the model's own preparation does.
-            pending.append((index, source, timestamp,
-                            Discoverer._prepare(image) if caption_batch is not None else image))
-            del image
+            prepare_started = time.monotonic()
+            try:
+                prepared = Discoverer._prepare(image) if caption_batch is not None else image
+            except Exception as error:
+                caption_per_frame[index] = time.monotonic() - prepare_started
+                caption_failed += 1
+                failures.append({"source": source, "timestamp": timestamp, "frame": index,
+                                 "error": f"{type(error).__name__}: {error}"})
+                frames_failed += 1
+                resolved += 1
+                notify("discovering", resolved, total, frames_failed)
+                continue
+            pending.append((index, source, timestamp, prepared))
+            del image, prepared
             if len(pending) >= limit:
                 process_pending()
         process_pending()
