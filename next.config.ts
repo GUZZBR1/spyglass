@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { MARKDOWN_ACCEPT_PATTERN } from "./src/lib/markdown-404.mjs";
 
 // A docs page: /docs/<slug> or /docs/<group>/<slug>, lowercase words separated by hyphens.
 const DOC_PAGE = "/docs/:path((?:[a-z-]+/)*[a-z-]+)";
@@ -10,7 +11,9 @@ const nextConfig: NextConfig = {
   partialPrefetching: true,
   // Agents that ask for markdown get the markdown version of the page they asked for.
   async rewrites() {
-    const markdown = [{ type: "header" as const, key: "accept", value: ".*text/markdown.*" }];
+    // Explicit text/markdown with q > 0, case-insensitive; q=0 is a refusal
+    // and gets the HTML page (see src/lib/markdown-404.mjs).
+    const markdown = [{ type: "header" as const, key: "accept", value: MARKDOWN_ACCEPT_PATTERN }];
     return {
       beforeFiles: [
         { source: ARD_SKILL, destination: "/skill.md" },
@@ -19,6 +22,12 @@ const nextConfig: NextConfig = {
         // A page path is lowercase words and slashes, so a page that already ends in .md is never rewritten again.
         { source: DOC_PAGE, has: markdown, destination: "/docs/:path.md" },
       ],
+      // A path that matches no file and no route, asked for as Markdown, gets
+      // a Markdown 404 instead of the HTML one. Fallback rewrites run after
+      // public files and dynamic routes, so nothing that exists is hijacked.
+      // Unknown /docs/<slug> never reaches here (the dynamic docs route
+      // matches first); src/proxy.ts answers those.
+      fallback: [{ source: "/:path*", has: markdown, destination: "/not-found.md" }],
     };
   },
   async headers() {
@@ -50,12 +59,15 @@ const nextConfig: NextConfig = {
       ["http-api", "api-reference"],
       ["limits", "limits-and-errors"],
       ["output", "dataset-generation"],
-      ["privacy", "concepts"],
     ];
-    return moved.flatMap(([from, to]) => [
-      { source: `/docs/${from}`, destination: `/docs/${to}`, permanent: true },
-      { source: `/docs/${from}.md`, destination: `/docs/${to}.md`, permanent: true },
-    ]);
+    return [
+      // The usual guess for the privacy page lands on the real one.
+      { source: "/privacy", destination: "/docs/privacy", permanent: false },
+      ...moved.flatMap(([from, to]) => [
+        { source: `/docs/${from}`, destination: `/docs/${to}`, permanent: true },
+        { source: `/docs/${from}.md`, destination: `/docs/${to}.md`, permanent: true },
+      ]),
+    ];
   },
   turbopack: {
     rules: {
