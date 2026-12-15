@@ -1,17 +1,13 @@
-// There is no API on the landing domain. An agent probing /api/* here gets a
-// structured 404 pointing at the real API instead of an HTML page.
-const body = {
-  error: {
-    code: "not_found",
-    message: "No API on this domain. The spyglass API is at https://api.spyglass-ai.workers.dev; see /openapi.json and /auth.md.",
-  },
-};
+import { apiNotFoundResponse } from "@/lib/api-not-found.mjs";
 
+// Structured JSON 404 for anything under /api/ on the landing domain;
+// the bare /api path is answered by ../route.ts with the same body.
 export function GET() {
-  return Response.json(body, { status: 404, headers: { "Cache-Control": "no-store" } });
+  return apiNotFoundResponse();
 }
 
 export const POST = GET;
 export const PUT = GET;
 export const PATCH = GET;
 export const DELETE = GET;
+export const OPTIONS = GET;

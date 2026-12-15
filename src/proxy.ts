@@ -19,7 +19,17 @@ export const config = {
   matcher: [
     {
       source: "/docs/:path*",
-      has: [{ type: "header", key: "accept", value: ".*text/markdown.*" }],
+      // Literal copy of MARKDOWN_ACCEPT_PATTERN (src/lib/markdown-404.mjs):
+      // matcher values must be statically analyzable constants. The test
+      // suite guards that this copy and the pattern stay identical.
+      has: [
+        {
+          type: "header",
+          key: "accept",
+          value:
+            ".*?(?:^|,)\\s*[tT][eE][xX][tT]/[mM][aA][rR][kK][dD][oO][wW][nN](?:\\s*;(?!\\s*[Qq]\\s*=\\s*0+(?:\\.0+)?\\s*(?:;|,|$))[^,;]*)*\\s*(?:,|$).*",
+        },
+      ],
     },
   ],
 };

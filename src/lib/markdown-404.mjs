@@ -49,13 +49,34 @@ export const DOC_SLUGS = [
 export const REDIRECTED_DOC_SLUGS = ["commands", "http-api", "limits", "output"];
 
 /**
- * Same negotiation rule as the markdown rewrites in next.config.ts: the
- * Accept header mentions text/markdown. (Like those rewrites, this does not
- * parse q-values; `text/markdown;q=0` still counts as asking for Markdown.)
+ * Accept negotiation, one rule in three places: the markdown rewrites in
+ * next.config.ts, the proxy matcher in src/proxy.ts (a literal copy, because
+ * matcher values must be statically analyzable constants), and wantsMarkdown
+ * below. test/markdown-404.test.mjs guards that all three agree.
+ *
+ * The rule: an explicit text/markdown entry (media types are
+ * case-insensitive) whose q-value is not zero. `text/markdown;q=0` is a
+ * refusal, not a request, and wildcards never count — a browser's wildcard
+ * entry must keep getting HTML.
+ */
+const caseInsensitive = (word) => [...word].map((letter) => `[${letter}${letter.toUpperCase()}]`).join("");
+export const MARKDOWN_ACCEPT_PATTERN =
+  `.*?(?:^|,)\\s*${caseInsensitive("text")}/${caseInsensitive("markdown")}` +
+  `(?:\\s*;(?!\\s*[Qq]\\s*=\\s*0+(?:\\.0+)?\\s*(?:;|,|$))[^,;]*)*\\s*(?:,|$).*`;
+
+/**
+ * Whether an Accept header asks for Markdown under the rule above.
  * @param {string | null | undefined} accept
  */
 export function wantsMarkdown(accept) {
-  return typeof accept === "string" && accept.includes("text/markdown");
+  if (typeof accept !== "string") return false;
+  for (const entry of accept.split(",")) {
+    const [mediaType, ...params] = entry.split(";");
+    if (mediaType.trim().toLowerCase() !== "text/markdown") continue;
+    const q = params.map((param) => param.trim()).find((param) => /^q\s*=/i.test(param));
+    if (q === undefined || Number(q.slice(q.indexOf("=") + 1)) > 0) return true;
+  }
+  return false;
 }
 
 /**

@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { MARKDOWN_ACCEPT_PATTERN } from "./src/lib/markdown-404.mjs";
 
 // A docs page: /docs/<slug> or /docs/<group>/<slug>, lowercase words separated by hyphens.
 const DOC_PAGE = "/docs/:path((?:[a-z-]+/)*[a-z-]+)";
@@ -10,7 +11,9 @@ const nextConfig: NextConfig = {
   partialPrefetching: true,
   // Agents that ask for markdown get the markdown version of the page they asked for.
   async rewrites() {
-    const markdown = [{ type: "header" as const, key: "accept", value: ".*text/markdown.*" }];
+    // Explicit text/markdown with q > 0, case-insensitive; q=0 is a refusal
+    // and gets the HTML page (see src/lib/markdown-404.mjs).
+    const markdown = [{ type: "header" as const, key: "accept", value: MARKDOWN_ACCEPT_PATTERN }];
     return {
       beforeFiles: [
         { source: ARD_SKILL, destination: "/skill.md" },
