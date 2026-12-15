@@ -257,7 +257,10 @@
 .concept-bench-stat.lead > span { margin-top: 8px; font-size: 24px; line-height: 32px; }
 .concept-bench-minor { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; margin-top: 40px; }
 
-.concept-bench-chart { padding: 24px; background: color-mix(in srgb, var(--tint) 45%, var(--paper)); border: 1px solid var(--line); border-radius: 8px; }
+.concept-bench-chart { position: relative; padding: 24px; background: color-mix(in srgb, var(--tint) 45%, var(--paper)); border: 1px solid transparent; border-radius: 8px; }
+.block-number { display: inline-block; overflow: visible; }
+/* Tetris around the chart, under its content: it takes no room and no clicks. */
+.block-field { position: absolute; display: block; max-width: none; pointer-events: none; }
 .concept-bench-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
 .concept-bench-chart h3 { font-size: 22px; line-height: 28px; font-weight: 500; }
 .concept-bench-replay { display: inline-flex; flex: none; align-items: center; gap: 8px; min-height: 36px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-button); color: var(--brand); font: 14px/20px var(--font-plex), monospace; cursor: pointer; transition: background-color 0.2s, border-color 0.2s; }
@@ -278,11 +281,11 @@
 .concept-bench-bar.serial { color: var(--stripe); }
 .concept-bench-bar.ours { color: var(--brand); }
 .concept-bench-bar i { position: absolute; top: 0; bottom: 0; left: 0; right: calc(var(--piece) + 1px); background: currentColor; }
-.concept-bench-bar svg { position: absolute; top: 0; right: 0; display: block; }
+.concept-bench-bar > svg { position: absolute; top: 0; right: 0; display: block; }
 /* The number sits in the body, just before the piece, once there is room for it. */
-.concept-bench-bar b { position: absolute; top: 0; right: calc(var(--piece) + 9px); font: 400 14px/27px var(--font-plex), monospace; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--brand-deep); opacity: 0; }
+.concept-bench-bar b { position: absolute; top: 0; right: calc(var(--piece) + 9px); display: flex; align-items: center; height: 27px; font-size: 14px; white-space: nowrap; color: var(--brand-deep); opacity: 0; }
 .concept-bench-bar.ours b { color: var(--white); }
-@container (min-width: 108px) { .concept-bench-bar b { opacity: 1; transition: opacity 0.15s; } }
+@container (min-width: 118px) { .concept-bench-bar b { opacity: 1; transition: opacity 0.15s; } }
 /* Pieces fall behind the chart's text and its button. */
 .concept-bench-head, .concept-bench-legend, .concept-bench-chart dt { position: relative; z-index: 1; }
 /* The pile on the floor. Cells are whole pixels, so the blocks stay crisp; each breaks only from the one above it. */

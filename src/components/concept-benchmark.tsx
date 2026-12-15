@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { BlockField } from "@/components/block-field";
+import { BlockNumber } from "@/components/block-number";
 import { ROWS } from "@/components/benchmark";
 import { TetrisPile } from "@/components/tetris-pile";
 
@@ -158,7 +160,7 @@ export function ConceptBenchmark() {
       <span className={`concept-bench-bar ${kind}`} style={{ width: `max(${piece.width}px, ${(current / AXIS) * 100}%)`, height: BAR_H, "--piece": `${piece.width}px` } as React.CSSProperties} title={hint}>
         <span className="sr-only">{`${name}: ${target.toFixed(2)}×`}</span>
         <i />
-        <b aria-hidden="true">{current.toFixed(2)}×</b>
+        <b aria-hidden="true"><BlockNumber size="small" value={`${current.toFixed(2)}×`} /></b>
         <svg width={piece.width} height={BAR_H} viewBox={`0 0 ${piece.width} ${BAR_H}`} shapeRendering="crispEdges" fill="currentColor" aria-hidden="true" style={{ transform: `translateY(${-lift}px)`, opacity: Math.min(1, fall * 4) }}>
           {piece.cells.map(([x, y]) => (
             <rect key={`${x}-${y}`} x={x * PITCH} y={piece.top + y * PITCH} width={PITCH - CELL_GAP} height={PITCH - CELL_GAP} />
@@ -176,7 +178,7 @@ export function ConceptBenchmark() {
       <div className={`concept-bench-stat reveal${i ? "" : " lead"}`} style={step(STAT_STEP + i)}>
         <strong>
           <span className="sr-only">{`${prefix}${value.toFixed(decimals)}${suffix}`}</span>
-          <span aria-hidden="true">{`${Number(current) ? prefix : ""}${current}${suffix}`}</span>
+          <BlockNumber size={i ? "medium" : "large"} value={`${Number(current) ? prefix : ""}${current}${suffix}`} />
         </strong>
         <span>{label}</span>
         <small>{note}</small>
@@ -199,6 +201,7 @@ export function ConceptBenchmark() {
 
           <div className="concept-bench-main">
             <div className="concept-bench-chart reveal" style={step(CHART_STEP)}>
+              <BlockField />
               <div className="concept-bench-head">
                 <h3>Multi-concept labeling throughput</h3>
                 <button type="button" className="concept-bench-replay" onClick={() => startRace()}>
@@ -223,7 +226,10 @@ export function ConceptBenchmark() {
                   </div>
                 ))}
               </dl>
-              <p className={`concept-bench-gain${finished ? " shown" : ""}`}>+33% throughput</p>
+              <p className={`concept-bench-gain${finished ? " shown" : ""}`}>
+                <span className="sr-only">+33%</span>
+                <BlockNumber size="small" value="+33%" /> throughput
+              </p>
             </div>
           </div>
         </div>
