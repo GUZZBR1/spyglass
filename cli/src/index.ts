@@ -35,7 +35,7 @@ const HINTS: Record<string, { hint: string; next?: string }> = {
   upgrade_required: { hint: "This CLI speaks the old credit unit. Upgrade: npm install -g @spyglass-ai/cli@latest." },
   limit_reached: { hint: "A daily/monthly or concurrency limit is full; nothing was charged.", next: "spyglass limits" },
   rate_limited: { hint: "Too many requests; wait and retry. Nothing was charged." },
-  still_running: { hint: "The job is still running; do not start a duplicate.", next: "spyglass download <job>" },
+  still_running: { hint: "The job is still running; do not start a duplicate. Re-run the same command to resume it.", next: "spyglass status <job>" },
   expired: { hint: "Results are deleted about 24 hours after a job ends; re-running costs again." },
   bad_discovery_link: { hint: "The discovery_id is unknown, belongs to another account, is unfinished, or is older than 24 hours. Run spyglass discover again.", next: "spyglass discover <input> --max-cost 0.25" },
   discovery_link_used: { hint: "That discovery already backs a live or completed annotate job; one annotate per discovery. Check it before starting another.", next: "spyglass jobs" },
@@ -403,11 +403,36 @@ async function download(jobId: string, output: string) {
 /** Worth asking again: the network or the server failed. Anything else would fail the same way. */
 const passing = (error: unknown) => error instanceof CliError && (["network", "internal"].includes(error.code) || /^http_5/.test(error.code));
 
-async function follow(jobId: string, minutes = 90) {
+/** Seconds between job polls. An advanced knob for tests; the default is 2, and anything
+ *  that is not a positive number falls back to it. Clamped to [0.05, 30]: below that the
+ *  API rate limit kills the wait, and a huge value would sleep past the job's end (and
+ *  past setTimeout's 32-bit limit, which turns the pause into a 1 ms busy poll). */
+const pollSeconds = (): number => {
+  const raw = Number(process.env.SPYGLASS_POLL_SECONDS ?? "");
+  return Number.isFinite(raw) && raw > 0 ? Math.min(30, Math.max(0.05, raw)) : 2;
+};
+
+/** Local wait budget for one job leg. The server may legitimately keep a job
+ *  queued far longer (QUEUE_LIMIT) than a caller wants to block, so giving up
+ *  locally is not failure: the job keeps running and re-running the same
+ *  command resumes it by idempotency key, with no duplicate charge or upload.
+ *  SPYGLASS_WAIT_MINUTES lets an agent with its own timeout set a shorter (or
+ *  longer) local budget; it never changes server-side limits. */
+const waitMinutes = () => {
+  const configured = Number(process.env.SPYGLASS_WAIT_MINUTES);
+  return Number.isFinite(configured) && configured > 0 ? configured : 90;
+};
+
+/** Wait for a job; `resume` is the exact instruction that continues THIS
+ *  operation after a local timeout (for the discovery leg of --objects auto
+ *  that is re-running the same annotate command, never downloading the
+ *  discovery job, which would break the discover -> annotate chain). */
+async function follow(jobId: string, resume: string) {
+  const minutes = waitMinutes();
   waiting = jobId;
   let last = "", failures = 0;
   const pause = (seconds: number) => new Promise((r) => setTimeout(r, seconds * 1000));
-  for (const end = Date.now() + minutes * 60_000; Date.now() < end; await pause(2)) {
+  for (const end = Date.now() + minutes * 60_000; Date.now() < end; await pause(pollSeconds())) {
     let job: Job;
     try {
       job = await json<Job>(`/v1/jobs/${jobId}`);
@@ -423,7 +448,7 @@ async function follow(jobId: string, minutes = 90) {
     if (job.state === "completed") return job;
     if (job.state === "failed" || job.state === "cancelled") throw new CliError(job.error ?? `Job ${job.state}.`, 1, `job_${job.state}`, jobId);
   }
-  throw new CliError(`Still running remotely; local wait timed out, the job was not cancelled. Resume: spyglass status ${jobId}, then spyglass download ${jobId}`, 5, "still_running", jobId);
+  throw new CliError(`Still running remotely; local wait timed out after ${minutes} minute(s), the job was not cancelled and nothing was charged twice. Resume: ${resume} Check it any time: spyglass status ${jobId}`, 5, "still_running", jobId);
 }
 
 program.name("spyglass").description(DESCRIPTION)
@@ -679,7 +704,7 @@ program.command("discover")
     }
     const job = await submit(submitConfig, files, key, cap);
     if (!o.wait) return print(job, job.id);
-    const done = await follow(job.id);
+    const done = await follow(job.id, "re-run the same discover command (same --max-cost) to resume this discovery.");
     const concepts = done.report?.concepts ?? [];
     // Candidate fields come from the API view when present; an older API
     // simply omits them and the summary keeps its previous shape.
@@ -762,7 +787,7 @@ annotation(program.command("annotate"))
       const key = jobKey([config, resolve(o.output), o.maxCost]);
       const job = await submit(config, [], key, budget);
       if (!o.wait) return print({ ...job, discovery_id: o.discoveryId }, job.id);
-      const done = await follow(job.id);
+      const done = await follow(job.id, "re-run the same annotate --discovery-id command (same --max-cost and --output) to resume this annotation, or download it when done.");
       const output = await download(done.id, o.output);
       const partial = done.report!.failures.length;
       const { summary, human } = await datasetSummary(done, output, o, started,
@@ -800,7 +825,7 @@ annotation(program.command("annotate"))
     if (existing) {
       const job = await submit(existing.config ?? settings(files, o), files, autoKey!, existing.reserved_micro);
       if (!o.wait) return print({ ...job, discovered_objects: job.config?.objects ?? existing.config?.objects ?? [] }, job.id);
-      const done = await follow(job.id);
+      const done = await follow(job.id, "re-run the same annotate --objects auto command (same --max-cost and --output) to resume this annotation, or download it when done.");
       const output = await download(done.id, o.output);
       const partial = done.report!.failures.length;
       const { summary, human } = await datasetSummary(done, output, o, started,
@@ -829,7 +854,7 @@ annotation(program.command("annotate"))
           `This run needs up to ${dollarsCeil(discoverEst.max_cost_micro + annotateEst.max_cost_micro)} authorized but the balance is ${dollarsFloor(discoverEst.balance_micro)}. Nothing was charged.`,
           4, "insufficient_balance");
       const discoverJob = await submit(config, files, key, discoverEst.max_cost_micro);
-      const done = await follow(discoverJob.id);
+      const done = await follow(discoverJob.id, "re-run the same annotate --objects auto command (same --max-cost and --output): it resumes this discovery and continues to annotation. Do not download the discovery job.");
       discovered = (done.report?.concepts ?? [])
         .filter((c) => c.verified !== false)
         .sort((a, b) => b.frames_seen - a.frames_seen
@@ -857,7 +882,7 @@ annotation(program.command("annotate"))
     const key = autoKey ?? jobKey([annotate, files.map((f) => [f.source, f.mtime]), resolve(o.output), o.maxCost]);
     const job = await submit(config, files, key, budget);
     if (!o.wait) return print(discovered ? { ...job, discovered_objects: discovered.map((c) => c.name) } : job, job.id);
-    const done = await follow(job.id);
+    const done = await follow(job.id, "re-run the same annotate command (same --max-cost and --output) to resume this annotation, or download it when done.");
     const output = await download(done.id, o.output);
     const partial = done.report!.failures.length;
     const { summary, human } = await datasetSummary(done, output, o, started,
@@ -934,7 +959,7 @@ program.command("status").argument("<job>", "job id, listed by spyglass jobs").a
 });
 program.command("download").argument("<job>", "job id, listed by spyglass jobs").option("--output <dir>", "folder for the dataset; must be empty or new", "./dataset").action(async (id, o) => {
   ui().plan(["label", "export"]);
-  await follow(encodeURIComponent(id));
+  await follow(encodeURIComponent(id), `re-run spyglass download ${id} to keep waiting for the same job.`);
   const output = await download(encodeURIComponent(id), o.output);
   print({ id, output }, `Saved to ${output}`);
 });
