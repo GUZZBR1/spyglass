@@ -87,12 +87,26 @@ export function nextVersion(version, bump) {
 }
 
 async function registryMetadata() {
-  const response = await fetch(`${registry}/${encodeURIComponent(packageName)}`, {
-    headers: { accept: "application/json", "cache-control": "no-cache" },
-    signal: AbortSignal.timeout(30_000),
-  });
-  if (!response.ok) throw new Error(`npm registry returned HTTP ${response.status}`);
-  return response.json();
+  // Transient registry failures retry with backoff; a confirmed response
+  // (including 404-style absence in the payload) is never retried blindly.
+  let lastError;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      const response = await fetch(`${registry}/${encodeURIComponent(packageName)}`, {
+        headers: { accept: "application/json", "cache-control": "no-cache" },
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (response.ok) return response.json();
+      if (response.status < 500 && response.status !== 429)
+        throw new Error(`npm registry returned HTTP ${response.status}`);
+      lastError = new Error(`npm registry returned HTTP ${response.status}`);
+    } catch (error) {
+      if (/HTTP 4/.test(error.message) && !/429/.test(error.message)) throw error;
+      lastError = error;
+    }
+    await setTimeout(Math.min(60_000, 2_000 * 2 ** attempt));
+  }
+  throw lastError;
 }
 
 async function github(path) {
@@ -222,7 +236,9 @@ async function waitForApi(source) {
 
 async function publishedVersion(plan) {
   // Registry propagation regularly takes minutes; 40s failed twice.
-  for (let attempt = 0; attempt < 36; attempt++) {
+  // Progressive backoff, ~6 minutes total, then the scheduled
+  // reconciliation run recovers tag/release without republishing.
+  for (let attempt = 0; attempt < 12; attempt++) {
     const metadata = await registryMetadata();
     const packageVersion = metadata.versions[plan.version];
     if (packageVersion && metadata["dist-tags"].latest === plan.version) {
@@ -232,7 +248,7 @@ async function publishedVersion(plan) {
       }
       return;
     }
-    await setTimeout(10_000);
+    await setTimeout(Math.min(60_000, 5_000 * 2 ** attempt));
   }
   throw new Error(`npm latest did not converge to ${plan.version}`);
 }
