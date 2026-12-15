@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -103,6 +103,37 @@ function run(args) {
     child.once("close", (code) => resolve({ code, stdout, stderr }));
   });
 }
+
+test("a nonwritable output parent is rejected before creating or uploading a job", async (t) => {
+  if (process.platform === "win32" || process.getuid?.() === 0) return t.skip("needs POSIX permissions without root");
+  const folder = await mkdtemp(join(tmpdir(), "spyglass-unwritable-"));
+  await chmod(folder, 0o555);
+  const before = jobs.size, beforeUploads = uploads;
+  try {
+    const result = await run(["annotate", input, "--objects", "cat", "--frames", "3", "--max-cost", "0.01", "--output", join(folder, "new-dataset")]);
+    assert.notEqual(result.code, 0);
+    assert.equal(jobs.size, before);
+    assert.equal(uploads, beforeUploads);
+  } finally {
+    await chmod(folder, 0o755);
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+
+test("a dangling output parent symlink is rejected before creating a job", async (t) => {
+  if (process.platform === "win32") return t.skip("creating directory symlinks needs Windows privileges");
+  const folder = await mkdtemp(join(tmpdir(), "spyglass-dangling-"));
+  const parent = join(folder, "parent");
+  await symlink(join(folder, "missing"), parent, "dir");
+  const before = jobs.size;
+  try {
+    const result = await run(["annotate", input, "--objects", "cat", "--frames", "3", "--max-cost", "0.01", "--output", join(parent, "dataset")]);
+    assert.notEqual(result.code, 0);
+    assert.equal(jobs.size, before);
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+});
 
 test("estimate sends filenames, sizes, class names and settings, but neither media nor a job", async () => {
   const beforeRequests = estimateRequests.length, beforeUploads = uploads, beforeJobs = jobs.size;

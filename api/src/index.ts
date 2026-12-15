@@ -841,7 +841,8 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
           await verifyConcepts(env.AI, result.report, async (index) => {
             const object = await env.FILES.get(`${jobId}/out/frames/frame_${String(index).padStart(3, "0")}.jpg`);
             return object ? new Uint8Array(await object.arrayBuffer()) : null;
-          }).catch((error) => console.error("Could not verify concepts:", job.id, String(error)));
+          }, () => console.error("Could not verify concepts:", job.id))
+            .catch(() => console.error("Could not verify concepts:", job.id));
           await env.FILES.put(`${jobId}/out/concepts.json`,
             JSON.stringify({ concepts: result.report.concepts ?? [] }))
             .catch((error) => console.error("Could not write concepts.json:", job.id, String(error)));

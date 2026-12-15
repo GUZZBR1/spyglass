@@ -33,3 +33,7 @@ npm test                 # builds and runs CLI tests against a local mock API
 The download uses a fresh private sibling directory and only renames it into place when all files arrive; on
 POSIX, the published dataset root gets normal directory permissions (`0777` filtered through the process umask).
 It does not reuse or remove an existing `<output>.partial` path.
+The output path itself cannot be a symlink. An existing folder containing only `.DS_Store`,
+`Thumbs.db` or `desktop.ini` is moved aside until publication succeeds; if it cannot be restored
+or cleaned up, the CLI reports where the original remains. `annotate` checks that the nearest
+existing output parent is writable before creating a job, but permissions can change while it runs.
