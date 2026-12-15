@@ -161,6 +161,10 @@ jobs:
         env:
           MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
           MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          # fp16 batch-8 captioning is the code default since the
+          # 2026-12-15 production smoke; pinned here so the deployed
+          # configuration is explicit. Rollback = set to "0".
+          SPYGLASS_CAPTION_BATCH: "1"
       - name: Record deployment result
         if: always() && steps.record.outputs.id
         env:

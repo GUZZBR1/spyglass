@@ -42,7 +42,7 @@ spyglass download job_4f1c9a --output ./dataset-again
 spyglass cancel job_9b03e2
 ```
 
-`cancel` is free while the job is uploading. Cancelling after the job is queued is charged. A job that fails costs nothing.
+`cancel` costs $0 in any state — uploading, queued or processing — and the job's own reservation is released in full. A job that fails also costs nothing. One exception: cancelling an `annotate --objects auto` run while it is still uploading does not refund the $0.25 discovery hold (discovery was already delivered), so that run costs $0.25. See [Pricing](/docs/pricing).
 
 ## Run without waiting
 

@@ -1,6 +1,6 @@
 # API reference
 
-The HTTP API runs the same jobs as the CLI. Use it when you call spyglass from code. The CLI is a client of this API.
+The HTTP API runs the same jobs as the CLI. Use it when you call spyglass from code. The CLI is a client of this API. A machine-readable OpenAPI description of the endpoints below is at [`/openapi.json`](/openapi.json), catalogued at [`/.well-known/api-catalog`](/.well-known/api-catalog).
 
 ## Base URL and authentication
 
@@ -24,7 +24,12 @@ Every error has this shape:
 {"error": {"code": "over_max_cost", "message": "This job can cost $0.50, above the authorized maximum."}}
 ```
 
-See [Limits and errors](/docs/limits-and-errors) for the codes.
+Some errors add optional fields next to `code` and `message`; clients that only read those two keep working:
+
+- `error.retry_after_seconds` on `429 rate_limited`: seconds to wait before retrying. The same value is in the `Retry-After` header, alongside `RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset` (seconds until the one-minute window resets). Wait the full delay instead of retrying in a loop.
+- `error.reason` (and `error.reasons`, when several apply) on `429 limit_reached`: which usage limit refused the job — `active_jobs`, `discovery_quota`, `daily_cap`, `monthly_cap` or `service_budget`. For `active_jobs`, wait for a job to finish or cancel one; the caps are rolling windows with no single reset time, so this response carries no `Retry-After`.
+
+See [Limits and errors](/docs/limits-and-errors) for the codes and the full retry guidance.
 
 ## Try it
 
@@ -46,6 +51,7 @@ spyglass balance
 
 | Method and path | Does |
 |---|---|
+| `GET /` | Service name, API version and documentation links. No authentication. |
 | `POST /v1/auth/invite` | Body `{"invite": "..."}`. Returns a token and the account email. |
 | `POST /v1/auth/device` | Starts a browser login. Returns `device_code`, `user_code` and `verification_url`. |
 | `POST /v1/auth/token` | Body `{"device_code": "..."}`. Returns a token once the login is confirmed. |

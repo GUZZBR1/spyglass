@@ -20,12 +20,12 @@ A job moves through these states, in order:
 
 | State | Meaning |
 |---|---|
-| `uploading` | Inputs are being uploaded. Cancelling now is free. |
-| `queued` | The job waits for the GPU. Cancelling from here on is charged. A job that fails costs nothing. |
+| `uploading` | Inputs are being uploaded. |
+| `queued` | The job waits for the GPU. Cancelling costs $0 in any state, and a job that fails costs nothing. |
 | `processing` | spyglass is selecting frames and labeling them. |
 | `completed` | The dataset is ready to download. |
 | `failed` | The job stopped. The `error` field says why. |
-| `cancelled` | The job was cancelled. |
+| `cancelled` | The job was cancelled. It cost $0, except that an `--objects auto` run cancelled while uploading keeps the $0.25 discovery hold. |
 
 ## Your data
 

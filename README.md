@@ -5,7 +5,7 @@ Annotate images and videos by naming what to find. Private beta, by invitation, 
 | Folder | What it is | Runs on |
 |---|---|---|
 | `src/` | Landing page (Next.js) | Vercel |
-| `api/` | Accounts, balance, jobs, invite links, `/admin` | Cloudflare Workers, D1, R2 |
+| `api/` | Accounts, balance, jobs, invite links | Cloudflare Workers, D1, R2 |
 | `engine/` | Frame selection, SAM 3, dataset export | Modal (GPU) |
 | `cli/` | The `spyglass` command and the agent skill | The user's machine |
 
@@ -29,8 +29,11 @@ The API and the GPU service deploy automatically from GitHub Actions on every pu
 repository secrets: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `MODAL_TOKEN_ID` and
 `MODAL_TOKEN_SECRET`.
 
-What agents read is in `public/`: `llms.txt`, `skill.md` (same as `cli/SKILL.md`), `docs.md`, `index.md`,
-`robots.txt` and `sitemap.xml`.
+What agents read is mostly in `public/`: `llms.txt`, `auth.md`, `skill.md` (same as `cli/SKILL.md`),
+`index.md`, `robots.txt`, `sitemap.xml`, `install` and `install.ps1`, the discovery manifests in
+`.well-known/` (`ard.json`, `ai-catalog.json`), and `docs/` — the Markdown source of every docs page.
+`/docs.md` and `/llms-full.txt` are not files there; they are routes in `src/app/` generated from
+those docs pages.
 
 `api/`, `engine/`, `cli/` and `benchmarks/` each have their own README. The CLI is published to npm as `@spyglass-ai/cli`
 (`npm install -g @spyglass-ai/cli`). Package changes release automatically after a

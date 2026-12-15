@@ -100,7 +100,7 @@ The final line goes to stdout:
 
 The numbers on this page are examples. Your job prints its own.
 
-To have the objects found for you, use `--objects auto` instead of a list. Discovery runs first and is included, but its $0.25 is held until the annotation completes, so `--max-cost` must cover both. For the example above, raise it to `0.60`, or run `spyglass estimate ./video.mp4 --objects auto --frames 200` and use the total. See [Object discovery](/docs/object-discovery).
+To have the objects found for you, use `--objects auto` instead of a list. Discovery runs first and is included, but its $0.25 is held up front (refunded unless you cancel while the annotation is still uploading), so `--max-cost` must cover both. For the example above, raise it to `0.60`, or run `spyglass estimate ./video.mp4 --objects auto --frames 200` and use the total. See [Object discovery](/docs/object-discovery).
 
 ## 5. Read the output
 
