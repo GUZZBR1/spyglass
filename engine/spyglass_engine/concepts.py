@@ -109,9 +109,12 @@ class Concept:
     example_phrases: list[str] = field(default_factory=list)
     categories: dict[str, int] = field(default_factory=dict)
     aliases: list[str] = field(default_factory=list)  # original names consolidated into this one
+    frame_indices: list[int] = field(default_factory=list)
 
 
 def _singular(word: str) -> str:
+    if word in {"bus", "glass", "grass", "lens", "series", "species"}:
+        return word  # already singular; stripping s would truncate it
     if word.endswith("ies") and len(word) > 3:
         return word[:-3] + "y"
     if word.endswith(("ches", "shes", "xes", "sses")):
@@ -262,8 +265,9 @@ def aggregate_discoveries(frames: list[list[str]]) -> list[Concept]:
     # person/jacket) stay separate. Deliberately short: a class list is
     # not a thesaurus, and merging distinct objects is worse than listing
     # both. Original names are preserved as aliases for audit.
-    synonyms = {"man": "person", "woman": "person", "people": "person",
-                "boy": "person", "girl": "person", "child": "person",
+    synonyms = {"man": "person", "men": "person", "woman": "person",
+                "women": "person", "people": "person", "boy": "person",
+                "girl": "person", "child": "person", "children": "person",
                 "bike": "bicycle", "motorbike": "motorcycle",
                 "sofa": "couch", "automobile": "car"}
     by_name: dict[str, Concept] = {}
@@ -364,8 +368,9 @@ def aggregate_span_discoveries(frames: list[list[Span | str]]) -> list[Concept]:
     # person/jacket) stay separate. Deliberately short: a class list is
     # not a thesaurus, and merging distinct objects is worse than listing
     # both. Original names are preserved as aliases for audit.
-    synonyms = {"man": "person", "woman": "person", "people": "person",
-                "boy": "person", "girl": "person", "child": "person",
+    synonyms = {"man": "person", "men": "person", "woman": "person",
+                "women": "person", "people": "person", "boy": "person",
+                "girl": "person", "child": "person", "children": "person",
                 "bike": "bicycle", "motorbike": "motorcycle",
                 "sofa": "couch", "automobile": "car"}
     by_name: dict[str, Concept] = {}
@@ -403,5 +408,6 @@ def aggregate_span_discoveries(frames: list[list[Span | str]]) -> list[Concept]:
         concept.example_phrases = list(dict.fromkeys(
             concept.example_phrases + dropped.example_phrases))[:3]
     for name, concept in by_name.items():
-        concept.frames_seen = len(frames_of[name])
+        concept.frame_indices = sorted(frames_of[name])
+        concept.frames_seen = len(concept.frame_indices)
     return sorted(by_name.values(), key=lambda c: (-c.frames_seen, c.name))

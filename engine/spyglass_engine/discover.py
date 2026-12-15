@@ -187,16 +187,13 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES):
         raise frames.InputError(f"captioning failed on every frame: {failures}")
     concepts = []
     for concept in aggregate_span_discoveries(per_frame_spans):
-        indices = [i for i, spans in enumerate(per_frame_spans)
-                   if any(span_concept(s.text if hasattr(s, "text") else s) == concept.name
-                          for s in spans)]
         concepts.append({
             "name": concept.name,
             "categories": concept.categories,
             "frames_seen": concept.frames_seen,
             "example_phrases": concept.example_phrases,
             "aliases": concept.aliases,
-            "frame_indices": indices,
+            "frame_indices": concept.frame_indices,
         })
     (output / "concepts.json").write_text(
         json.dumps({"concepts": concepts}, indent=2, ensure_ascii=False))

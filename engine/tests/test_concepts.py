@@ -283,3 +283,13 @@ def test_aggregate_consolidates_synonyms_and_rejects_truncated():
     assert set(by_name["person"].aliases) == {"man", "woman"}
     assert by_name["bicycle"].aliases == ["bike"]
     assert by_name["person"].frames_seen == 1
+
+
+def test_aggregate_frame_indices_include_synonym_frames_and_bus_survives():
+    concepts = aggregate_span_discoveries(
+        [["cat"], ["man"], ["women"], ["bus", "double-decker bus", "double-decker bu"]])
+    by_name = {c.name: c for c in concepts}
+    assert by_name["person"].frame_indices == [1, 2]
+    assert by_name["person"].frames_seen == 2
+    assert "bus" in by_name and "double-decker bus" in by_name
+    assert not any(name.endswith(" bu") for name in by_name)
