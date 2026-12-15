@@ -1,5 +1,4 @@
 {
-  "specVersion": "1.0",
   "host": {
     "displayName": "spyglass",
     "identifier": "spyglass-roan.vercel.app",
@@ -10,7 +9,7 @@
       "identifier": "urn:air:spyglass-roan.vercel.app:skill:spyglass",
       "displayName": "spyglass — label images and video into COCO/YOLO datasets",
       "type": "application/agent-skills+md",
-      "url": "https://spyglass-roan.vercel.app/skill.md",
+      "url": "https://spyglass-roan.vercel.app/skill.ard.md",
       "description": "Agent skill for spyglass: name the objects to find and turn your own images or video into an annotated dataset (boxes and masks) exported as COCO, YOLO or YOLO-seg, through the @spyglass-ai/cli command line tool. Private beta, invite only: an invite link is required before any job can run, so do not promise access. Annotations are model output (SAM 3), not human reviewed, and there is no tracking across frames.",
       "tags": [
         "computer-vision",
