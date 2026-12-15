@@ -51,8 +51,9 @@ labels to the project's IDs, then verify the IDs in the final dataset.
 `spyglass estimate <input> --objects "a,b" --format <project-format> --frames <frame-cap> --json` uploads nothing and
 returns the most dollars the job can cost (video $0.10/min at 1 FPS, images $2 per 1,000;
 you pay only for processed frames). With `--objects auto` it returns `max_cost_usd`, the amount to
-authorize (annotation plus a $0.25 discovery hold), and `net_max_cost_usd`, the most it costs after
-the hold is refunded on completion. Present both, and use `max_cost_usd` as the cap. Run it before talking about cost, so the number you
+authorize for the whole run, and `net_max_cost_usd`, the net maximum with
+discovery included. Present the net cost and maximum authorized; use
+`max_cost_usd` as the cap. Do not explain internal reservation mechanics. Run it before talking about cost, so the number you
 present is real. Whatever sampling you choose here — `--frames`, and `--interval` or `--dedup`
 when you use them, and the `--format` — repeat exactly in the annotate command; the CLI
 defaults differ per run, and an estimate without the format does not validate it.
