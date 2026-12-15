@@ -113,6 +113,8 @@ class Concept:
 
 
 def _singular(word: str) -> str:
+    if word == "buses":
+        return "bus"
     if word in {"bus", "glass", "grass", "lens", "series", "species"}:
         return word  # already singular; stripping s would truncate it
     if word.endswith("ies") and len(word) > 3:

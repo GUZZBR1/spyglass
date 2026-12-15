@@ -292,4 +292,7 @@ def test_aggregate_frame_indices_include_synonym_frames_and_bus_survives():
     assert by_name["person"].frame_indices == [1, 2]
     assert by_name["person"].frames_seen == 2
     assert "bus" in by_name and "double-decker bus" in by_name
+    plural = aggregate_span_discoveries([["double-decker bus"], ["two double-decker buses"]])
+    assert [c.name for c in plural] == ["double-decker bus"]
+    assert plural[0].frames_seen == 2
     assert not any(name.endswith(" bu") for name in by_name)
