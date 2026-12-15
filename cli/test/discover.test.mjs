@@ -8,7 +8,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-let server, api, input, jobs, keys, balance, resumeHeaders, expired, uploads;
+let server, api, input, jobs, keys, balance, resumeHeaders, expired, uploads, estimateRequests;
 
 const concepts = [
   { name: "cat", categories: { animal: 2 }, frames_seen: 2, example_phrases: ["two cats"], verified: null },
@@ -17,7 +17,7 @@ const concepts = [
 ];
 
 before(async () => {
-  jobs = new Map(); keys = new Map(); balance = 20_000_000; resumeHeaders = []; expired = new Set(); uploads = 0;
+  jobs = new Map(); keys = new Map(); balance = 20_000_000; resumeHeaders = []; expired = new Set(); uploads = 0; estimateRequests = [];
   server = createServer((req, res) => {
     const json = (body, status = 200) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
     let data = "";
@@ -25,6 +25,7 @@ before(async () => {
     req.on("end", () => {
       let body = {}; try { body = data ? JSON.parse(data) : {}; } catch {}
       if (req.url === "/v1/estimates") {
+        estimateRequests.push(body);
         const max = body.kind === "discover" ? 250_000 : body.frames * 2_000;
         return json({ max_cost_micro: max, max_cost_usd: max / 1_000_000, balance_micro: balance,
           ...(body.discovery_id ? { budget: { upfront_micro: max, upfront_usd: max / 1_000_000,
@@ -102,6 +103,20 @@ function run(args) {
     child.once("close", (code) => resolve({ code, stdout, stderr }));
   });
 }
+
+test("estimate sends filenames, sizes, class names and settings, but neither media nor a job", async () => {
+  const beforeRequests = estimateRequests.length, beforeUploads = uploads, beforeJobs = jobs.size;
+  const result = await run(["estimate", input, "--objects", "car,bus", "--format", "yolo", "--frames", "30"]);
+  assert.equal(result.code, 0, result.stdout + result.stderr);
+  const sent = estimateRequests.slice(beforeRequests);
+  assert.equal(sent.length, 1);
+  assert.deepEqual(sent[0].files, [{ name: "a.jpg", size: 3 }]);
+  assert.deepEqual(sent[0].objects, ["car", "bus"]);
+  assert.equal(sent[0].format, "yolo");
+  assert.equal(sent[0].frames, 30);
+  assert.equal(uploads, beforeUploads);
+  assert.equal(jobs.size, beforeJobs);
+});
 
 test("discover prints concepts with categories and verified state", async () => {
   const result = await run(["discover", input, "--frames", "5", "--max-cost", "0.25"]);
