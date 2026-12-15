@@ -234,8 +234,12 @@ def _preview(output, records, concepts, fmt='coco', count=6):
 
 
 def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, interval=None, dedup=None, selection=None,
-             prefetch=None):
+             prefetch=None, on_progress=None):
     """predict(image, concepts) -> detections. Returns the report.
+
+    on_progress(stage, processed, total, failed), when given, is told how far the job
+    is: "extracting" (total still unknown), "labeling" after each frame, "exporting".
+    It only observes; it must not raise or block.
 
     Frames are decoded and prepared on worker threads while the previous frame runs
     through `predict`, so video extraction and JPEG decoding overlap inference instead
@@ -260,6 +264,8 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
 
     # Callers that need to inspect/transform selected frames (e.g. remote inference) can pass
     # the same selection through, avoiding a second video probe and decode pass.
+    notify = on_progress or (lambda *_: None)
+    notify("extracting", 0, None, 0)
     selected, failures, duplicates, workdir = selection or frames.select(inputs, max_frames, interval, dedup)
     with workdir:
         if not selected:
@@ -268,6 +274,8 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
         if fmt != "coco":
             (output / "labels").mkdir(exist_ok=True)
         records, entries, empty, lossy = [], [], [], 0
+        total, frames_failed = len(selected), 0
+        notify("labeling", 0, total, 0)
         counts = dict.fromkeys(concepts, 0)
         inference_seconds = 0.0
         prepared_input = bool(getattr(predict, "prepared_input", False))
@@ -286,6 +294,8 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
                 inference_seconds += time.monotonic() - before
             except Exception as error:  # one bad frame must not silently sink or pass the whole job
                 failures.append({"source": source, "timestamp": timestamp, "error": f"{type(error).__name__}: {error}"})
+                frames_failed += 1
+                notify("labeling", number + 1, total, frames_failed)
                 continue
             image.save(output / "images" / f"{name}.jpg", quality=95)
             width, height = image.size
@@ -303,6 +313,9 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
                 empty.append(f"images/{name}.jpg")
             for d in detections:
                 counts[concepts[d["class_id"]]] += 1
+            notify("labeling", number + 1, total, frames_failed)
+
+        notify("exporting", total, total, frames_failed)
 
     if not records:
         raise RuntimeError(f"every frame failed: {failures}")

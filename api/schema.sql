@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS ledger (id INTEGER PRIMARY KEY, user_id TEXT NOT NULL
 CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, request_key TEXT NOT NULL,
   state TEXT NOT NULL, config TEXT NOT NULL, files TEXT NOT NULL, reserved INTEGER NOT NULL, used INTEGER,
   error TEXT, report TEXT, callback_hash TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
-  purged_at INTEGER, unit TEXT NOT NULL DEFAULT 'micro_usd',
+  purged_at INTEGER, unit TEXT NOT NULL DEFAULT 'micro_usd', progress TEXT,
   UNIQUE (user_id, request_key));
 CREATE TABLE IF NOT EXISTS hits (key TEXT PRIMARY KEY, n INTEGER NOT NULL);
 

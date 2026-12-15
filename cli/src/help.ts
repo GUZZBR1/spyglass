@@ -68,7 +68,7 @@ const ROOT_EXAMPLES = [
   'spyglass annotate ./photos --objects "forklift,person" --max-cost 0.50 --output ./dataset',
 ];
 
-const OPTION_ORDER = ["--json", "--no-json", "--api", "--version", "--help"];
+const OPTION_ORDER = ["--json", "--no-json", "--api", "--progress", "--version", "--help"];
 
 function rootHelp(program: Command, helper: Help): string {
   const width = helper.padWidth(program, helper);

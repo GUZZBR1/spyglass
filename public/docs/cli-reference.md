@@ -13,6 +13,7 @@ spyglass <command> [options]
 | `--api <url>` | The API address. Overrides `SPYGLASS_API` and the saved address. |
 | `--json` | Print JSON. This is automatic when stdout is not a terminal. Results and errors are one JSON object on stdout; progress is JSON Lines on stderr. |
 | `--no-json` | Print human text, even when the output is piped. |
+| `--progress <mode>` | How progress is shown on stderr: `auto` (default), `full`, `compact`, `plain`, `json` or `none`. `SPYGLASS_PROGRESS` sets the same. See [Progress display](#progress-display). |
 | `--version` | Print the version. |
 | `--help` | Print the help for a command. |
 
@@ -208,7 +209,10 @@ Example values for `spyglass annotate ./clip.mp4 --objects auto --discover-frame
 
 ### Progress events
 
-Progress goes to stderr. When stdout is not a terminal, or with `--json`, each event is one JSON object on its own line (JSON Lines), with `event` first and then the fields listed here. In a terminal it is plain text.
+Progress goes to stderr. When stdout is not a terminal, or with `--json`, each event is one JSON object on its own line (JSON Lines), with `event` first and then the fields listed here. In a terminal it is drawn or written as text: see [Progress display](#progress-display).
+
+- `job.progress`: the server reported new frame counts, or the job state changed. Fields: `job_id`, `status` (the job state), `stage` (`extracting`, `labeling`, `discovering` or `exporting`), `frames_processed` (including failed frames), `frames_total` (null until known), `frames_labeled`, `frames_failed`, `progress` (0 to 1, or null without a total) and `elapsed_seconds` (since the command started).
+- `job.reconnecting`: a read failed with a network or server error and is tried again on the same job, up to five times. Fields: `job_id` and `attempt`.
 
 - `login`: `spyglass login` is waiting for approval. Fields: `verification_url` (open it in a browser) and `user_code` (the code to check there).
 - `job_reserved`: the job is created and its cost is reserved. Fields: `job`, `max_cost_micro` and `max_cost_usd` (the amount reserved).
@@ -229,12 +233,29 @@ Example values, one event per line:
 {"event":"upload_part","file":"clip.mp4","part":1,"parts":2}
 {"event":"uploaded","files":1,"total":1}
 {"event":"job_state","job":"job_4f1c9a2b7d3e4f5a8b9c0d1e2f3a4b5c","state":"processing"}
+{"event":"job.progress","job_id":"job_4f1c9a2b7d3e4f5a8b9c0d1e2f3a4b5c","status":"processing","stage":"labeling","frames_processed":30,"frames_total":50,"frames_labeled":29,"frames_failed":1,"progress":0.6,"elapsed_seconds":24}
 {"event":"download","files":50,"total":412}
 {"event":"discovered","job":"job_9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d","objects":["hand","screwdriver"],"cost_used_micro":250000}
 {"event":"downloading","file":"clip.mp4"}
 {"event":"results_expired","job":"job_4f1c9a2b7d3e4f5a8b9c0d1e2f3a4b5c"}
 {"event":"rate_limited","wait_seconds":30}
 ```
+
+### Progress display
+
+| Mode | What it shows |
+|---|---|
+| `full` | Tetris pieces falling into a bar that fills with the frames the server reports as processed, and a checklist of the steps. |
+| `compact` | One line: the stage, a bar, the count and the percentage. |
+| `plain` | ASCII lines prefixed `[spyglass]`: one per new step, per 10% of progress, or per minute without news. |
+| `json` | The events above, one JSON object per line. |
+| `none` | Nothing, except the login code and the notice that a new job will be charged. |
+
+`auto` picks `json` when stdout is not a terminal or with `--json`. Otherwise it picks `plain` when stderr is not a terminal, under CI, with `TERM=dumb`, without Unicode, under 24 columns, or in a coding agent's shell (some give a command a terminal that nobody watches). It picks `compact` with `NO_COLOR`, without color, under 40 columns or under 14 rows, and `full` in every other case. `full` and `compact` fall back to `plain` when stderr is not a terminal.
+
+**Ctrl+C does not cancel a job.** It only stops the command that is waiting: the job keeps running on the server and is charged for the results it delivers. Run the same command again to resume it, or use `spyglass download <job>`. To stop the job, run `spyglass cancel <job>`, which charges nothing. The CLI says this on stderr when interrupted (the `interrupted` event, with `job` and `cancelled: false`).
+
+A server that reports no frame counts still works: the bar stays empty, with no percentage, until the job completes.
 
 ## JSON errors
 
