@@ -107,6 +107,10 @@ jobs:
           if ! echo "$columns" | grep -q '"progress"'; then
             npx wrangler d1 execute spyglass --remote --command="$(cat migrations/0006_job_progress.sql)"
           fi
+          columns=$(npx wrangler d1 execute spyglass --remote --json --command "SELECT name FROM pragma_table_info('jobs')")
+          if ! echo "$columns" | grep -q queued_at_ms; then
+            npx wrangler d1 execute spyglass --remote --command="$(cat migrations/0007_job_timings.sql)"
+          fi
       - run: npx wrangler deploy
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

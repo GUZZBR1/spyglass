@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -51,4 +51,18 @@ assert prev.decide([]) == "unknown"
 print("ok")`;
   const out = execFileSync("python3", ["-c", code], { encoding: "utf8" });
   assert.match(out, /ok/);
+});
+
+test("every D1 migration is applied by the deploy workflow", () => {
+  // Production broke when 0007_job_timings.sql shipped in code but not in
+  // deploy.yml: the API referenced columns D1 did not have and every job
+  // start returned internal. A migration file that deploy never runs is
+  // a production outage waiting for its first query.
+  const workflow = readFileSync(new URL("../.github/workflows/deploy.yml", import.meta.url), "utf8");
+  const migrations = readdirSync(new URL("../api/migrations/", import.meta.url))
+    .filter((name) => name.endsWith(".sql"));
+  assert.ok(migrations.length > 0);
+  for (const name of migrations) {
+    assert.ok(workflow.includes(`migrations/${name}`), `${name} is never applied by deploy.yml`);
+  }
 });
