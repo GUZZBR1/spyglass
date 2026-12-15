@@ -854,6 +854,60 @@
    },
    "source": "Kaggle kernel guzzbr/spyglass-captioner-product v1 (private); raw results sha256 d048d110de0cc1001ddcab27a5f03962cb1f120304490a22a89764f5a544bc6a verified against kernel log; protocol captioner-product-protocol-2026-12-15.md",
    "workload": "Full discovery pipeline (caption -> GLiNER spans -> aggregate_span_discoveries -> CLI auto top-10). Stage A: saved raw phrases, same 20 street frames. Stage B: COCO val2017 seed 20261215, 20 images >=3 categories, 40 GT categories, 20 rare (1 image). Concept->COCO mapping fixed in protocol before results."
+  },
+  "discover_caption_production_smoke": {
+   "code": "main 80b226e (PR #80 merged); SPYGLASS_CAPTION_BATCH=1 baked by deploy workflow; code default flipped on after this smoke",
+   "environment": {
+    "gpu_annotate": "L4 (Modal, spyglass-runner)",
+    "gpu_discover": "T4 (Modal, spyglass-discover)",
+    "image_pins": "torch==2.10.0, torchvision==0.25.0, transformers>=5.6, gliner2[local], accelerate (resolved versions not exposed by the job report)",
+    "model": "SAMTok-v2-2B captioner fp16 batch 8 (dtype by GPU capability; chunk-amortized per-frame timings 8/8/4 in the job report are the batch evidence; dtype/batch/versions were not yet stamped in the report \u2014 stamping added with the default flip)",
+    "provider": "modal production via CLI annotate --objects auto"
+   },
+   "measured": "2026-12-15",
+   "metrics": {
+    "aggregate_seconds": 0,
+    "annotate_reserved_to_completed_seconds": 107.3,
+    "annotate_seconds_inference": 34.35,
+    "annotate_seconds_total_report": 49.92,
+    "balance_delta_usd": 0.083334,
+    "caption_chunk_seconds": [
+     123.5,
+     17.8,
+     17.8
+    ],
+    "caption_seconds_per_frame_warm_chunks": 2.23,
+    "caption_seconds_report": 159,
+    "charged_usd": 0.083334,
+    "classes": [
+     "traffic light",
+     "city bus",
+     "bus",
+     "taxi",
+     "suv",
+     "sedan",
+     "person",
+     "windshield",
+     "circular traffic sign",
+     "helmet"
+    ],
+    "classes_identical_to_reference": "9/10 (license plate -> suv)",
+    "discover_processing_to_completed_seconds": 185.3,
+    "discover_report_total_seconds": 173.54,
+    "discover_reserved_to_completed_seconds": 237.2,
+    "discovery_hold_refunded_usd": 0.25,
+    "download_seconds": 16.4,
+    "extract_gliner_seconds": 9.97,
+    "frames_produced": 50,
+    "objects": 2241,
+    "reference_discover_seconds": 830,
+    "reference_objects": 2366,
+    "reference_total_seconds": 940,
+    "select_seconds": 3.53,
+    "total_wall_seconds": 364.1
+   },
+   "source": "results/2026-12-15-captioner-production-smoke.json",
+   "workload": "street-traffic.webm (sha256 dee7de6a), annotate --objects auto --frames 50, discover 20 sampled frames; same video/config as the 940 s reference run"
   }
  },
  "updated": "2026-12-15"

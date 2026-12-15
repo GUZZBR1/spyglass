@@ -19,9 +19,9 @@ image = (
     .pip_install("torch==2.10.0", "torchvision==0.25.0", "transformers>=5.6",
                  "accelerate", "pillow", "numpy", "gliner2[local]", "fastapi[standard]==0.119.0",
                  "opencv-python-headless==4.11.0.86")  # same pin as requirements.txt; runner imports must not need it, belt and braces
-    # Captioner batching flag is baked at deploy time from the
-    # deployer's environment; unset keeps the legacy bf16 sequential
-    # path (fp16 equivalence gate failed, see spyglass_engine.discover).
+    # Captioner batching is the code default since the 2026-12-15
+    # production smoke; SPYGLASS_CAPTION_BATCH=0 baked here is the
+    # rollback to the legacy bf16 sequential path.
     .env({"HF_HOME": "/weights",
           "SPYGLASS_CAPTION_BATCH": os.environ.get("SPYGLASS_CAPTION_BATCH", ""),
           "SPYGLASS_CAPTION_DTYPE": os.environ.get("SPYGLASS_CAPTION_DTYPE", "")})
@@ -46,17 +46,32 @@ class Discover:
 
     @modal.method()
     def run(self, job):
+        from importlib.metadata import version
+
         from spyglass_engine.runner import run_discover_job
+
+        def resolved(name):
+            try:
+                return version(name)
+            except Exception:
+                return None
 
         run_discover_job(
             job,
             caption=lambda image: self.discoverer.caption(image)["phrases"],
             extract=self.extractor.spans,
-            # Batched captioning only when opted in at deploy time
-            # (SPYGLASS_CAPTION_BATCH=1); default is the legacy path.
+            # Batched captioning by default; SPYGLASS_CAPTION_BATCH=0
+            # at deploy time restores the legacy sequential path.
             caption_batch=(self.discoverer.caption_batch
                            if self.discoverer.batch_size > 1 else None),
             batch_size=self.discoverer.batch_size,
+            caption_config={
+                "batch_size": self.discoverer.batch_size,
+                "dtype": self.discoverer.dtype_name,
+                "gpu": "T4",
+                "versions": {name: resolved(name) for name in
+                             ("torch", "transformers", "gliner2", "accelerate")},
+            },
         )
 
     @modal.method()

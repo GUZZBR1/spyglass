@@ -361,26 +361,29 @@ def test_caption_batch_chunk_failure_falls_back_per_frame():
 def test_caption_batch_flag_and_dtype_by_gpu():
     from spyglass_engine.discover import caption_batch_size, caption_dtype_name
 
-    # Default off: the fp16-vs-bf16 equivalence gate failed (see
-    # discover.caption_batch_size), so batching is opt-in.
-    assert caption_batch_size({}) == 1
+    # Default on since the 2026-12-15 production smoke; "0" is the
+    # rollback kill switch, junk falls back to the legacy path.
+    assert caption_batch_size({}) == 8
+    assert caption_batch_size({"SPYGLASS_CAPTION_BATCH": ""}) == 8
     assert caption_batch_size({"SPYGLASS_CAPTION_BATCH": "0"}) == 1
     assert caption_batch_size({"SPYGLASS_CAPTION_BATCH": "1"}) == 8
     assert caption_batch_size({"SPYGLASS_CAPTION_BATCH": "4"}) == 4
     assert caption_batch_size({"SPYGLASS_CAPTION_BATCH": "junk"}) == 1
-    # Batched path opted in: T4 sm75 bf16 is emulated -> fp16;
+    # Batched path: T4 sm75 bf16 is emulated -> fp16;
     # L4 sm89 bf16 is native -> stays bf16.
     on = {"SPYGLASS_CAPTION_BATCH": "1"}
     assert caption_dtype_name((7, 5), on) == "float16"
     assert caption_dtype_name((8, 9), on) == "bfloat16"
-    assert caption_dtype_name((7, 5), {}) == "bfloat16"  # default legacy
-    # Kill switch restores the legacy bf16 path whole, unless overridden.
+    assert caption_dtype_name((7, 5), {}) == "float16"  # default batched
+    assert caption_dtype_name((8, 9), {}) == "bfloat16"
+    # Kill switch restores the legacy bf16 path whole.
     assert caption_dtype_name((7, 5), {"SPYGLASS_CAPTION_BATCH": "0"}) == "bfloat16"
     assert caption_dtype_name((7, 5), {"SPYGLASS_CAPTION_DTYPE": "bf16"}) == "bfloat16"
-    # Override applies only while batching is on; flag off is a whole
-    # rollback to legacy bf16 whatever else the environment holds.
+    # Dtype override applies while batching is on (the default);
+    # batch off is a whole rollback whatever else the env holds.
     assert caption_dtype_name((8, 9), {**on, "SPYGLASS_CAPTION_DTYPE": "fp16"}) == "float16"
-    assert caption_dtype_name((7, 5), {"SPYGLASS_CAPTION_DTYPE": "fp16"}) == "bfloat16"
+    assert caption_dtype_name((7, 5), {"SPYGLASS_CAPTION_BATCH": "0",
+                                       "SPYGLASS_CAPTION_DTYPE": "fp16"}) == "bfloat16"
     assert caption_batch_size({"SPYGLASS_CAPTION_BATCH": "100"}) == 8  # capped
     assert caption_dtype_name((0, 0), on) == "bfloat16"  # no CUDA device
 

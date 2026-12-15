@@ -38,24 +38,28 @@ CAPTION_BATCH_SIZE = 8
 def caption_batch_size(env=None) -> int:
     """Frames per captioning pass, from SPYGLASS_CAPTION_BATCH.
 
-    Default (unset or "0"): 1, the previous production path (bf16, one
-    frame at a time). "1" opts in to 8; any other integer > 1 sets the
-    chunk size. Discovery caps chunks at 8 to bound memory. Measured 2026-12-15 on a Kaggle T4, same 20 street
-    frames: fp16 batch 8 = 66.4 s vs fp16 batch 1 = 348.5 s (5.25x),
-    concept equivalence vs fp16 batch 1 recall 0.965 / precision 0.962,
-    and heterogeneous left-padding validated against batch 1
+    Default (unset): 8. "0" is the rollback kill switch (1, the legacy
+    bf16 sequential path); "1" also means 8; any other integer > 1
+    sets the chunk size, capped at 8 to bound memory. An unparsable
+    value falls back to the legacy path rather than guessing.
+    Measured 2026-12-15 on a Kaggle T4, same 20 street frames: fp16
+    batch 8 = 66.4 s vs fp16 batch 1 = 348.5 s (5.25x), concept
+    equivalence vs fp16 batch 1 recall 0.965 / precision 0.962, and
+    heterogeneous left-padding validated against batch 1
     (0.888 / 0.926; right padding reproduced the corruption, 0.449).
-    BUT the pre-declared fp16-vs-bf16 equivalence gate FAILED
-    (fp16 batch 8 vs bf16 batch 1 exact-phrase recall 0.713 /
-    precision 0.727 against a 0.85 threshold; head-noun agreement
-    0.830 — captions name similar objects in different words). So the
-    batched fp16 path ships opt-in, not default-on, until that
-    tradeoff is accepted or closed. Equivalence between
-    configurations is not discovery quality against ground truth.
+    The pre-declared fp16-vs-bf16 exact-phrase equivalence gate FAILED
+    (recall 0.713 / precision 0.727 against 0.85) and stays failed on
+    record; the product-level experiment that followed (full pipeline
+    vs COCO ground truth: recall 0.725 vs 0.775, rare 0.65 vs 0.65)
+    and the production smoke on the street video (364 s total vs
+    940 s reference, 9/10 classes identical, charged US$0.083334)
+    are what made this the default (Lucas, 2026-12-15).
     """
     raw = (os.environ if env is None else env).get(
         "SPYGLASS_CAPTION_BATCH", "").strip()
-    if raw in ("", "0"):
+    if raw == "":
+        return CAPTION_BATCH_SIZE
+    if raw == "0":
         return 1
     if raw == "1":
         return CAPTION_BATCH_SIZE
@@ -300,7 +304,7 @@ class SpanExtractor:
 MAX_SAMPLED_FRAMES = 20
 
 
-def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES, on_progress=None, caption_batch=None, batch_size=CAPTION_BATCH_SIZE):
+def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES, on_progress=None, caption_batch=None, batch_size=CAPTION_BATCH_SIZE, caption_config=None):
     """Sample frames, caption each, aggregate concepts. Returns the report.
 
     caption(image) -> phrases; extract(phrases) -> spans with category.
@@ -509,6 +513,9 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES, on
         timings[f"{stage}_per_frame"] = [round(d, 2) if d is not None else None for d in durations]
     return {
         "kind": "discover",
+        # What actually ran (batch size, dtype, library versions),
+        # stamped by the app: a smoke must not have to infer it.
+        "caption_config": caption_config,
         "timings": timings,
         "sampled_frames": sampled,
         "caption_failed": caption_failed,
