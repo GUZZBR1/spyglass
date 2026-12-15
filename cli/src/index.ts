@@ -327,11 +327,18 @@ async function download(jobId: string, output: string) {
 /** Worth asking again: the network or the server failed. Anything else would fail the same way. */
 const passing = (error: unknown) => error instanceof CliError && (["network", "internal"].includes(error.code) || /^http_5/.test(error.code));
 
+/** Seconds between job polls. An advanced knob for tests; the default is 2, and anything
+ *  that is not a positive number falls back to it. */
+const pollSeconds = (): number => {
+  const raw = Number(process.env.SPYGLASS_POLL_SECONDS ?? "");
+  return Number.isFinite(raw) && raw > 0 ? raw : 2;
+};
+
 async function follow(jobId: string, minutes = 90) {
   waiting = jobId;
   let last = "", failures = 0;
   const pause = (seconds: number) => new Promise((r) => setTimeout(r, seconds * 1000));
-  for (const end = Date.now() + minutes * 60_000; Date.now() < end; await pause(2)) {
+  for (const end = Date.now() + minutes * 60_000; Date.now() < end; await pause(pollSeconds())) {
     let job: Job;
     try {
       job = await json<Job>(`/v1/jobs/${jobId}`);

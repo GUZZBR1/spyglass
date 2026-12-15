@@ -8,6 +8,14 @@ on:
 permissions:
   contents: read
 
+# One CI per ref, newest wins: a push supersedes the run it replaces, so a
+# pending run can be cancelled instead of burning a full suite per push.
+# Deploy-dependent workflows key off `workflow_run` success, so a cancelled
+# run publishes nothing.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   labelint:
     name: labelint over generated exports

@@ -8,6 +8,14 @@ on:
 permissions:
   contents: read
 
+# One CI per ref, newest wins: a push supersedes the run it replaces, so a
+# pending run can be cancelled instead of burning a full suite per push.
+# Deploy-dependent workflows key off `workflow_run` success, so a cancelled
+# run publishes nothing.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   web:
     name: Landing page
@@ -67,9 +75,13 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: engine/requirements-dev.txt
+          cache-dependency-path: engine/requirements-ci.txt
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
-      - run: python -m pip install -r engine/requirements-dev.txt --extra-index-url https://download.pytorch.org/whl/cpu
+      # Lean test-only deps: the suite never imports the GPU-runtime stack
+      # (torch & friends are imported only lazily inside Sam3 / the Modal
+      # entrypoints), and Modal/static-ffmpeg are unused by tests. That
+      # keeps the install at ~30 MB instead of ~2.5 GB.
+      - run: python -m pip install -r engine/requirements-ci.txt
       - run: python -m ruff check spyglass_engine discover_app.py modal_service.py modal_app.py
         working-directory: engine
       - run: python -m pytest -q tests

@@ -145,14 +145,18 @@ test("the classic Windows console gets bar glyphs its fonts have", () => {
   assert.deepEqual(barGlyphs({ WSL_DISTRO_NAME: "Ubuntu" }, "linux"), ["■", "□"], "WSL draws in the same console");
 });
 
+/** The built CLI against the simulated API, paced at test speed: polling is 50ms instead of the
+ *  two-second production interval, so a whole job finishes in a couple of seconds. */
+const TEST_ENV = { SPYGLASS_POLL_SECONDS: "0.05" };
+
 /** Runs the built CLI against the simulated API with stdout and stderr piped. */
-async function run(flags, { scenario = "success", speed = 3, env = {} } = {}) {
+async function run(flags, { scenario = "success", speed = 6, env = {} } = {}) {
   const { server, url } = await mockApi({ scenario, speed, blipAt: 2 });
   const { home, remove } = await sandbox();
   try {
     return await new Promise((resolve) => {
       const child = spawn(process.execPath, [CLI, "--api", url, "annotate", home, "--objects", "hand", "--max-cost", "1", "--output", join(home, "out"), ...flags],
-        { env: { HOME: home, XDG_CONFIG_HOME: home, SPYGLASS_TOKEN: "t", ...env } });
+        { env: { HOME: home, XDG_CONFIG_HOME: home, SPYGLASS_TOKEN: "t", ...TEST_ENV, ...env } });
       let stdout = "", stderr = "";
       child.stdout.on("data", (c) => (stdout += c));
       child.stderr.on("data", (c) => (stderr += c));
@@ -166,7 +170,7 @@ async function run(flags, { scenario = "success", speed = 3, env = {} } = {}) {
 }
 
 test("piped: JSON Lines on stderr with job.progress, one JSON result on stdout", async () => {
-  const { code, stdout, stderr } = await run([], { speed: 1 }); // slow enough for several polls
+  const { code, stdout, stderr } = await run([]); // fast pacing: many polls over a couple of seconds
   assert.equal(code, 0, stdout + stderr);
   assert.equal(JSON.parse(stdout).state, "completed");
   assert.doesNotMatch(stdout + stderr, /\x1b|[▀▄█▰▱]/);
@@ -224,7 +228,7 @@ test("Ctrl+C while waiting detaches: it says so and cancels nothing", { skip: pr
   const { home, remove } = await sandbox();
   try {
     const child = spawn(process.execPath, [CLI, "--api", url, "annotate", home, "--objects", "hand", "--max-cost", "1", "--output", join(home, "out")],
-      { env: { HOME: home, XDG_CONFIG_HOME: home, SPYGLASS_TOKEN: "t" } });
+      { env: { HOME: home, XDG_CONFIG_HOME: home, SPYGLASS_TOKEN: "t", ...TEST_ENV } });
     let stderr = "", sent = false;
     child.stderr.on("data", (c) => {
       stderr += c;
@@ -252,7 +256,7 @@ async function drawn({ cols = 100, rows = 30, flags = "", interruptOn } = {}) {
     const command = `stty cols ${cols} rows ${rows}; exec ${process.execPath} ${CLI} --api ${url} annotate ${home} --objects hand --max-cost 1 --output ${home}/out ${flags}`;
     return await new Promise((resolve) => {
       const child = spawn("script", ["-qfec", command, "/dev/null"],
-        { env: { HOME: home, XDG_CONFIG_HOME: home, SPYGLASS_TOKEN: "t", TERM: "xterm-256color", COLORTERM: "truecolor", LANG: "C.UTF-8", PATH: process.env.PATH, SHELL: "/bin/sh" } });
+        { env: { HOME: home, XDG_CONFIG_HOME: home, SPYGLASS_TOKEN: "t", ...TEST_ENV, TERM: "xterm-256color", COLORTERM: "truecolor", LANG: "C.UTF-8", PATH: process.env.PATH, SHELL: "/bin/sh" } });
       let output = "", sent = false;
       child.stdout.on("data", (c) => {
         output += c;
