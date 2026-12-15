@@ -87,12 +87,26 @@ export function nextVersion(version, bump) {
 }
 
 async function registryMetadata() {
-  const response = await fetch(`${registry}/${encodeURIComponent(packageName)}`, {
-    headers: { accept: "application/json", "cache-control": "no-cache" },
-    signal: AbortSignal.timeout(30_000),
-  });
-  if (!response.ok) throw new Error(`npm registry returned HTTP ${response.status}`);
-  return response.json();
+  // Transient registry failures retry with backoff; a confirmed response
+  // (including 404-style absence in the payload) is never retried blindly.
+  let lastError;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      const response = await fetch(`${registry}/${encodeURIComponent(packageName)}`, {
+        headers: { accept: "application/json", "cache-control": "no-cache" },
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (response.ok) return response.json();
+      if (response.status < 500 && response.status !== 429)
+        throw new Error(`npm registry returned HTTP ${response.status}`);
+      lastError = new Error(`npm registry returned HTTP ${response.status}`);
+    } catch (error) {
+      if (/HTTP 4/.test(error.message) && !/429/.test(error.message)) throw error;
+      lastError = error;
+    }
+    await setTimeout(Math.min(60_000, 2_000 * 2 ** attempt));
+  }
+  throw lastError;
 }
 
 async function github(path) {
@@ -221,7 +235,10 @@ async function waitForApi(source) {
 }
 
 async function publishedVersion(plan) {
-  for (let attempt = 0; attempt < 8; attempt++) {
+  // Registry propagation regularly takes minutes; 40s failed twice.
+  // Progressive backoff, ~6 minutes total, then the scheduled
+  // reconciliation run recovers tag/release without republishing.
+  for (let attempt = 0; attempt < 12; attempt++) {
     const metadata = await registryMetadata();
     const packageVersion = metadata.versions[plan.version];
     if (packageVersion && metadata["dist-tags"].latest === plan.version) {
@@ -231,7 +248,7 @@ async function publishedVersion(plan) {
       }
       return;
     }
-    await setTimeout(5_000);
+    await setTimeout(Math.min(60_000, 5_000 * 2 ** attempt));
   }
   throw new Error(`npm latest did not converge to ${plan.version}`);
 }
@@ -291,10 +308,19 @@ async function main() {
   const output = resolve(directory);
   if (command === "publish") {
     if (process.env.GITHUB_REPOSITORY !== repository || process.env.GITHUB_REF !== "refs/heads/main" ||
-        process.env.GITHUB_EVENT_NAME !== "workflow_run" || process.env.GITHUB_SHA !== git("rev-parse", "HEAD")) {
+        process.env.GITHUB_SHA !== git("rev-parse", "HEAD")) {
       throw new Error("Publishing requires the protected main release workflow");
     }
     const plan = JSON.parse(readFileSync(join(output, "plan.json"), "utf8"));
+    if (process.env.GITHUB_EVENT_NAME !== "workflow_run") {
+      // Manual/scheduled runs only reconcile an already-published version:
+      // never publish a new one without CI success for this SHA.
+      if (plan.mode !== "recover") {
+        console.log("No pending release to recover; new versions publish after CI.");
+        return;
+      }
+      delete plan.next;
+    }
     await publish(plan, output);
     if (plan.next) await publish(plan.next, output);
     return;
@@ -302,6 +328,12 @@ async function main() {
   if (command !== "prepare") throw new Error("Usage: node scripts/cli-release.mjs <prepare|publish> <output-dir>");
   const metadata = await registryMetadata();
   const plan = await planRelease(git("rev-parse", "HEAD"), metadata, (version) => github(`releases/tags/${tag(version)}`));
+  if (process.env.GITHUB_EVENT_NAME && process.env.GITHUB_EVENT_NAME !== "workflow_run") {
+    // Recovery-only runs must not pack (or fail on) the next candidate:
+    // a broken unpublished package cannot block reconciling a published one.
+    delete plan.next;
+    if (plan.mode === "publish") plan.mode = "skip";
+  }
   console.log(`CLI release plan: ${JSON.stringify(plan)}`);
   if (plan.mode !== "skip") {
     mkdirSync(output, { recursive: true });
