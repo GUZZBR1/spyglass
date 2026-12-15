@@ -6,9 +6,13 @@ import test from "node:test";
 
 // Guards for the agent-skills discovery index (Cloudflare draft v0.2.0) and
 // the home page JSON-LD identity graph. The index digest pins the exact
-// skill bytes, so any skill edit must regenerate it; the JSON-LD must stay
-// honest about the private beta (limited availability, no invented entity
-// details, only verified sameAs profiles).
+// skill bytes, so any skill edit must regenerate it: run
+// `sha256sum public/skill.md` and paste the hex as `sha256:<hex>` into the
+// index `digest` field (keeping cli/SKILL.md byte-identical). The digest
+// assert below also prints the expected digest in its failure message, so a
+// red run hands you the exact value to paste. The JSON-LD must stay honest
+// about the private beta (limited availability, no invented entity details,
+// only verified sameAs profiles).
 
 const root = path.join(import.meta.dirname, "..");
 const read = (relative) => readFileSync(path.join(root, relative), "utf8");
@@ -49,10 +53,12 @@ test("the two skill copies are byte-identical and factually synced", () => {
   assert.match(skill, /spyglass cancel <job>` \(cancelling charges \$0 in any state\)/);
 });
 
-test("the index is served as JSON and advertised via Link headers", () => {
+test("the index is served as JSON with CORS and advertised via Link headers", () => {
   const config = read("next.config.ts");
+  // Cross-origin agents fetch the index directly, so CORS "*" is part of
+  // the contract, pinned on the index line itself (not just anywhere).
   assert.ok(config.includes(
-    '{ source: "/.well-known/agent-skills/index.json", headers: [{ key: "Content-Type", value: "application/json; charset=utf-8" }',
+    '{ source: "/.well-known/agent-skills/index.json", headers: [{ key: "Content-Type", value: "application/json; charset=utf-8" }, { key: "Access-Control-Allow-Origin", value: "*" }] }',
   ));
   // Home and docs both point rel="agent-skills" at the index, not the skill.
   assert.equal(config.split('</.well-known/agent-skills/index.json>; rel="agent-skills"').length - 1, 2);
@@ -81,9 +87,17 @@ test("home JSON-LD is an honest Organization + SoftwareApplication graph", () =>
     "https://github.com/santleme/spyglass",
     "https://www.npmjs.com/package/@spyglass-ai/cli",
   ]);
-  // No invented entity details.
-  assert.ok(!("address" in org));
-  assert.ok(!("contactPoint" in org));
+  // Allowlist, not spot negations: any new Organization field (logo,
+  // address, contactPoint, ...) is an entity claim and must be added here
+  // deliberately, with a verified value, or this fails.
+  assert.deepEqual(Object.keys(org).sort(), [
+    "@id",
+    "@type",
+    "description",
+    "name",
+    "sameAs",
+    "url",
+  ]);
 
   assert.equal(app["@type"], "SoftwareApplication");
   assert.equal(app.name, "spyglass");
