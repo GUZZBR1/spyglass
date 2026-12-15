@@ -49,11 +49,12 @@ function hasBreakingFooter(message) {
   // appends a co-author. Inline continuation lines need no indentation.
   const [, ...paragraphs] = lines.join("\n").trimEnd().split(/\n[ \t]*\n/);
   const breaking = /^BREAKING[ -]CHANGE: [ \t]*\S/m;
-  const trailer = /^(?:(?:refs|fixes|closes|co-authored-by|signed-off-by|reviewed-by|acked-by|tested-by|reported-by): |[\w-]+ #)[ \t]*\S/i;
+  const knownTrailer = /^(?:(?:refs|fixes|closes|co-authored-by|signed-off-by|reviewed-by|acked-by|tested-by|reported-by): |[\w-]+ #)[ \t]*\S/i;
+  const trailer = /^[\w-]+(?:: | #)[ \t]*\S/;
   for (const paragraph of paragraphs.reverse()) {
     if (paragraph.search(breaking) === 0) return true;
     if (!trailer.test(paragraph)) break;
-    if (breaking.test(paragraph)) return true;
+    if (knownTrailer.test(paragraph) && breaking.test(paragraph)) return true;
   }
   return false;
 }
