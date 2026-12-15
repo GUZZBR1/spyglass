@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
@@ -18,6 +18,7 @@ function handler(req, res) {
   if (req.url === "/") return json({ service: "spyglass API", version: "v1" });
   if (req.headers.authorization !== "Bearer test-token") return res.writeHead(401, { "content-type": "application/json" })
     .end(JSON.stringify({ error: { code: "not_authenticated", message: "bad token" } }));
+  if (req.url === "/v1/estimates") return json({ max_cost_micro: 2_000, balance_micro: 42_000_000, breakdown: { video_frames: 0, images: 1 } });
   if (req.url === "/v1/me") return json({ email: "a@example.com" });
   if (req.url === "/v1/balance") return json({ balance_micro: 42_000_000, balance_usd: 42, unit: "micro_usd", history: [] });
   if (req.url === "/v1/jobs?active=1") return json({ jobs: [{ id: "job_1", state: "processing", reserved_micro: 10_000, used_micro: null, reserved_usd: 0.01, used_usd: null, error: null, report: null }] });
@@ -202,5 +203,25 @@ test("direct file URLs cannot target loopback, private IPs, or localhost aliases
     const result = await run(["estimate", url, "--objects", "cat"]);
     assert.equal(result.code, 2, url);
     assert.equal(JSON.parse(result.stdout).error.code, "unsafe_url", url);
+  }
+});
+
+test("ignored file names cannot drive the terminal or forge lines", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "spyglass-names-"));
+  const hostile = "a\u001b[2J\r\n\u009b\u202e.txt";
+  try {
+    writeFileSync(join(folder, "frame.jpg"), "x");
+    writeFileSync(join(folder, hostile), "x");
+    const raw = /[\u001b\r\u009b\u202e]/;
+    const text = await run(["--no-json", "estimate", folder, "--objects", "screw"]);
+    assert.equal(text.code, 0);
+    assert.doesNotMatch(text.stderr, raw);
+    assert.equal(text.stderr.trimEnd().split("\n").length, 1);
+    assert.ok(text.stderr.includes("a\\u001b[2J\\u000d\\u000a\\u009b\\u202e.txt"));
+    const piped = await run(["estimate", folder, "--objects", "screw"]);
+    assert.doesNotMatch(piped.stderr, raw);
+    assert.deepEqual(JSON.parse(piped.stderr).ignored, [hostile]);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
   }
 });

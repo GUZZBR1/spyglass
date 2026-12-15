@@ -25,8 +25,11 @@ def rle(mask):
 
 
 def yolo_lines(detections, width, height, segmentation):
-    """YOLO label lines with coordinates normalised to 0-1. Returns (lines, lossy_instances)."""
-    lines, lossy = [], 0
+    """YOLO label lines with coordinates normalised to 0-1. Returns (lines, written, lossy_instances).
+
+    `written` holds the detections that produced a line: YOLO-seg skips a mask without a
+    valid polygon, and everything that describes the dataset must skip it too."""
+    lines, written, lossy = [], [], 0
     clamp = lambda v: min(1.0, max(0.0, v))
     for d in detections:
         if segmentation:
@@ -41,7 +44,8 @@ def yolo_lines(detections, width, height, segmentation):
             values = [clamp((x0 + x1) / 2 / width), clamp((y0 + y1) / 2 / height),
                       clamp((x1 - x0) / width), clamp((y1 - y0) / height)]
         lines.append(" ".join([str(d["class_id"]), *(f"{v:.6f}" for v in values)]))
-    return lines, lossy
+        written.append(d)
+    return lines, written, lossy
 
 
 def coco(classes, records):

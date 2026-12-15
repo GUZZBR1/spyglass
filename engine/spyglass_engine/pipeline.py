@@ -290,22 +290,18 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
             image.save(output / "images" / f"{name}.jpg", quality=95)
             width, height = image.size
             if fmt != "coco":
-                lines, dropped = export.yolo_lines(detections, width, height, fmt == "yolo-seg")
+                # From here on only what has a label line: manifest, report and preview must agree with it.
+                lines, detections, dropped = export.yolo_lines(detections, width, height, fmt == "yolo-seg")
                 lossy += dropped
                 (output / "labels" / f"{name}.txt").write_text("".join(line + "\n" for line in lines))
-            # Count exactly what was exported: YOLO-seg drops detections
-            # without a valid polygon, and the report must not claim them.
-            exported = detections
-            if fmt == "yolo-seg":
-                exported = [d for d in detections if export.polygon(d["mask"])[0] is not None]
             records.append((f"images/{name}.jpg", width, height, detections))
             entries.append({"image": f"images/{name}.jpg", "source": source, "source_index": source_index,
                             "timestamp": timestamp, "width": width, "height": height,
                             "objects": [{"class_id": d["class_id"], "score": d["score"], "box_xyxy": d["box"]}
                                         for d in detections]})
-            if not exported:
+            if not detections:
                 empty.append(f"images/{name}.jpg")
-            for d in exported:
+            for d in detections:
                 counts[concepts[d["class_id"]]] += 1
 
     if not records:
