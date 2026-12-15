@@ -11,8 +11,7 @@ in COCO, YOLO detection or YOLO segmentation format.
 
 ## Access
 
-Private beta, by invitation. No payments. To ask for access, use the "Email us for access" button on https://spyglass-roan.vercel.app/ and say
-what you want to annotate. You receive an invite link with $20 of free processing balance. Video is $0.10/min at 1 FPS, images $2 per 1,000.
+Private beta, by invitation. No payments and no public sign-up. Access requests, when open, start from https://spyglass-roan.vercel.app/; if the page says requests are closed, there is no other route and no waitlist. An invite link comes with $20 of free processing balance. Video is $0.10/min at 1 FPS, images $2 per 1,000.
 
 Estimate first: it uploads nothing and prints the most dollars the job can cost. Approve that total, then label with it as the cap.
 
@@ -23,4 +22,4 @@ spyglass estimate ./video.mp4 --objects auto --frames 200 --format yolo-seg
 spyglass annotate ./video.mp4 --objects auto --frames 200 --format yolo-seg --max-cost <approved-max>
 ```
 
-More: https://spyglass-roan.vercel.app/docs.md and https://spyglass-roan.vercel.app/skill.md
+More: https://spyglass-roan.vercel.app/auth.md, https://spyglass-roan.vercel.app/pricing.md, https://spyglass-roan.vercel.app/docs.md and https://spyglass-roan.vercel.app/skill.md
