@@ -22,4 +22,4 @@ spyglass estimate ./video.mp4 --objects auto --frames 200 --format yolo-seg
 spyglass annotate ./video.mp4 --objects auto --frames 200 --format yolo-seg --max-cost <approved-max>
 ```
 
-More: https://spyglass-roan.vercel.app/auth.md, https://spyglass-roan.vercel.app/pricing.md, https://spyglass-roan.vercel.app/docs.md and https://spyglass-roan.vercel.app/skill.md
+More: https://spyglass-roan.vercel.app/auth.md, https://spyglass-roan.vercel.app/docs/pricing.md, https://spyglass-roan.vercel.app/docs.md and https://spyglass-roan.vercel.app/skill.md
