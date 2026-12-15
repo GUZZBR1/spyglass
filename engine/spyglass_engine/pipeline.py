@@ -293,14 +293,19 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
                 lines, dropped = export.yolo_lines(detections, width, height, fmt == "yolo-seg")
                 lossy += dropped
                 (output / "labels" / f"{name}.txt").write_text("".join(line + "\n" for line in lines))
+            # Count exactly what was exported: YOLO-seg drops detections
+            # without a valid polygon, and the report must not claim them.
+            exported = detections
+            if fmt == "yolo-seg":
+                exported = [d for d in detections if export.polygon(d["mask"])[0] is not None]
             records.append((f"images/{name}.jpg", width, height, detections))
             entries.append({"image": f"images/{name}.jpg", "source": source, "source_index": source_index,
                             "timestamp": timestamp, "width": width, "height": height,
                             "objects": [{"class_id": d["class_id"], "score": d["score"], "box_xyxy": d["box"]}
                                         for d in detections]})
-            if not detections:
+            if not exported:
                 empty.append(f"images/{name}.jpg")
-            for d in detections:
+            for d in exported:
                 counts[concepts[d["class_id"]]] += 1
 
     if not records:
@@ -331,7 +336,9 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
         **strategy_field,
         "produced": {"video_frames": produced_video, "images": len(records) - produced_video},
         "images": len(records), "objects": sum(counts.values()), "objects_per_class": counts,
-        "images_without_detections": empty, "failures": failures, "near_duplicates_removed": duplicates,
+        "images_without_detections": empty,
+        "classes_without_annotations": [c for c, n in counts.items() if n == 0],
+        "failures": failures, "near_duplicates_removed": duplicates,
         "seconds_total": round(time.monotonic() - started, 2), "seconds_inference": round(inference_seconds, 2),
         "device": info.get("device"),
         "limitations": [

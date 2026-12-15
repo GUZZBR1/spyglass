@@ -123,7 +123,7 @@ type Concept = { name: string; categories: Record<string, number>; frames_seen: 
 type Job = { id: string; state: string; reserved_micro: number; used_micro: number | null;
   reserved_usd: number; used_usd: number | null; error: string | null;
   config?: { objects?: string[]; frames?: number } & Record<string, unknown>;
-  report: { images: number; objects: number; failures: unknown[]; kind?: string; sampled_frames?: number; caption_failed?: number; near_duplicates_removed?: number; preview?: string | null; concepts?: Concept[] } | null };
+  report: { images: number; objects: number; failures: unknown[]; kind?: string; sampled_frames?: number; caption_failed?: number; near_duplicates_removed?: number; preview?: string | null; concepts?: Concept[]; classes_without_annotations?: string[]; images_without_detections?: string[] } | null };
 
 const MAX_BYTES = 2 * 1024 ** 3;
 
@@ -152,9 +152,15 @@ async function fetchLink(link: string) {
 async function collect(input: string) {
   if (/^https?:\/\//i.test(input)) return fetchLink(input);
   const info = await stat(input).catch(() => { throw new CliError(`No such file or directory: ${input}`, 2, "bad_input"); });
-  const paths = info.isDirectory()
-    ? (await readdir(input, { withFileTypes: true })).filter((e) => e.isFile() && !e.name.startsWith(".") && MEDIA.test(e.name)).map((e) => join(input, e.name)).sort()
-    : [input];
+  let paths = [input];
+  if (info.isDirectory()) {
+    const entries = await readdir(input, { withFileTypes: true });
+    const ignored = entries.filter((e) => e.isDirectory() || (e.isFile() && !e.name.startsWith(".") && !MEDIA.test(e.name)));
+    if (ignored.length)
+      progress("ignored_inputs", { ignored: ignored.map((e) => e.name) },
+        `warning: ignoring ${ignored.length} unsupported item(s) in ${input}: ${ignored.map((e) => e.name).join(", ")} (subdirectories are not read)`);
+    paths = entries.filter((e) => e.isFile() && !e.name.startsWith(".") && MEDIA.test(e.name)).map((e) => join(input, e.name)).sort();
+  }
   if (!paths.length || !paths.every((p) => MEDIA.test(p))) throw new CliError("No supported images or videos (subdirectories are not read).", 2, "bad_input");
   return Promise.all(paths.map(async (path) => ({ path, name: basename(path), size: (await stat(path)).size, mtime: (await stat(path)).mtimeMs, source: resolve(path) })));
 }
@@ -265,7 +271,7 @@ async function follow(jobId: string, minutes = 90) {
     if (job.state === "completed") return job;
     if (job.state === "failed" || job.state === "cancelled") throw new CliError(job.error ?? `Job ${job.state}.`, 1, `job_${job.state}`, jobId);
   }
-  throw new CliError(`Still running. Check later: spyglass status ${jobId}`, 5, "still_running", jobId);
+  throw new CliError(`Still running remotely; local wait timed out, the job was not cancelled. Resume: spyglass status ${jobId}, then spyglass download ${jobId}`, 5, "still_running", jobId);
 }
 
 program.name("spyglass").description(DESCRIPTION)
@@ -456,6 +462,10 @@ async function datasetSummary(done: Job, output: string, o: Options, started: nu
     `Format: ${o.format}  Objects: ${done.report!.objects}  Time: ${duration}`,
     `Cost: ${dollars(done.used_micro)}${balance ? `  Balance: ${dollars(balance.balance_micro)}` : ""}`,
     ...(summary.preview ? [`Preview: ${summary.preview}`] : []),
+    ...((done.report!.classes_without_annotations?.length)
+      ? [`Warning: no annotations for: ${done.report!.classes_without_annotations.join(", ")}`] : []),
+    ...((done.report!.images_without_detections?.length)
+      ? [`Warning: ${done.report!.images_without_detections.length} image(s) without detections (kept as negatives).`] : []),
     `Report: ${output}/report.json`,
     "Annotations are model-generated, not human reviewed.",
   ].join("\n");
@@ -518,7 +528,10 @@ ${partial} inputs failed; see report.json.` : ""));
       const done = await follow(discoverJob.id);
       discovered = (done.report?.concepts ?? [])
         .filter((c) => c.verified !== false)
-        .sort((a, b) => b.frames_seen - a.frames_seen)
+        .sort((a, b) => b.frames_seen - a.frames_seen
+        || Number(b.verified === true) - Number(a.verified === true)
+        || Object.values(b.categories).reduce((x, y) => x + y, 0) - Object.values(a.categories).reduce((x, y) => x + y, 0)
+        || a.name.localeCompare(b.name))
         .slice(0, 10);
       if (!discovered.length)
         throw new CliError(`Discovery found no ${jsonMode() ? "concepts" : "objects"} to annotate. The ${dollars(done.used_micro)} discovery fee stands; no annotation was charged.`, 1, "no_concepts", done.id);
