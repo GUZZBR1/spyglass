@@ -19,6 +19,12 @@ const nextConfig: NextConfig = {
         // A page path is lowercase words and slashes, so a page that already ends in .md is never rewritten again.
         { source: DOC_PAGE, has: markdown, destination: "/docs/:path.md" },
       ],
+      // A path that matches no file and no route, asked for as Markdown, gets
+      // a Markdown 404 instead of the HTML one. Fallback rewrites run after
+      // public files and dynamic routes, so nothing that exists is hijacked.
+      // Unknown /docs/<slug> never reaches here (the dynamic docs route
+      // matches first); src/proxy.ts answers those.
+      fallback: [{ source: "/:path*", has: markdown, destination: "/not-found.md" }],
     };
   },
   async headers() {
@@ -45,7 +51,6 @@ const nextConfig: NextConfig = {
       ["http-api", "api-reference"],
       ["limits", "limits-and-errors"],
       ["output", "dataset-generation"],
-      ["privacy", "concepts"],
     ];
     return moved.flatMap(([from, to]) => [
       { source: `/docs/${from}`, destination: `/docs/${to}`, permanent: true },

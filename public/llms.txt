@@ -53,6 +53,7 @@ Every page is also available as Markdown: add `.md` to its URL. All the docs in 
 - [Documentation for AI agents](https://spyglass-roan.vercel.app/docs/agents.md): how agents read these docs
 - [FAQ](https://spyglass-roan.vercel.app/docs/faq.md): short answers to common questions
 - [Troubleshooting](https://spyglass-roan.vercel.app/docs/troubleshooting.md): messages, exit codes and fixes
+- [Privacy](https://spyglass-roan.vercel.app/docs/privacy.md): what you send, where it is processed and how long it is kept
 - [Agent skill](https://spyglass-roan.vercel.app/skill.md): how an agent should set up and use spyglass
 - [Home page as markdown](https://spyglass-roan.vercel.app/index.md): what spyglass is and how to get access
 
