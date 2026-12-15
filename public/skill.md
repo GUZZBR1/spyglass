@@ -6,7 +6,7 @@ description: Turn images or videos into annotated computer vision datasets (boxe
 # spyglass
 
 Install the official CLI package (Node.js 20+): `npm install -g @spyglass-ai/cli`.
-Docs: https://spyglass-roan.vercel.app/docs.md · Auth: https://spyglass-roan.vercel.app/auth.md
+Docs: https://spyglass-roan.vercel.app/docs.md · Auth: https://spyglass-roan.vercel.app/docs/authentication.md
 API base: https://api.spyglass-ai.workers.dev
 
 You are running inside the user's project. That project already says what the dataset should be.

@@ -47,7 +47,7 @@ test("the two skill copies are byte-identical and factually synced", () => {
   // Official package, API base and auth reference are named unambiguously.
   assert.match(skill, /official CLI package[^`]*`npm install -g @spyglass-ai\/cli`/);
   assert.ok(skill.includes("https://api.spyglass-ai.workers.dev"));
-  assert.ok(skill.includes("https://spyglass-roan.vercel.app/auth.md"));
+  assert.ok(skill.includes("https://spyglass-roan.vercel.app/docs/authentication.md"));
   // Empty standalone discovery is free; cancelling always charges $0.
   assert.match(skill, /flat \$0\.25 when it finds objects, \$0 when it finds\s+nothing/);
   assert.match(skill, /spyglass cancel <job>` \(cancelling charges \$0 in any state\)/);
