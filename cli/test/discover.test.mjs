@@ -174,6 +174,26 @@ test("estimate sends filenames, sizes, class names and settings, but neither med
   assert.equal(jobs.size, beforeJobs);
 });
 
+test("estimate --prompt sends {class, prompt} only for the prompted class", async () => {
+  const before = estimateRequests.length;
+  const result = await run(["estimate", input, "--objects", "pcb,cable",
+    "--prompt", "pcb=green board with electronic components and copper traces"]);
+  assert.equal(result.code, 0, result.stdout + result.stderr);
+  assert.deepEqual(estimateRequests[before].objects,
+    [{ class: "pcb", prompt: "green board with electronic components and copper traces" }, "cable"]);
+  for (const args of [
+    ["estimate", input, "--objects", "pcb", "--prompt", "cable=wire"],
+    ["estimate", input, "--objects", "pcb", "--prompt", "pcb=board", "--prompt", "pcb=other board"],
+    ["estimate", input, "--objects", "pcb", "--prompt", "pcb="],
+    ["estimate", input, "--objects", "pcb", "--prompt", `pcb=${"x".repeat(201)}`],
+    ["estimate", input, "--objects", "auto", "--prompt", "pcb=board"],
+  ]) {
+    const bad = await run(args);
+    assert.notEqual(bad.code, 0, args.join(" "));
+  }
+  assert.equal(estimateRequests.length, before + 1, "invalid prompts never reach the API");
+});
+
 test("discover prints concepts with categories and verified state", async () => {
   const result = await run(["discover", input, "--frames", "5", "--max-cost", "0.25"]);
   assert.equal(result.code, 0, result.stderr);

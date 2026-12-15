@@ -97,11 +97,24 @@ def validate_job(job, kind):
     objects = config.get("objects")
     if not isinstance(objects, list) or not 1 <= len(objects) <= MAX_CONCEPTS:
         raise PayloadError(f"config.objects must list 1 to {MAX_CONCEPTS} concepts")
+    classes = []
     for concept in objects:
-        if (not isinstance(concept, str) or not concept.strip()
-                or len(concept) > 100 or CONTROL.search(concept)):
+        # A plain name, or {class, prompt}: the class is exported, the
+        # single prompt is what the model is asked to find.
+        if isinstance(concept, dict):
+            if set(concept) - {"class", "prompt"}:
+                raise PayloadError(f"unsupported concept: {concept!r}")
+            name, prompt = concept.get("class"), concept.get("prompt")
+            if prompt is not None and (not isinstance(prompt, str) or not prompt.strip()
+                                       or len(prompt.strip()) > 200 or CONTROL.search(prompt)):
+                raise PayloadError(f"unsupported prompt: {prompt!r}")
+        else:
+            name = concept
+        if (not isinstance(name, str) or not name.strip()
+                or len(name.strip()) > 100 or CONTROL.search(name)):
             raise PayloadError(f"unsupported concept: {concept!r}")
-    if len({concept.strip() for concept in objects}) != len(objects):
+        classes.append(name.strip())
+    if len(set(classes)) != len(classes):
         raise PayloadError("concepts must be distinct")
 
     if config.get("format", "coco") not in FORMATS:

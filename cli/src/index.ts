@@ -183,7 +183,7 @@ type Job = { progress?: JobSnapshot["progress"]; id: string; state: string; rese
   // the CLI passes it through untouched.
   evidence?: Record<string, unknown>;
   reserved_usd: number; used_usd: number | null; error: string | null;
-  config?: { objects?: string[]; frames?: number } & Record<string, unknown>;
+  config?: { objects?: (string | { class: string; prompt: string })[]; frames?: number } & Record<string, unknown>;
   report: { images: number; objects: number; failures: unknown[]; kind?: string; sampled_frames?: number; caption_failed?: number; near_duplicates_removed?: number; preview?: string | null; concepts?: Concept[]; classes_without_annotations?: string[]; images_without_detections?: string[];
     sampling?: Sampling;
     split?: { status: string; evaluation_ready: boolean; recommended_strategy?: string; group_key?: string; source_count?: number; sources?: { source_index: number; source: string; images: number }[] };
@@ -280,12 +280,46 @@ async function collect(input: string) {
  * than the ASCII space (e.g. U+200B, U+202F). Mirror that here and in the API
  * so an unrepresentable class fails before estimate/upload, not in the GPU job. */
 const NON_PRINTABLE = /(?:\p{C}|[^\P{Z} ])/u;
-function checkObjects(objects: string) {
-  if (objects.trim() === "auto") return;
+function checkObjects(objects: string, prompts: string[] = []) {
+  if (objects.trim() === "auto") {
+    if (prompts.length)
+      throw new CliError("--prompt names a class from --objects, so it cannot combine with --objects auto.", 2, "bad_input");
+    return;
+  }
   const names = objects.split(",").map((n) => n.trim()).filter(Boolean);
   if (!names.length || names.length > 10 || new Set(names).size !== names.length
     || names.some((n) => n.length > 100 || NON_PRINTABLE.test(n)))
     throw new CliError("Give 1 to 10 distinct printable concepts of at most 100 characters (invisible Unicode such as U+200B or U+202F is not printable).", 2, "bad_input");
+  parsePrompts(names, prompts);
+}
+
+/** --prompt "pcb=green board with electronic components": one optional
+ *  detection prompt per named class. The class stays the dataset label;
+ *  only what the model is asked to find changes. No prompt is ever
+ *  invented or rewritten here — choosing one is the agent's call. */
+function parsePrompts(names: string[], prompts: string[]): Map<string, string> {
+  const chosen = new Map<string, string>();
+  for (const entry of prompts) {
+    const at = entry.indexOf("=");
+    const name = at > 0 ? entry.slice(0, at).trim() : "";
+    const prompt = at > 0 ? entry.slice(at + 1).trim() : "";
+    if (!names.includes(name) || !prompt || prompt.length > 200 || NON_PRINTABLE.test(prompt) || chosen.has(name))
+      throw new CliError('--prompt must be "<class>=<detection prompt>" for a class named in --objects, once per class, prompt at most 200 printable characters.', 2, "bad_input");
+    chosen.set(name, prompt);
+  }
+  return chosen;
+}
+
+/** Wire shape: plain names stay plain strings (identical requests and
+ *  idempotency keys for existing use); only a class with a chosen prompt
+ *  travels as {class, prompt}. */
+function objectSpecs(o: Options) {
+  const names = o.objects.split(",").map((n) => n.trim()).filter(Boolean);
+  const chosen = parsePrompts(names, o.prompt ?? []);
+  return names.map((name) => {
+    const prompt = chosen.get(name);
+    return prompt && prompt !== name ? { class: name, prompt } : name;
+  });
 }
 
 type ApprovedFile = { name: string; size: number; mtime: number };
@@ -395,10 +429,10 @@ const dollarsFloor = (micro: number) => centsText(centsBelow(micro), micro);
 const balanceFor = (balance: number, cost: number) => (balance < cost ? dollarsFloor : dollars)(balance);
 /** The user's own --max-cost: exact (2 to 6 decimals), so it is never inflated. */
 const authorized = (micro: number) => `$${(micro / 1_000_000).toFixed(6).replace(/(\.\d{2,}?)0+$/, "$1")}`;
-type Options = { expectFiles?: string; objects: string; format: string; frames: number; dedup?: number; interval?: number; maxCost?: number; output: string; wait: boolean; discoverFrames: number; discoveryId?: string };
+type Options = { expectFiles?: string; objects: string; prompt?: string[]; format: string; frames: number; dedup?: number; interval?: number; maxCost?: number; output: string; wait: boolean; discoverFrames: number; discoveryId?: string };
 const fileSpecs = (files: Awaited<ReturnType<typeof collect>>) => files.map(({ name, size }) => ({ name, size }));
 const settings = (files: Awaited<ReturnType<typeof collect>>, o: Options) => ({
-  files: fileSpecs(files), objects: o.objects.split(",").map((s) => s.trim()).filter(Boolean),
+  files: fileSpecs(files), objects: objectSpecs(o),
   format: o.format, frames: o.frames, dedup: o.dedup ?? null, interval: o.interval ?? null,
 });
 const discoverSettings = (files: Awaited<ReturnType<typeof collect>>, frames: number, included = false) =>
@@ -410,7 +444,7 @@ const discoverSettings = (files: Awaited<ReturnType<typeof collect>>, frames: nu
  *  media is uploaded exactly once, for discovery. */
 const discoverySettings = (o: Options) => ({
   discovery_id: o.discoveryId,
-  objects: o.objects.split(",").map((s) => s.trim()).filter(Boolean),
+  objects: objectSpecs(o),
   format: o.format, frames: o.frames, dedup: o.dedup ?? null, interval: o.interval ?? null,
 });
 function checkDiscoveryInput(input: string | undefined, o: Options) {
@@ -669,6 +703,7 @@ const annotation = (command: Command) => command
   // enforce that pairing.
   .argument("[input]", INPUT)
   .requiredOption("--objects <list>", 'objects to find, comma separated (at most 10), or "auto" to discover them')
+  .option("--prompt <class=prompt>", 'detection prompt for one named class, e.g. --prompt "pcb=green board with electronic components"; the class stays the dataset label, repeat per class', (value: string, previous: string[]) => [...previous, value], [] as string[])
   .option("--discovery-id <job>", "reuse a completed discovery job (from spyglass discover) instead of an input; no upload, --objects names the classes")
   .addOption(new Option("--format <format>", "coco: one JSON file with boxes and masks; yolo: a text file of boxes per image; yolo-seg: a text file of mask outlines per image").default("coco", "coco"))
   .addOption(new Option("--frames <n>", "most frames to produce from videos; you pay per processed frame ($0.10/min at 1 FPS)").argParser(integer).default(100, "100, max: 2,000"))
@@ -765,7 +800,7 @@ async function resumableJob(key: string): Promise<Job | null> {
 }
 
 annotation(program.command("estimate")).action(async (input, o: Options) => {
-  checkObjects(o.objects);
+  checkObjects(o.objects, o.prompt);
   checkDiscoveryInput(input, o);
   if (o.discoveryId) {
     const data = await estimate(discoverySettings(o));
@@ -962,7 +997,7 @@ annotation(program.command("annotate"))
   .action(async (input, o: Options) => {
     const started = Date.now();
     requireCapWhenNonInteractive(o.maxCost); // before any download
-    checkObjects(o.objects);
+    checkObjects(o.objects, o.prompt);
     checkDiscoveryInput(input, o);
     await checkOutput(o.output);
     if (o.discoveryId) {

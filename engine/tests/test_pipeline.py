@@ -69,6 +69,37 @@ def test_coco_is_readable_and_keeps_coordinates(images, tmp_path):
     assert loaded.classes == ["hand", "screwdriver"]
 
 
+def test_class_prompt_separation_keeps_class_and_records_prompt(images, tmp_path):
+    seen = []
+    def predict(image, concepts):
+        seen.append(list(concepts))
+        return fake(image, concepts)
+    predict.info = {"model": "SAM 3", "score_threshold": 0.5}
+    out = tmp_path / "out"
+    report = annotate([images], [{"class": "pcb", "prompt": "green board with electronic components"}, "cable"],
+                      out, predict, "coco")
+    assert seen and all(c == ["green board with electronic components", "cable"] for c in seen), "model gets prompts"
+    coco = json.loads((out / "annotations.json").read_text())
+    assert [c["name"] for c in coco["categories"]] == ["pcb", "cable"], "dataset keeps class names"
+    assert report["objects_per_class"] == {"pcb": 2, "cable": 0}
+    manifest = json.loads((out / "manifest.json").read_text())
+    for block in (manifest["detection"], report["detection"]):
+        assert block["classes"] == [
+            {"class": "pcb", "prompt": "green board with electronic components", "prompt_source": "explicit"},
+            {"class": "cable", "prompt": "cable", "prompt_source": "class_name"}]
+        assert block["score_threshold"] == 0.5
+        assert block["consolidation"] == "single_prompt_per_class"
+        assert block["model"]["model"] == "SAM 3"
+
+
+def test_plain_names_deliver_no_detection_block(images, tmp_path):
+    # Default path unchanged: no new manifest/report fields without a prompt.
+    out = tmp_path / "out"
+    report = annotate([images], ["hand"], out, fake, "coco")
+    manifest = json.loads((out / "manifest.json").read_text())
+    assert "detection" not in manifest and "detection" not in report
+
+
 @pytest.mark.parametrize("fmt", ["yolo", "yolo-seg"])
 def test_yolo_is_readable_by_an_independent_reader(images, tmp_path, fmt):
     out = tmp_path / "out"

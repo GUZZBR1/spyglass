@@ -50,7 +50,11 @@ const DISCOVER_QUEUE_LIMIT = 30 * 60;
 const ANNOTATE_QUEUE_LIMIT = 75 * 60;
 
 type FileSpec = { name: string; size: number };
-type Config = { kind: "annotate" | "discover"; objects: string[]; format: string; frames: number; dedup: number | null; interval: number | null; included?: boolean; images?: number; included_discovery_job?: string; discovery_refund_micro?: number; asset_job?: string };
+/** One class to label: a plain name, or a class with the single detection
+ *  prompt the calling agent chose for it. The class is what the dataset
+ *  carries; the prompt is only what the model is asked to find. */
+type ObjectSpec = string | { class: string; prompt: string };
+type Config = { kind: "annotate" | "discover"; objects: ObjectSpec[]; format: string; frames: number; dedup: number | null; interval: number | null; included?: boolean; images?: number; included_discovery_job?: string; discovery_refund_micro?: number; asset_job?: string };
 type Job = { id: string; user_id: string; state: string; config: string; files: string; reserved: number; used: number | null; unit: string; error: string | null; report: string | null; progress: string | null; callback_hash: string | null; created_at: number; updated_at: number; purged_at: number | null; queued_at_ms: number | null; processing_at_ms: number | null; finished_at_ms: number | null };
 
 /** Optional structured recovery detail on an error. Additive only: the
@@ -196,13 +200,46 @@ async function user(request: Request, env: Env) {
 const balance = async (env: Env, userId: string) =>
   (await env.DB.prepare("SELECT COALESCE(SUM(amount), 0) AS b FROM ledger WHERE user_id = ? AND unit = 'micro_usd'").bind(userId).first<{ b: number }>())!.b;
 
+const NON_PRINTABLE = /(?:\p{C}|[^\P{Z} ])/u;
+/** Classes, optionally with one agent-chosen detection prompt each.
+ *  A plain string stays a plain string, so existing clients, configs and
+ *  idempotency keys are byte-identical. An object without a prompt (or
+ *  with the class name as its prompt) normalizes to the plain string:
+ *  the prompt only exists when it differs from the class. Pricing never
+ *  reads this: one prompt is still one inference per class. */
+function normalizeObjects(input: unknown): ObjectSpec[] {
+  const bad = () => new Fail(400, "bad_objects",
+    `Give 1 to ${LIMITS.concepts} distinct concepts, each a name or {class, prompt} with a prompt of at most 200 characters.`);
+  if (!Array.isArray(input) || !input.length || input.length > LIMITS.concepts) throw bad();
+  const objects: ObjectSpec[] = [];
+  for (const entry of input) {
+    if (typeof entry === "string") {
+      const name = entry.trim();
+      if (!name || name.length > 100 || NON_PRINTABLE.test(name)) throw bad();
+      objects.push(name);
+      continue;
+    }
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) throw bad();
+    const keys = Object.keys(entry);
+    if (keys.some((k) => k !== "class" && k !== "prompt")) throw bad();
+    const { class: name, prompt } = entry as { class?: unknown; prompt?: unknown };
+    if (typeof name !== "string" || !name.trim() || name.trim().length > 100 || NON_PRINTABLE.test(name.trim())) throw bad();
+    if (prompt === undefined) { objects.push(name.trim()); continue; }
+    if (typeof prompt !== "string" || !prompt.trim() || prompt.trim().length > 200 || NON_PRINTABLE.test(prompt.trim())) throw bad();
+    objects.push(prompt.trim() === name.trim() ? name.trim() : { class: name.trim(), prompt: prompt.trim() });
+  }
+  const classes = objects.map((o) => (typeof o === "string" ? o : o.class));
+  if (new Set(classes).size !== classes.length) throw bad();
+  return objects;
+}
+
 /**
  * Checks the request and prices the most it can produce, which is what gets
  * reserved. `units` stays the produced-frame/image count the throughput caps
  * read; `costMicro` is the money. Charging is per produced frame/image
  * (see pricing.ts), displayed to customers as US$0.10/min at 1 FPS.
  */
-function plan(input: { kind?: string; files?: FileSpec[]; objects?: string[]; format?: string; frames?: number; dedup?: number | null; interval?: number | null; included?: boolean; included_discovery_job?: string; discovery_id?: string }) {
+function plan(input: { kind?: string; files?: FileSpec[]; objects?: unknown[]; format?: string; frames?: number; dedup?: number | null; interval?: number | null; included?: boolean; included_discovery_job?: string; discovery_id?: string }) {
   const files = input.files ?? [];
   if (!Array.isArray(files) || !files.length || files.length > LIMITS.files) throw new Fail(400, "bad_files", `Send 1 to ${LIMITS.files} files.`);
   for (const f of files) {
@@ -232,9 +269,7 @@ function plan(input: { kind?: string; files?: FileSpec[]; objects?: string[]; fo
     return { files, config, units: frames, costMicro,
       breakdown: { video_frames: 0, images: 0, sampled_frames: frames, discovery_micro: costMicro } };
   }
-  const objects = (Array.isArray(input.objects) ? input.objects : []).map((o) => String(o).trim()).filter(Boolean);
-  if (!objects.length || objects.length > LIMITS.concepts || new Set(objects).size !== objects.length || objects.some((o) => o.length > 100 || /(?:\p{C}|[^\P{Z} ])/u.test(o)))
-    throw new Fail(400, "bad_objects", `Give 1 to ${LIMITS.concepts} distinct concepts.`);
+  const objects = normalizeObjects(input.objects);
   const format = input.format ?? "coco";
   if (!FORMATS.includes(format)) throw new Fail(400, "bad_format", `Format must be one of ${FORMATS.join(", ")}.`);
   const frames = input.frames ?? 100;

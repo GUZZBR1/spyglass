@@ -49,6 +49,7 @@ spyglass <command> [options]
 | Option | Default | Meaning |
 |---|---|---|
 | `--objects <list>` | Required | Comma-separated object names, 1 to 10 distinct names, or `auto` to discover them. |
+| `--prompt <class=prompt>` | None | Detection prompt for one named class, e.g. `--prompt "pcb=green board with electronic components"`; repeat per class. The class stays the dataset label; only what the model is asked to find changes. Same price. Not with `--objects auto`. |
 | `--format <format>` | `coco` | `coco`, `yolo` or `yolo-seg`. |
 | `--frames <n>` | `100` | The most images for a job that contains video, still images included. Maximum 2,000. |
 | `--interval <seconds>` | None | Time between video frames. |
