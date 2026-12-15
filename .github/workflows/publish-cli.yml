@@ -1,27 +1,79 @@
 name: Publish CLI
 on:
-  push:
-    tags: ["cli-v*"]
-permissions:
-  contents: read
-  id-token: write
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+concurrency:
+  group: npm-cli-production
+  # Keep a later successful main run even if completion events arrive out of order.
+  queue: max
+
 jobs:
-  publish:
+  prepare:
+    if: >-
+      github.repository == 'santleme/spyglass' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_sha == github.sha
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: cli
+    permissions:
+      contents: read
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
-          registry-url: https://registry.npmjs.org
-      - name: Tag must match package version
+          node-version: 24
+      - name: Plan, test, pack and install the candidate
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          version=$(node -p "require('./package.json').version")
-          test "cli-v$version" = "$GITHUB_REF_NAME"
-      - run: npm install --global npm@11
-      - run: npm ci
-      - run: npm test
-      - run: npm publish --provenance --access public
+          test "$GITHUB_REF" = refs/heads/main
+          node scripts/cli-release.mjs prepare "$RUNNER_TEMP/cli-release"
+      - uses: actions/upload-artifact@v4
+        if: steps.plan.outputs.mode != 'skip'
+        with:
+          name: cli-release
+          path: ${{ runner.temp }}/cli-release
+          if-no-files-found: error
+
+  publish:
+    needs: prepare
+    if: needs.prepare.outputs.mode == 'publish' || needs.prepare.outputs.mode == 'recover'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: npm-production
+    permissions:
+      contents: write
+      deployments: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: cli-release
+          path: ${{ runner.temp }}/cli-release
+      - name: Publish with npm OIDC, verify registry install and create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          node scripts/cli-release.mjs publish "$RUNNER_TEMP/cli-release"

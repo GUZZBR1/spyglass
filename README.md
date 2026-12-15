@@ -33,10 +33,9 @@ What agents read is in `public/`: `llms.txt`, `skill.md` (same as `cli/SKILL.md`
 `robots.txt` and `sitemap.xml`.
 
 `api/`, `engine/`, `cli/` and `benchmarks/` each have their own README. The CLI is published to npm as `@spyglass-ai/cli`
-(`npm install -g @spyglass-ai/cli`). To release: bump the version in `cli/package.json`
-(the CLI reads it at startup, and a CLI test asserts `--version` matches), merge, then tag
-`cli-v<version>` and push the tag; the publish workflow tests and publishes
-with provenance via trusted publishing.
+(`npm install -g @spyglass-ai/cli`). Package changes release automatically after a
+successful CI run on `main`. See the [release guide](.github/RELEASING.md) for
+Conventional Commits, one-time Trusted Publishing setup and recovery.
 
 Licensing is per component — the CLI is Apache-2.0, the engine and API are
 proprietary. See `LICENSING.md`.
