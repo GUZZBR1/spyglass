@@ -644,6 +644,7 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
       ? `AND (SELECT COUNT(*) FROM jobs j WHERE j.user_id = ?1 AND j.created_at > ?12
            AND json_extract(j.config, '$.kind') = 'discover'
            AND (json_extract(j.config, '$.included') = 1
+                OR j.state IN ('uploading', 'queued', 'processing')
                 OR COALESCE(json_array_length(json_extract(j.report, '$.concepts')), 1) = 0)) < ?13`
       : "";
     const reserve = env.DB.prepare(
