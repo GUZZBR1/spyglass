@@ -18,7 +18,7 @@ All amounts are in US dollars (USD). The API accounts in microdollars
 | Video annotation | $0.10 per minute at 1 FPS ($6.00 per hour) | per produced frame, `ceil(frames * 5000 / 3)` | 100,000 per minute at 1 FPS |
 | Image annotation | $2.00 per 1,000 images ($0.002 each) | per produced image | 2,000 per image |
 | Object discovery with `annotate --objects auto` | Included, via a $0.25 hold that is refunded (one exception below) | up to 20 sampled frames, within a per-account daily cap on included discovery | 250,000 hold; 0 net when refunded |
-| Standalone `spyglass discover` | $0.25 flat per execution when it finds objects; $0 when it finds nothing | per execution, any number of sampled frames up to 20 | 250,000, or 0 when empty |
+| `spyglass discover` | Included by default via a $0.25 upfront fee refunded when an annotate from its `discovery_id` settles; `--standalone` or abandoning it pays $0.25 flat when it finds objects; $0 when it finds nothing | per execution, any number of sampled frames up to 20 | 250,000 upfront; 0 net when refunded or empty |
 | Failed, cancelled or timed-out job | $0 for the job itself | per job | 0 (discovery-hold exception below) |
 
 Video density scales linearly: 2 FPS is $0.20 per minute, 0.5 FPS is $0.05
@@ -60,7 +60,17 @@ after queueing (queued or processing).
    hold is refunded as described above, making the net maximum the
    annotation alone — except cancelling while still uploading, which keeps
    the $0.25 hold.
-4. **Actual (settled) cost** — what you finally pay: only the frames/images
+4. **Final cost vs upfront vs temporarily required balance vs conditional
+   refund** — in the discover-then-annotate flow these differ: annotation
+   priced at $0.10 after included discovery takes $0.25 upfront for
+   discovery plus $0.10 reserved for annotation, so $0.35 of balance is
+   temporarily required; the $0.25 is refunded when the linked annotate
+   settles (not if cancelled while uploading or discovery is abandoned),
+   making the final cost $0.10. Estimate responses carry all four as
+   `budget` fields. `--max-cost` caps the upfront amount one command may
+   take, so authorisation must cover the temporarily required total, not
+   only the final cost.
+5. **Actual (settled) cost** — what you finally pay: only the frames/images
    actually produced, at the unit prices above. The unused part of the
    reservation is released. A job that fails, is cancelled or times out
    settles at $0 for itself, subject to the discovery-hold exception above.

@@ -37,7 +37,24 @@ footage and names what is there:
   alone; one `--max-cost` authorizes the whole run. The one exception:
   cancelling the annotation while it is still uploading does not refund the
   hold — discovery was already delivered — so that run costs $0.25.
-- Standalone `spyglass discover` is a flat $0.25 when it finds objects, and $0 when it finds nothing.
+- `spyglass discover` is included by default on the same terms: $0.25 upfront, refunded
+  when an annotate from its `discovery_id` settles, media reused with no second upload.
+  `--standalone` (or abandoning the discovery) pays the flat $0.25 when it finds objects;
+  $0 when it finds nothing.
+
+Four numbers, kept separate everywhere (estimate `budget` fields): the **final cost**, the
+**upfront amount** taken from balance, the **balance temporarily required**, and the
+**conditional refund**. Example: annotation priced at $0.10 after included discovery —
+discovery takes $0.25 upfront, annotation reserves $0.10 before the refund lands, so $0.35
+of balance is temporarily required, then $0.25 is refunded when the linked annotate settles
+(completes, fails, or is cancelled after starting; not if cancelled while uploading, and
+not if discovery is abandoned) and the final cost is $0.10. `--max-cost` caps the upfront
+amount one command may take: `discover --max-cost 0.25` authorises that upfront fee, and
+`annotate --discovery-id ... --max-cost <cap>` caps the annotate leg with the refund on
+top. Before starting the flow, estimate it whole (`estimate <input> --objects auto` prices
+both legs even if you then choose classes yourself) and do not start if the temporarily
+required total exceeds what the user authorised having taken from balance, even when the
+final cost is lower.
 - `spyglass estimate --objects auto` prints the maximum before you spend
   anything.
 
