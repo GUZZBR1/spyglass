@@ -287,17 +287,17 @@ class SpanExtractor:
         from .concepts import Span
 
         found: list[Span] = []
-        for phrase in phrases:
+        for index, phrase in enumerate(phrases):
             result = self.model.extract_entities(phrase, SPAN_LABELS)
             entities = result.get("entities", result) \
                 if isinstance(result, dict) else result
             if isinstance(entities, dict):
                 for category, group in entities.items():
                     found += [Span(e["text"] if isinstance(e, dict) else str(e),
-                                   category) for e in group]
+                                   category, index) for e in group]
             else:
-                found += [Span(e["text"] if isinstance(e, dict) else str(e))
-                          for e in entities]
+                found += [Span(e["text"] if isinstance(e, dict) else str(e),
+                               None, index) for e in entities]
         return found
 
 
@@ -331,7 +331,7 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES, on
     from PIL import Image, ImageOps
 
     from . import frames
-    from .concepts import aggregate_span_discoveries
+    from .concepts import aggregate_span_discoveries_with_evidence
 
     max_frames = max(1, min(MAX_SAMPLED_FRAMES, int(max_frames)))
     output = Path(output)
@@ -357,6 +357,13 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES, on
         # Store at most one small batch of caption inputs, and keep report
         # positions aligned even if decoding or captioning fails.
         per_frame_spans = [[] for _ in selected]
+        # Original caption phrases per frame, for the evidence block.
+        # None = no caption (decode/caption failure); a list (possibly
+        # empty) = the captioner answered. Extract failure keeps the
+        # phrases and is tracked apart, so "no spans extracted" is never
+        # confused with "extraction never ran".
+        per_frame_phrases: list[list[str] | None] = [None] * len(selected)
+        extract_failed: set[int] = set()
         frame_names = [None for _ in selected]
         pending = []
         resolved = 0
@@ -375,9 +382,13 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES, on
                 try:
                     if result.get("phrases") is None:
                         raise RuntimeError(result.get("error", "caption failed"))
+                    per_frame_phrases[index] = list(result["phrases"])
                     extract_started = time.monotonic()
                     try:
                         per_frame_spans[index] = extract(result["phrases"])
+                    except Exception:
+                        extract_failed.add(index)
+                        raise
                     finally:
                         extract_per_frame[index] = time.monotonic() - extract_started
                 except Exception as error:
@@ -490,8 +501,9 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES, on
         raise frames.InputError(f"captioning failed on every frame: {failures}")
     notify("exporting", total, total, frames_failed)
     aggregate_started = time.monotonic()
+    aggregated, span_records = aggregate_span_discoveries_with_evidence(per_frame_spans)
     concepts = []
-    for concept in aggregate_span_discoveries(per_frame_spans):
+    for concept in aggregated:
         concepts.append({
             "name": concept.name,
             "categories": concept.categories,
@@ -500,6 +512,8 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES, on
             "aliases": concept.aliases,
             "frame_indices": concept.frame_indices,
         })
+    evidence = _evidence(per_frame_phrases, span_records, extract_failed,
+                         [concept["name"] for concept in concepts])
     (output / "concepts.json").write_text(
         json.dumps({"concepts": concepts}, indent=2, ensure_ascii=False))
     finished = time.monotonic()
@@ -521,6 +535,67 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES, on
         "caption_failed": caption_failed,
         "images": sampled,
         "concepts": concepts,
+        # Internal evidence (phase 0 of the evidence contract): preserved
+        # in the stored report, stripped from every public surface by the
+        # API, and purged with the report. Concepts/candidates/suggested
+        # are computed exactly as before; this block only records what
+        # they were computed from, including what did not survive.
+        "evidence": evidence,
         "frames": frame_names,
         "failures": failures,
     }
+
+
+def _evidence(per_frame_phrases, span_records, extract_failed, concept_names):
+    """Evidence block v1: original phrases, every span with its fate.
+
+    ``phrases`` is None when the frame never captioned; ``spans`` records
+    carry text/category/phrase_index/normalized/concept/dropped_reason
+    (see concepts.aggregate_span_discoveries_with_evidence).
+    ``phrases_without_spans`` lists phrase indices the extractor produced
+    nothing for, or is None when that is unknowable (no caption, extract
+    failed, or the extractor did not attribute spans to phrases) — never
+    a guessed empty list. ``verifier_rejections`` starts empty; the API
+    appends Clef-2 rejections with scores before storing the report.
+    No caps in phase 0: the block is internal and bounded by the sampled
+    frames (<=20) and the caption token cap; compact/detailed exposure
+    caps are a phase-1 decision, declared there, not silent here.
+    """
+    from .concepts import evidence_relations
+
+    frames = []
+    phrases_total = spans_total = dropped_total = without_total = 0
+    for index, phrases in enumerate(per_frame_phrases):
+        spans = span_records[index] if index < len(span_records) else []
+        if phrases is None or index in extract_failed or any(
+                not isinstance(span["phrase_index"], int)
+                or not 0 <= span["phrase_index"] < len(phrases)
+                for span in spans):
+            without = None
+        else:
+            covered = {span["phrase_index"] for span in spans}
+            without = [i for i in range(len(phrases)) if i not in covered]
+            without_total += len(without)
+        phrases_total += len(phrases) if phrases else 0
+        spans_total += len(spans)
+        dropped_total += sum(1 for span in spans if span["dropped_reason"])
+        frames.append({
+            "frame": index,
+            "phrases": phrases,
+            "spans": spans,
+            "phrases_without_spans": without,
+        })
+    return {
+        "version": 1,
+        "frames": frames,
+        "relations": evidence_relations(concept_names),
+        "verifier_rejections": [],
+        "counts": {
+            "frames": len(frames),
+            "phrases": phrases_total,
+            "spans": spans_total,
+            "dropped_spans": dropped_total,
+            "phrases_without_spans": without_total,
+        },
+    }
+
