@@ -161,6 +161,40 @@ def _prefetch(selected, depth, with_model_input, byte_budget=None):
             work.put(done)
 
 
+def _wrap_legend_text(draw, text, max_width):
+    """Wrap a legend name to lines that fit max_width, measured, not guessed.
+
+    Concept names run to 100 characters; in four fixed columns an unwrapped
+    long name invaded the neighbouring entry or left the sheet entirely.
+    Words wrap whole; a single word wider than the column is hard-broken.
+    """
+    def width(line):
+        box = draw.textbbox((0, 0), line)
+        return box[2] - box[0]
+
+    lines, line = [], ""
+    for word in text.split():
+        while width(word) > max_width:  # one word wider than the column
+            cut = max(1, int(len(word) * max_width / width(word)))
+            while cut > 1 and width(word[:cut]) > max_width:
+                cut -= 1
+            if line:
+                lines.append(line)
+                line = ""
+            lines.append(word[:cut])
+            word = word[cut:]
+        candidate = f"{line} {word}".strip()
+        if line and width(candidate) > max_width:
+            lines.append(line)
+            line = word
+        else:
+            line = candidate
+    if line:
+        lines.append(line)
+    return lines or [""]
+
+
+
 def _preview(output, records, concepts, fmt='coco', count=6):
     """Contact sheet of evenly spaced frames with exported annotations
     drawn on: representative, not best-of, so quality problems show.
@@ -230,15 +264,30 @@ def _preview(output, records, concepts, fmt='coco', count=6):
         sheet.paste(frame, ((slot % cols) * thumb_w, (slot // cols) * thumb_h))
     # External legend instead of per-box labels: with many classes the
     # repeated names made the sheet unreadable (measured 2026-12-15).
-    legend_h = 18 * ((len(concepts) + 3) // 4) + 8
+    # Four columns, names wrapped to the column width and rows as tall as
+    # their tallest entry, so a long name stays inside its own column.
+    col_w = sheet.width // 4
+    measure = ImageDraw.Draw(sheet)
+    wrapped = [_wrap_legend_text(measure, name, col_w - 32) for name in concepts]
+    line_h = 14
+    row_heights = [max(len(lines) for lines in wrapped[i:i + 4]) * line_h + 4
+                   for i in range(0, len(wrapped), 4)]
+    legend_h = 6 + sum(row_heights) + 2
     full = Image.new("RGB", (sheet.width, sheet.height + legend_h), (24, 24, 24))
     full.paste(sheet, (0, 0))
     draw = ImageDraw.Draw(full)
-    for i, name in enumerate(concepts):
-        x = 8 + (i % 4) * (sheet.width // 4)
-        y = sheet.height + 6 + (i // 4) * 18
-        draw.rectangle([x, y + 2, x + 12, y + 12], fill=palette[i % len(palette)])
-        draw.text((x + 16, y), name, fill=(230, 230, 230))
+    row_y = sheet.height + 6
+    for row, row_h in enumerate(row_heights):
+        for col in range(4):
+            i = row * 4 + col
+            if i >= len(concepts):
+                break
+            x = 8 + col * col_w
+            draw.rectangle([x, row_y + 2, x + 12, row_y + 12],
+                           fill=palette[i % len(palette)])
+            for j, line in enumerate(wrapped[i]):
+                draw.text((x + 16, row_y + j * line_h), line, fill=(230, 230, 230))
+        row_y += row_h
     full.save(output / "preview.jpg", quality=85)
     return "preview.jpg"
 

@@ -255,25 +255,41 @@ def phrase_concepts(phrase: str) -> list[str]:
     return concepts
 
 
-def _merge_head_nouns(concepts: list[Concept]) -> list[Concept]:
-    """Merge "city bus" into "bus" when both were discovered.
+# Explicit, validated equivalences only: qualified name -> surviving class.
+# Measured 2026-12-15 on street traffic: 304/339 bus boxes duplicated a
+# city-bus box at IoU>0.7 — same vehicles, two classes. That evidence covers
+# "city bus" alone. A generic qualifier rule also merged "city hall" into
+# "hall" (a building is not a room) and invented "urban bus"/"municipal bus"
+# equivalences nobody observed, so pairs enter here one at a time, with
+# evidence, like the refinements in aggregate_span_discoveries.
+_EQUIVALENTS = {"city bus": "bus"}
 
-    Measured 2026-12-15 on street traffic: 304/339 bus boxes duplicated a
-    city-bus box at IoU>0.7 — same vehicles, two classes. A qualified name
-    whose head noun is itself a discovered concept is granularity, not a
-    distinct class. Original name preserved as alias.
+
+def _merge_equivalents(concepts: list[Concept]) -> list[Concept]:
+    """Fold validated equivalent names into their surviving class.
+
+    The survivor keeps all the evidence: the union of frame indices (a
+    shared frame counts once), frames_seen recomputed from that union, and
+    category counts summed. Taking the larger total instead understated
+    frequency and dropped the merged name's frames and categories, which
+    verification and auto-selection read. Original name kept as alias.
     """
     by_name = {c.name: c for c in concepts}
     merged = []
     for concept in concepts:
-        words = concept.name.split()
-        # Only generic qualifiers merge: "police car", "school bus" and
-        # "double-decker bus" are granularity a dataset may want.
-        head = " ".join(words[1:]) if len(words) > 1 and words[0] in {"city", "urban", "municipal"} else None
-        target = by_name.get(head) if head else None
+        target = by_name.get(_EQUIVALENTS.get(concept.name, ""))
         if target is not None and target is not concept:
-            target.frames_seen = max(target.frames_seen, concept.frames_seen)
-            target.aliases.append(concept.name)
+            target.frame_indices = sorted(
+                set(target.frame_indices) | set(concept.frame_indices))
+            if target.frame_indices:
+                target.frames_seen = len(target.frame_indices)
+            else:
+                target.frames_seen = max(target.frames_seen, concept.frames_seen)
+            for category, count in concept.categories.items():
+                target.categories[category] = \
+                    target.categories.get(category, 0) + count
+            if concept.name not in target.aliases:
+                target.aliases.append(concept.name)
             target.aliases.extend(a for a in concept.aliases if a not in target.aliases)
             for phrase in concept.example_phrases:
                 if phrase not in target.example_phrases and len(target.example_phrases) < 3:
@@ -301,8 +317,8 @@ def aggregate_discoveries(frames: list[list[str]]) -> list[Concept]:
                 "bike": "bicycle", "motorbike": "motorcycle",
                 "sofa": "couch", "automobile": "car"}
     by_name: dict[str, Concept] = {}
-    for phrases in frames:
-        seen_this_frame: set[str] = set()
+    frames_of: dict[str, set[int]] = {}
+    for frame, phrases in enumerate(frames):
         for phrase in phrases:
             for name in phrase_concepts(phrase):
                 canonical = synonyms.get(name, name)
@@ -310,13 +326,14 @@ def aggregate_discoveries(frames: list[list[str]]) -> list[Concept]:
                 if name != canonical and name not in concept.aliases:
                     concept.aliases.append(name)
                 name = canonical
-                if name not in seen_this_frame:
-                    concept.frames_seen += 1
-                    seen_this_frame.add(name)
+                frames_of.setdefault(name, set()).add(frame)
                 if phrase not in concept.example_phrases \
                         and len(concept.example_phrases) < 3:
                     concept.example_phrases.append(phrase)
-    return _merge_head_nouns(list(by_name.values()))
+    for name, concept in by_name.items():
+        concept.frame_indices = sorted(frames_of[name])
+        concept.frames_seen = len(concept.frame_indices)
+    return _merge_equivalents(list(by_name.values()))
 
 
 # --- Span cleanup -------------------------------------------------------
@@ -444,4 +461,4 @@ def aggregate_span_discoveries(frames: list[list[Span | str]]) -> list[Concept]:
     for name, concept in by_name.items():
         concept.frame_indices = sorted(frames_of[name])
         concept.frames_seen = len(concept.frame_indices)
-    return _merge_head_nouns(list(by_name.values()))
+    return _merge_equivalents(list(by_name.values()))
