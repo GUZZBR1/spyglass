@@ -68,6 +68,8 @@ The output also lists recent ledger entries when you use `--json`.
 
 ## Cancel
 
-A cancelled job costs nothing while it is uploading. Cancelling after the
-job is queued is charged. A job that fails costs nothing. See
+Cancelling a job costs $0 in any state — uploading, queued or processing —
+and the reserved amount is released in full. Frames of a job cancelled after
+queueing may still count toward service usage caps, but no money is charged.
+A job that fails or times out also costs $0. See
 [Batch processing](/docs/batch-processing).

@@ -10,7 +10,7 @@ spyglass discover ./video.mp4 --max-cost 0.25
 
 Discovery samples up to 20 frames (about one per minute of video), names the objects in each, and returns the concepts ranked by how many sampled frames they appear in, with their category and example phrases. Ambiguous concepts are verified visually; ones that are not actually present are dropped, and each concept is marked `verified` true or null.
 
-Standalone discovery is a flat $0.25 per execution, sampling up to 20 frames.
+Standalone discovery is a flat $0.25 per execution when it finds objects, sampling up to 20 frames, and $0 when it finds nothing.
 
 ## Label without naming
 
