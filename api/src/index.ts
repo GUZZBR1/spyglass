@@ -520,13 +520,13 @@ function compactEvidence(stored: unknown, jobId: string) {
   // Global cap, not just per concept: the compact tier's token budget is
   // a contract, not a function of how pathological the corpus is. The
   // most-evidenced concepts stay; omissions are counted, never silent.
-  const rankedConcepts = [...forms.entries()]
+  const orderedConcepts = [...forms.entries()]
     .map(([name, byForm]) => ({ name, orderedForms: [...byForm.values()].sort(byCountThenName),
       total: [...byForm.values()].reduce((sum, entry) => sum + entry.count, 0) }))
     .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
-  const keptConcepts = rankedConcepts.slice(0, EVIDENCE_CAPS.concepts);
-  const conceptsOmitted = rankedConcepts.length - keptConcepts.length;
-  for (const { orderedForms } of rankedConcepts.slice(EVIDENCE_CAPS.concepts))
+  const keptConcepts = orderedConcepts.slice(0, EVIDENCE_CAPS.concepts);
+  const conceptsOmitted = orderedConcepts.length - keptConcepts.length;
+  for (const { orderedForms } of orderedConcepts.slice(EVIDENCE_CAPS.concepts))
     formsOmitted += orderedForms.length;
   for (const { name, orderedForms } of keptConcepts.sort((a, b) => a.name.localeCompare(b.name))) {
     formsOmitted += Math.max(0, orderedForms.length - EVIDENCE_CAPS.span_forms_per_concept);
