@@ -139,7 +139,7 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES):
     from PIL import Image, ImageOps
 
     from . import frames
-    from .concepts import aggregate_span_discoveries, span_concept
+    from .concepts import aggregate_span_discoveries
 
     max_frames = max(1, min(MAX_SAMPLED_FRAMES, int(max_frames)))
     output = Path(output)
