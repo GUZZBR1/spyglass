@@ -52,10 +52,19 @@ function base64(bytes) {
  * an error leaves frames unchecked the concept stays, verified null.
  * `readFrame(index)` returns the sampled frame bytes or null.
  */
-export async function verifyConcepts(ai, report, readFrame) {
+export async function verifyConcepts(ai, report, readFrame, onFailure = () => {}) {
   const concepts = Array.isArray(report.concepts) ? report.concepts : [];
   for (const concept of concepts) concept.verified = null;
-  if (!ai || typeof ai.run !== "function") return report;
+  let notified = false;
+  const fail = () => {
+    if (notified) return;
+    notified = true;
+    try { onFailure(); } catch { /* Logging must not fail a paid job. */ }
+  };
+  if (!ai || typeof ai.run !== "function") {
+    if (concepts.some(isAmbiguous)) fail();
+    return report;
+  }
 
   const ambiguous = concepts.filter(isAmbiguous)
     .sort((a, b) => (b.frames_seen ?? 0) - (a.frames_seen ?? 0))
@@ -83,7 +92,7 @@ export async function verifyConcepts(ai, report, readFrame) {
     for (const [frame, group] of byFrame) {
       try {
         const bytes = await readFrame(frame);
-        if (!bytes) continue;
+        if (!bytes) { fail(); continue; }
         const questions = {};
         group.forEach((entry, i) => {
           questions[`q${i}`] = {
@@ -100,7 +109,7 @@ export async function verifyConcepts(ai, report, readFrame) {
         group.forEach((entry, i) => {
           const answer = response?.answers?.[`q${i}`];
           const probability = typeof answer === "number" ? answer : answer?.noul;
-          if (typeof probability !== "number") return;
+          if (typeof probability !== "number") { fail(); return; }
           entry.checked += 1;
           entry.checks.push({ frame, probability });
           if (probability < THRESHOLD) entry.negatives += 1;
@@ -108,6 +117,7 @@ export async function verifyConcepts(ai, report, readFrame) {
         });
       } catch {
         // Verification is best-effort evidence, never a reason to fail a paid job.
+        fail();
       }
     }
   }

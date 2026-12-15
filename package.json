@@ -12,6 +12,7 @@
     "test:api": "npm --prefix api test",
     "test:cli": "npm --prefix cli test",
     "test:engine": "python -m pytest -q engine/tests",
+    "test:all": "npm test && npm run test:api && npm run test:cli && npm run test:engine",
     "typecheck:api": "npm --prefix api run typecheck",
     "typecheck:cli": "npm --prefix cli run typecheck"
   },

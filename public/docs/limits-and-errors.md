@@ -19,7 +19,8 @@ This page lists the limits of a job and the errors you can get back.
 | Result file downloads per minute | 5,000 |
 | Requests per minute per account | 600 |
 | Included discoveries per account | 10 per rolling 24 hours |
-| Time a job may wait in the queue | 4 hours |
+| Time a discover job may wait in the queue | 30 minutes |
+| Time an annotate job may wait in the queue | 75 minutes |
 | Results kept after completion | 24 hours |
 | Size of one upload part | 50 MB |
 
@@ -82,7 +83,7 @@ There is no `Retry-After` on `limit_reached`: these are rolling windows and runn
 
 A job that fails has `state: failed` and an `error` message. Two messages come from the server:
 
-- `Timed out. Nothing was charged.` The job stopped making progress, or waited in the queue for more than 4 hours.
+- `Timed out. Nothing was charged.` The job stopped making progress, or waited in the queue for more than 30 minutes (discover) or 75 minutes (annotate).
 - A message from the processing step, for example when every frame failed.
 
 ## CLI-only errors

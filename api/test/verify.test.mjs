@@ -45,6 +45,26 @@ test("no AI binding or a failing check keeps every concept, verified null", asyn
   assert.deepEqual(failing.concepts.map((c) => [c.name, c.verified]), [["chicken wing", null]]);
 });
 
+test("verification failure is reported once without changing the delivery", async () => {
+  const failures = [];
+  const report = { concepts: [{ name: "chicken wing", categories: { food: 1 }, frames_seen: 2, frame_indices: [0, 1] }] };
+  await verifyConcepts({ run: async () => { throw new Error("sensitive details"); } }, report, frame,
+    () => failures.push("verification failed"));
+  assert.deepEqual(report.concepts.map((c) => c.verified), [null]);
+  assert.deepEqual(failures, ["verification failed"]);
+  const unavailable = { concepts: [{ name: "chicken wing", categories: { food: 1 }, frame_indices: [0] }] };
+  await verifyConcepts(undefined, unavailable, frame, () => failures.push("unavailable"));
+  assert.deepEqual(failures, ["verification failed", "unavailable"]);
+  await verifyConcepts({ run: async () => { throw new Error("down"); } }, unavailable, frame,
+    () => { throw new Error("logging failed"); });
+  assert.equal(unavailable.concepts[0].verified, null, "logging cannot fail the job");
+  await verifyConcepts({ run: async () => ({ answers: {} }) }, unavailable, frame,
+    () => failures.push("malformed response"));
+  await verifyConcepts({ run: async () => ({ answers: {} }) }, unavailable, async () => null,
+    () => failures.push("missing frame"));
+  assert.deepEqual(failures, ["verification failed", "unavailable", "malformed response", "missing frame"]);
+});
+
 test("a negative on one frame checks the other candidate frames", async () => {
   // Frame bytes encode the frame index; glasses are absent in frame 0, present in frame 1.
   const readFrame = async (index) => new Uint8Array([index]);

@@ -6,7 +6,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { createReadStream, createWriteStream, readFileSync, rmSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { isIP } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
@@ -366,15 +366,73 @@ function checkDiscoveryInput(input: string | undefined, o: Options) {
     throw new CliError('--objects auto cannot combine with --discovery-id: name the classes you chose from the discovery candidates.', 2, "bad_input");
 }
 
+// Operating-system junk a folder collects by being opened (.DS_Store on
+// macOS, Thumbs.db/desktop.ini on Windows) does not make it occupied:
+// a dataset may land where only these sit, and they are removed at
+// publish time. Any other entry, dotfiles included (.git above all),
+// still blocks: existing files are never overwritten or mixed into.
+const OS_JUNK = new Set([".ds_store", "thumbs.db", "desktop.ini"]);
+async function outputEntries(output: string) {
+  // Only a missing directory counts as empty. A file, an unreadable
+  // directory or any other failure refuses here, before a job is created
+  // or charged, instead of surfacing as a raw rename error at the end.
+  const info = await lstat(output).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null;
+    throw new CliError(`Output path is not a usable directory: ${output}`, 2, "output_not_empty");
+  });
+  if (!info) return { exists: false, blockers: [], junk: [] };
+  if (!info.isDirectory() || info.isSymbolicLink())
+    throw new CliError(`Output path is not a usable directory: ${output}`, 2, "output_not_empty");
+  const entries = await readdir(output, { withFileTypes: true }).catch(() => {
+    throw new CliError(`Output path is not a usable directory: ${output}`, 2, "output_not_empty");
+  });
+  const junk = (e: (typeof entries)[number]) => e.isFile() && OS_JUNK.has(e.name.toLowerCase());
+  return { exists: true, blockers: entries.filter((e) => !junk(e)), junk: entries.filter(junk).map((e) => e.name) };
+}
+
+/** Probe the nearest existing parent before submitting a paid job. The
+ *  actual download checks again: permissions can change while a job runs. */
+async function checkOutput(output: string) {
+  const root = resolve(output);
+  if ((await outputEntries(root)).blockers.length)
+    throw new CliError(`Output directory is not empty: ${output}`, 2, "output_not_empty");
+  let parent = dirname(root);
+  while (true) {
+    try {
+      const link = await lstat(parent);
+      const info = link.isSymbolicLink() ? await stat(parent) : link;
+      if (!info.isDirectory()) throw new Error("not a directory");
+      break;
+    } catch (error) {
+      // A dangling parent symlink cannot be created as a directory; do not
+      // mistake stat's ENOENT for an absent path that mkdir can create.
+      if (await lstat(parent).catch(() => null))
+        throw new CliError(`Output path is not a usable directory: ${output}`, 2, "output_not_empty");
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT" || parent === dirname(parent))
+        throw new CliError(`Output path is not a usable directory: ${output}`, 2, "output_not_empty");
+      parent = dirname(parent);
+    }
+  }
+  let probe: string | undefined;
+  try {
+    probe = await mkdtemp(join(parent, ".spyglass-output-check-"));
+    await rmdir(probe);
+  } catch {
+    if (probe) await rmdir(probe).catch(() => {});
+    throw new CliError(`Output path is not a usable directory: ${output}`, 2, "output_not_empty");
+  }
+}
+
 async function download(jobId: string, output: string) {
   const root = resolve(output);
-  const existing = await readdir(root).catch(() => []);
-  if (existing.length) throw new CliError(`Output directory is not empty: ${root}`, 2, "output_not_empty", jobId);
+  if ((await outputEntries(root)).blockers.length)
+    throw new CliError(`Output directory is not empty: ${root}`, 2, "output_not_empty", jobId);
   const { files } = await json<{ files: string[] }>(`/v1/jobs/${jobId}/result`);
   // Use a unique sibling directory: never remove a pre-existing `<output>.partial` belonging to the user.
   const parent = dirname(root);
   await mkdir(parent, { recursive: true });
   const staging = await mkdtemp(join(parent, `.${basename(root)}.partial-`));
+  let backup: string | undefined, backupDir: string | undefined;
   try {
     // A dataset is thousands of small files: fetch several at a time.
     let next = 0, finished = 0;
@@ -392,13 +450,50 @@ async function download(jobId: string, output: string) {
     const settled = await Promise.allSettled(Array.from({ length: 8 }, worker));
     const failed = settled.find((result) => result.status === "rejected");
     if (failed?.status === "rejected") throw failed.reason;
-    await rmdir(root).catch(() => {}); // only succeeds on an empty destination, checked above
+    // Keep the original directory intact until publishing succeeds. Moving
+    // it also gives us a private place to restore it from if rename fails.
+    const current = await outputEntries(root);
+    if (current.blockers.length) throw new CliError(`Output directory is not empty: ${root}`, 2, "output_not_empty", jobId);
+    if (current.exists) {
+      backupDir = await mkdtemp(join(parent, `.${basename(root)}.backup-`));
+      const original = join(backupDir, "original");
+      await rename(root, original);
+      backup = original;
+      if ((await outputEntries(backup)).blockers.length)
+        throw new CliError(`Output directory is not empty: ${root}`, 2, "output_not_empty", jobId);
+    }
     // Keep the tree private while downloading, then publish the root with normal mkdir/umask permissions.
     await chmod(staging, 0o777 & ~process.umask());
     await rename(staging, root);
+    if (backup && backupDir) {
+      // Never recursively remove the original: if new files arrived while
+      // publishing, leave the backup for recovery rather than deleting them.
+      try {
+        const { blockers, junk } = await outputEntries(backup);
+        if (blockers.length) throw new Error("original directory changed");
+        for (const name of junk) await rm(join(backup, name), { force: true });
+        await rmdir(backup);
+        await rmdir(backupDir);
+      } catch {
+        progress("output_backup_retained", { path: backup },
+          `Original output directory could not be cleaned up; it remains at ${backup}.`);
+      }
+    }
     return root;
   } catch (error) {
-    await rm(staging, { recursive: true, force: true });
+    await rm(staging, { recursive: true, force: true }).catch(() =>
+      progress("output_staging_retained", { path: staging },
+        `Temporary output could not be removed; it remains at ${staging}.`));
+    if (backup && backupDir) {
+      try {
+        // Do not replace a path another process created while publishing.
+        if (await lstat(root).catch(() => null)) throw new Error("output path is occupied");
+        await rename(backup, root);
+      } catch {
+        throw new CliError(`Could not restore the original output directory; it remains at ${backup}.`, 1, "output_restore_failed", jobId);
+      }
+      await rmdir(backupDir).catch(() => {});
+    } else if (backupDir) await rmdir(backupDir).catch(() => {});
     throw error;
   }
 }
@@ -612,7 +707,7 @@ annotation(program.command("estimate")).action(async (input, o: Options) => {
     const money = b && b.conditional_refund_micro
       ? ` Final cost up to ${dollarsCeil(b.final_cost_micro ?? data.max_cost_micro)}: ${dollarsCeil(b.upfront_micro)} upfront for this annotate leg, ${dollars(b.conditional_refund_micro)} discovery fee refunded when it settles; across both legs ${dollarsCeil(b.total_temporarily_required_balance_micro ?? b.upfront_micro)} of balance was temporarily required.`
       : b ? ` Final cost up to ${dollarsCeil(b.final_cost_micro ?? data.max_cost_micro)}, all upfront, no refund.` : "";
-    return print(data, `Up to ${dollarsCeil(data.max_cost_micro)}${parts ? ` (${parts})` : ""} reusing discovery ${o.discoveryId}, no upload.${money} Balance: ${balanceFor(data.balance_micro, data.max_cost_micro)}. You pay only for processed frames.`);
+    return print(data, `Up to ${dollarsCeil(data.max_cost_micro)}${parts ? ` (${parts})` : ""} reusing discovery ${o.discoveryId}, no upload.${money} Balance: ${balanceFor(data.balance_micro, data.max_cost_micro)}. You pay only for processed frames; an annotation that finds zero objects in the whole dataset settles at $0.`);
   }
   const files = await collectApproved(input, o.expectFiles);
   if (o.objects.trim() === "auto") {
@@ -638,12 +733,12 @@ annotation(program.command("estimate")).action(async (input, o: Options) => {
         budget,
         balance_micro: discover.balance_micro, balance_usd: discover.balance_usd,
         affordable: discover.balance_micro >= total, breakdown: annotate.breakdown, approved_files: approvedFiles(files) },
-      `Final cost up to ${dollarsCeil(annotate.max_cost_micro)} (discovery included). Upfront ${dollarsCeil(total)} is temporarily required from balance: ${dollarsCeil(discover.max_cost_micro)} discovery, refunded when the linked annotate settles, plus ${dollarsCeil(annotate.max_cost_micro)} annotation. Balance: ${balanceFor(discover.balance_micro, total)}. You pay only for processed frames.`);
+      `Final cost up to ${dollarsCeil(annotate.max_cost_micro)} (discovery included). Upfront ${dollarsCeil(total)} is temporarily required from balance: ${dollarsCeil(discover.max_cost_micro)} discovery, refunded when the linked annotate settles, plus ${dollarsCeil(annotate.max_cost_micro)} annotation. Balance: ${balanceFor(discover.balance_micro, total)}. You pay only for processed frames; an annotation that finds zero objects in the whole dataset settles at $0.`);
   }
   const data = await estimate(settings(files, o));
   const parts = [data.breakdown.video_frames ? `${data.breakdown.video_frames} video frames` : "",
     data.breakdown.images ? `${data.breakdown.images} images` : ""].filter(Boolean).join(" + ");
-  print({ ...data, approved_files: approvedFiles(files) }, `Up to ${dollarsCeil(data.max_cost_micro)}${parts ? ` (${parts})` : ""}. Balance: ${balanceFor(data.balance_micro, data.max_cost_micro)}. You pay only for processed frames.`);
+  print({ ...data, approved_files: approvedFiles(files) }, `Up to ${dollarsCeil(data.max_cost_micro)}${parts ? ` (${parts})` : ""}. Balance: ${balanceFor(data.balance_micro, data.max_cost_micro)}. You pay only for processed frames; an annotation that finds zero objects in the whole dataset settles at $0.`);
 });
 
 
@@ -777,7 +872,7 @@ annotation(program.command("annotate"))
     requireCapWhenNonInteractive(o.maxCost); // before any download
     checkObjects(o.objects);
     checkDiscoveryInput(input, o);
-    if ((await readdir(o.output).catch(() => [])).length) throw new CliError(`Output directory is not empty: ${o.output}`, 2, "output_not_empty");
+    await checkOutput(o.output);
     if (o.discoveryId) {
       // Agent-guided: classes chosen from the discovery candidates, media
       // reused server-side. No collect, no upload — POST the job with the

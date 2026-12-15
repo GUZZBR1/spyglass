@@ -43,7 +43,11 @@ const MEDIA = /\.(jpe?g|png|webp|bmp|mp4|mov|mkv|webm|avi)$/i;
 const RETENTION = 24 * 3600;
 const STUCK = 45 * 60; // uploading with no progress
 const PROCESSING_LIMIT = 75 * 60; // runner timeout is 60 minutes; allow result delivery after it
-const QUEUE_LIMIT = 4 * 3600; // jobs run one at a time, so waiting can be long
+// Initial per-kind queue limits, to be revised from production telemetry;
+// they are not measured optima. A discover job is short and blocks the
+// annotate that follows it, so it gives up sooner than an annotate job.
+const DISCOVER_QUEUE_LIMIT = 30 * 60;
+const ANNOTATE_QUEUE_LIMIT = 75 * 60;
 
 type FileSpec = { name: string; size: number };
 type Config = { kind: "annotate" | "discover"; objects: string[]; format: string; frames: number; dedup: number | null; interval: number | null; included?: boolean; images?: number; included_discovery_job?: string; discovery_refund_micro?: number; asset_job?: string };
@@ -252,7 +256,9 @@ function parseProgress(value: unknown): Progress | null {
   const count = (n: unknown): n is number => Number.isInteger(n) && (n as number) >= 0 && (n as number) <= 1_000_000;
   if (typeof stage !== "string" || !STAGES.includes(stage) || !count(frames_processed) || !count(frames_failed)) return null;
   if (frames_total !== null && !count(frames_total)) return null;
-  if (frames_failed > frames_processed || frames_processed > (frames_total ?? 0)) return null;
+  // frames_total null means the total is not known yet (the extracting
+  // stage reports before selection): no upper bound to check against.
+  if (frames_failed > frames_processed || (frames_total !== null && frames_processed > frames_total)) return null;
   return { stage, frames_total, frames_processed, frames_labeled: frames_processed - frames_failed, frames_failed };
 }
 
@@ -611,8 +617,14 @@ async function discoveryState(env: Env, job: Job, discovery: Candidate[]) {
   };
 }
 
+/** Queue limit for a job's kind. Anything that is not a discover job gets
+ *  the annotate limit, matching the CASE in the scheduled stranded-upload
+ *  sweep below. */
+const queueLimit = (job: Job) =>
+  (JSON.parse(job.config) as Config).kind === "discover" ? DISCOVER_QUEUE_LIMIT : ANNOTATE_QUEUE_LIMIT;
+
 async function reconcile(env: Env, job: Job) {
-  if (["uploading", "queued", "processing"].includes(job.state) && now() - job.updated_at > (job.state === "queued" ? QUEUE_LIMIT : job.state === "processing" ? PROCESSING_LIMIT : STUCK)) {
+  if (["uploading", "queued", "processing"].includes(job.state) && now() - job.updated_at > (job.state === "queued" ? queueLimit(job) : job.state === "processing" ? PROCESSING_LIMIT : STUCK)) {
     await finish(env, job, "failed", 0, { error: "Timed out. Nothing was charged." });
     return (await env.DB.prepare("SELECT * FROM jobs WHERE id = ?").bind(job.id).first<Job>())!;
   }
@@ -636,9 +648,13 @@ const sequence = (key: string) => {
   const match = key.match(/^([0-9a-f]{64})(?:-(\d{1,2}))?$/);
   return match ? { base: match[1], attempt: Number(match[2] ?? 0) } : null;
 };
+// SQL fragment builders below interpolate their arguments into the query
+// text, so the arguments are placeholders, never values: the type only
+// admits ? or ?N, and real values always travel through .bind().
+type SqlPlaceholder = "?" | `?${number}`;
 // SQL form of "a later attempt in this sequence exists", for atomic guards.
 // Inert for non-sequence keys (attempt 999 exceeds any two-digit suffix).
-const laterAttempt = (user: string, base: string, attempt: string) =>
+const laterAttempt = (user: SqlPlaceholder, base: SqlPlaceholder, attempt: SqlPlaceholder) =>
   `EXISTS (SELECT 1 FROM jobs s WHERE s.user_id = ${user} AND substr(s.request_key, 1, 65) = ${base} || '-'
     AND length(substr(s.request_key, 66)) BETWEEN 1 AND 2
     AND substr(s.request_key, 66) NOT GLOB '*[^0-9]*'
@@ -1030,9 +1046,11 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
           await verifyConcepts(env.AI, result.report, async (index) => {
             const object = await env.FILES.get(`${jobId}/out/frames/frame_${String(index).padStart(3, "0")}.jpg`);
             return object ? new Uint8Array(await object.arrayBuffer()) : null;
-          }).catch(() => {});
+          }, () => console.error("Could not verify concepts:", job.id))
+            .catch(() => console.error("Could not verify concepts:", job.id));
           await env.FILES.put(`${jobId}/out/concepts.json`,
-            JSON.stringify({ concepts: result.report.concepts ?? [] })).catch(() => {});
+            JSON.stringify({ concepts: result.report.concepts ?? [] }))
+            .catch((error) => console.error("Could not write concepts.json:", job.id, String(error)));
         }
         // Settlement: discovery settles the flat fee only when it found
         // something (refunded by finish when a linked annotate job
@@ -1204,12 +1222,12 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     // Caps read the durable ledger, not jobs: retention purges terminal job
     // rows after ~24h, long before the 30-day window closes. A reservation
     // counts its captured units once settled, its reserved units until then.
-    const spentSince = (at: string) => `(SELECT COALESCE(SUM(COALESCE((SELECT c.units FROM ledger c WHERE c.ref = r.ref AND c.kind = 'capture'), r.units)), 0) FROM ledger r WHERE r.kind = 'reservation' AND r.unit = 'micro_usd' AND r.user_id = ?1 AND r.at > ${at})`;
-    const spentGlobalSince = (at: string) => `(SELECT COALESCE(SUM(COALESCE((SELECT c.units FROM ledger c WHERE c.ref = r.ref AND c.kind = 'capture'), r.units)), 0) FROM ledger r WHERE r.kind = 'reservation' AND r.unit = 'micro_usd' AND r.at > ${at})`;
+    const spentSince = (at: SqlPlaceholder) => `(SELECT COALESCE(SUM(COALESCE((SELECT c.units FROM ledger c WHERE c.ref = r.ref AND c.kind = 'capture'), r.units)), 0) FROM ledger r WHERE r.kind = 'reservation' AND r.unit = 'micro_usd' AND r.user_id = ?1 AND r.at > ${at})`;
+    const spentGlobalSince = (at: SqlPlaceholder) => `(SELECT COALESCE(SUM(COALESCE((SELECT c.units FROM ledger c WHERE c.ref = r.ref AND c.kind = 'capture'), r.units)), 0) FROM ledger r WHERE r.kind = 'reservation' AND r.unit = 'micro_usd' AND r.at > ${at})`;
     // A discovery backs one live or completed annotate job. Failed and
     // cancelled attempts free the link for a retry; the refund itself is
     // exactly-once via UNIQUE(ref, kind), so reuse cannot double-credit.
-    const linkTaken = (user: string, link: string, refund: string) =>
+    const linkTaken = (user: SqlPlaceholder, link: SqlPlaceholder, refund: SqlPlaceholder) =>
       `(EXISTS (SELECT 1 FROM jobs j WHERE j.user_id = ${user} AND json_extract(j.config, '$.included_discovery_job') = ${link} AND j.state IN ('uploading','queued','processing','completed')) OR (${refund} IS NULL AND 0))`;
     const linkId = config.included_discovery_job ?? null;
     const refundRef = linkId && `discovery-refund:${linkId}`;
@@ -1531,10 +1549,15 @@ export default {
     }
   },
   async scheduled(_event, env) {
-    const stuck = await env.DB.prepare("SELECT * FROM jobs WHERE state IN ('uploading','queued','processing') AND updated_at < ?").bind(now() - STUCK).all<Job>();
+    // The pre-filter must reach the shortest limit reconcile enforces
+    // (discover queue, 30 min), or the sweep would miss those jobs and only
+    // a read would time them out. reconcile applies the exact per-state,
+    // per-kind limit to each candidate.
+    const stuck = await env.DB.prepare("SELECT * FROM jobs WHERE state IN ('uploading','queued','processing') AND updated_at < ?")
+      .bind(now() - Math.min(STUCK, DISCOVER_QUEUE_LIMIT, ANNOTATE_QUEUE_LIMIT, PROCESSING_LIMIT)).all<Job>();
     for (const job of stuck.results) await reconcile(env, job);
-    const stranded = await env.DB.prepare("SELECT DISTINCT m.job_id AS id FROM multipart_uploads m JOIN jobs j ON j.id = m.job_id WHERE j.state IN ('completed','failed','cancelled') OR (j.state IN ('uploading','processing') AND j.updated_at < ?) OR (j.state = 'queued' AND j.updated_at < ?) LIMIT 100")
-      .bind(now() - STUCK, now() - QUEUE_LIMIT).all<{ id: string }>();
+    const stranded = await env.DB.prepare("SELECT DISTINCT m.job_id AS id FROM multipart_uploads m JOIN jobs j ON j.id = m.job_id WHERE j.state IN ('completed','failed','cancelled') OR (j.state IN ('uploading','processing') AND j.updated_at < ?) OR (j.state = 'queued' AND j.updated_at < CASE WHEN json_extract(j.config, '$.kind') = 'discover' THEN ? ELSE ? END) LIMIT 100")
+      .bind(now() - STUCK, now() - DISCOVER_QUEUE_LIMIT, now() - ANNOTATE_QUEUE_LIMIT).all<{ id: string }>();
     // Retry aborts without deleting a completed job's retained results just because one abort failed.
     for (const job of stranded.results) await abortMultipartUploads(env, `${job.id}/`);
     // Process a bounded batch every tick. Do not put an upper age bound here: after
@@ -1548,7 +1571,7 @@ export default {
     // window is uploading/queued/processing, and for one retention window
     // after that annotate ends. Only asset-linked annotates read these
     // inputs; a classic linked annotate uploaded its own copy.
-    const assetInUse = (id: string, cutoff: string) =>
+    const assetInUse = (id: "jobs.id", cutoff: SqlPlaceholder) =>
       `EXISTS (SELECT 1 FROM jobs a WHERE json_extract(a.config, '$.asset_job') = ${id}
          AND (a.state IN ('uploading','queued','processing') OR a.updated_at >= ${cutoff}))`;
     const cutoff = now() - RETENTION;
