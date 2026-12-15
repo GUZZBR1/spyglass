@@ -465,7 +465,10 @@ async function authorize(maxCostUsd: number | undefined, estimateMicro: () => Pr
     if (!/^y(es)?$/i.test(answer.trim()))
       throw new CliError("Cancelled. Nothing was charged.", 1, "cancelled");
   } finally { rl.close(); }
-  return total;
+  // Authorize exactly the displayed (cent-rounded) maximum, so repeating
+  // the run with --max-cost <displayed> resumes the same job instead of
+  // creating and charging a second one.
+  return -centsBelow(-total) * CENT;
 }
 
 program.command("discover")
