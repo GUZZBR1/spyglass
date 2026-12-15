@@ -273,8 +273,8 @@ def aggregate_discoveries(frames: list[list[str]]) -> list[Concept]:
                 "bike": "bicycle", "motorbike": "motorcycle",
                 "sofa": "couch", "automobile": "car"}
     by_name: dict[str, Concept] = {}
-    for phrases in frames:
-        seen_this_frame: set[str] = set()
+    frames_of: dict[str, set[int]] = {}
+    for frame, phrases in enumerate(frames):
         for phrase in phrases:
             for name in phrase_concepts(phrase):
                 canonical = synonyms.get(name, name)
@@ -282,12 +282,13 @@ def aggregate_discoveries(frames: list[list[str]]) -> list[Concept]:
                 if name != canonical and name not in concept.aliases:
                     concept.aliases.append(name)
                 name = canonical
-                if name not in seen_this_frame:
-                    concept.frames_seen += 1
-                    seen_this_frame.add(name)
+                frames_of.setdefault(name, set()).add(frame)
                 if phrase not in concept.example_phrases \
                         and len(concept.example_phrases) < 3:
                     concept.example_phrases.append(phrase)
+    for name, concept in by_name.items():
+        concept.frame_indices = sorted(frames_of[name])
+        concept.frames_seen = len(concept.frame_indices)
     return sorted(by_name.values(), key=lambda c: (-c.frames_seen, c.name))
 
 
@@ -400,6 +401,8 @@ def aggregate_span_discoveries(frames: list[list[Span | str]]) -> list[Concept]:
             if span not in concept.example_phrases \
                     and len(concept.example_phrases) < 3:
                 concept.example_phrases.append(span)
+    # Keep subtype labels such as "city bus" alongside "bus": the names
+    # become detector prompts, and co-occurrence does not identify an instance.
     # Only explicit refinements suppress the bare name: "coffee" and
     # "coffee table" are different objects, "stove" and "stove top" are not.
     refinements = {"stove": "stove top"}

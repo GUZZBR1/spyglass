@@ -133,6 +133,8 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES, on
     fails there is charged — the work was attempted. If no frame reaches
     captioning the job fails and nothing is charged.
 
+    The per-frame timing arrays use the same indices as the frame list. A
+    skipped stage is None; attempted stages include time spent before errors.
     on_progress(stage, processed, total, failed) observes the loop, as in annotate.
     """
     import json
@@ -147,8 +149,14 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES, on
     output = Path(output)
     (output / "frames").mkdir(parents=True, exist_ok=True)
     notify = on_progress or (lambda *_: None)
+    started = time.monotonic()
     notify("extracting", 0, None, 0)
+    select_started = time.monotonic()
     selected, failures, _duplicates, workdir = frames.select([inputs], max_frames)
+    select_seconds = time.monotonic() - select_started
+    # Match the frame indices in the report. None means the stage was skipped.
+    caption_per_frame: list[float | None] = [None] * len(selected)
+    extract_per_frame: list[float | None] = [None] * len(selected)
     per_frame_spans = []
     frame_names = []
     sampled = 0
@@ -176,8 +184,16 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES, on
             sampled += 1
             try:
                 image.save(output / name, quality=90)
-                phrases = caption(image)
-                per_frame_spans.append(extract(phrases))
+                caption_started = time.monotonic()
+                try:
+                    phrases = caption(image)
+                finally:
+                    caption_per_frame[index] = time.monotonic() - caption_started
+                extract_started = time.monotonic()
+                try:
+                    per_frame_spans.append(extract(phrases))
+                finally:
+                    extract_per_frame[index] = time.monotonic() - extract_started
                 frame_names.append(name)
             except Exception as error:  # reached captioning: counted, recorded
                 caption_failed += 1
@@ -196,6 +212,7 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES, on
         # settles at $0 instead of keeping the discovery fee.
         raise frames.InputError(f"captioning failed on every frame: {failures}")
     notify("exporting", total, total, frames_failed)
+    aggregate_started = time.monotonic()
     concepts = []
     for concept in aggregate_span_discoveries(per_frame_spans):
         concepts.append({
@@ -208,8 +225,18 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES, on
         })
     (output / "concepts.json").write_text(
         json.dumps({"concepts": concepts}, indent=2, ensure_ascii=False))
+    finished = time.monotonic()
+    timings = {
+        "select_seconds": round(select_seconds, 2),
+        "aggregate_seconds": round(finished - aggregate_started, 2),
+        "total_seconds": round(finished - started, 2),
+    }
+    for stage, durations in (("caption", caption_per_frame), ("extract", extract_per_frame)):
+        timings[f"{stage}_seconds"] = round(sum(d for d in durations if d is not None), 2)
+        timings[f"{stage}_per_frame"] = [round(d, 2) if d is not None else None for d in durations]
     return {
         "kind": "discover",
+        "timings": timings,
         "sampled_frames": sampled,
         "caption_failed": caption_failed,
         "images": sampled,

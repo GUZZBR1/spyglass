@@ -736,3 +736,36 @@ def test_progress_counts_every_frame_and_separates_failures(images, tmp_path):
     annotate([images], ["cat"], tmp_path / "out", second_fails, on_progress=lambda *a: seen.append(a))
     assert seen == [("extracting", 0, None, 0), ("labeling", 0, 2, 0), ("labeling", 1, 2, 0),
                     ("labeling", 2, 2, 1), ("exporting", 2, 2, 1)]
+
+
+def test_preview_legend_wraps_long_names_inside_their_column(images, tmp_path):
+    from PIL import ImageDraw
+
+    from spyglass_engine.pipeline import _wrap_legend_text
+
+    long_name = ("worker wearing a high-visibility vest and carrying "
+                 "a large cardboard box with both hands")
+    draw = ImageDraw.Draw(Image.new("RGB", (1440, 10)))
+    lines = _wrap_legend_text(draw, long_name, 1440 // 4 - 32)
+    assert len(lines) > 1
+    assert " ".join(lines) == long_name
+    for line in lines:
+        box = draw.textbbox((0, 0), line)
+        assert box[2] - box[0] <= 1440 // 4 - 32
+    # A single word wider than the column is hard-broken, never overflowing.
+    lines = _wrap_legend_text(draw, "x" * 100, 1440 // 4 - 32)
+    assert len(lines) > 1
+    assert "".join(lines) == "x" * 100
+    for line in lines:
+        box = draw.textbbox((0, 0), line)
+        assert box[2] - box[0] <= 1440 // 4 - 32
+
+    # Long names in an inner column and the last column: the legend grows
+    # taller instead of the text leaving the sheet.
+    concepts = ["cat", long_name, "dog", long_name.replace("worker", "person")]
+    report = annotate([images], concepts, tmp_path / "out", fake, "coco")
+    assert report["preview"] == "preview.jpg"
+    with Image.open(tmp_path / "out" / "preview.jpg") as sheet:
+        assert sheet.size[0] == 1440
+        # One row of frames (300) plus a legend taller than one 18px row.
+        assert sheet.size[1] > 300 + 26

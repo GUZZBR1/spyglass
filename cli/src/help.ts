@@ -52,7 +52,7 @@ const TEXT: Record<string, { summary: string; description?: string; after?: stri
   jobs: { summary: "your recent jobs" },
   status: { summary: "see where one job is" },
   download: { summary: "download a job's dataset, waiting if it is still running" },
-  cancel: { summary: "stop a job: free while uploading, charged once queued" },
+  cancel: { summary: "stop a job: always free, you are never charged for cancelling" },
   balance: { summary: "your dollar balance" },
   limits: { summary: "your balance and active jobs" },
   whoami: { summary: "show the account you are signed in to" },
