@@ -1,7 +1,7 @@
 /** spyglass API v1: auth, balance, jobs, temporary files. The GPU is only reached from here. */
 
 import { verifyConcepts } from "./verify.js";
-import { PRICING, dollars, imagesMicro, usd, videoFramesMicro } from "./pricing.js";
+import { PRICING, dollars, dollarsCeil, dollarsFloor, imagesMicro, usd, videoFramesMicro } from "./pricing.js";
 import favicon from "../../src/app/favicon.ico";
 import iconSvg from "../../src/app/icon.svg";
 import radii from "../../src/app/tokens.css";
@@ -353,7 +353,7 @@ async function adminPage(env: Env, notice = "") {
   const form = (who: string, label: string) => `<form method="post" action="/admin/approve">${who}
 <input name="balance_usd" type="number" min="0" max="1000" step="0.01" value="20" aria-label="Free balance in US dollars" required><button>${label}</button></form>`;
   return html(`${notice}<h2>Invite someone</h2>${form('<input type="email" name="email" placeholder="Their email" required>', "Create link")}<h2>People with access</h2>` +
-    people.results.map((u) => `<article><p>${escape(u.email)}: <b>${dollars(u.balance_micro)}</b> balance</p>${form(`<input type="hidden" name="email" value="${escape(u.email)}">`, "Add balance and new link")}</article>`).join(""));
+    people.results.map((u) => `<article><p>${escape(u.email)}: <b>${escape(dollars(u.balance_micro))}</b> balance</p>${form(`<input type="hidden" name="email" value="${escape(u.email)}">`, "Add balance and new link")}</article>`).join(""));
 }
 
 const PACKAGE = "@spyglass-ai/cli";
@@ -488,7 +488,7 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
       // The minute is part of the ledger ref, so a double click cannot grant twice.
       const made = await createInvite(env, url.origin, { email, balance_usd: Number(form.get("balance_usd")), ref: `beta-${email}-${Math.floor(now() / 60)}` });
       const mail = `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent("Your spyglass beta access")}&body=${encodeURIComponent(`You are in. Open your private link:\n${made.link}`)}`;
-      return adminPage(env, `<p>Ready: <b>${escape(email)}</b>: ${dollars(made.balance_micro)} balance. ${made.emailed ? "The link was emailed." : `Send them this link (<a href="${escape(mail)}">open in your email app</a>):`}</p><pre>${escape(made.link)}</pre>`);
+      return adminPage(env, `<p>Ready: <b>${escape(email)}</b>: ${escape(dollars(made.balance_micro))} balance. ${made.emailed ? "The link was emailed." : `Send them this link (<a href="${escape(mail)}">open in your email app</a>):`}</p><pre>${escape(made.link)}</pre>`);
     }
     throw new Fail(404, "not_found", "Unknown page.");
   }
@@ -617,7 +617,7 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
       config.discovery_refund_micro = linked.used ?? 0;
     }
     if (!Number.isInteger(input.max_cost_micro) || costMicro > input.max_cost_micro!)
-      throw new Fail(402, "over_max_cost", `This job can cost ${dollars(costMicro)}, above the authorized maximum.`);
+      throw new Fail(402, "over_max_cost", `This job can cost ${dollarsCeil(costMicro)}, above the authorized maximum.`);
     const jobId = id("job");
     const at = now();
     const seq = (resumeSequence ? sequence(key) : null) ?? { base: "", attempt: 999 };
@@ -673,7 +673,7 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
       if (later) return Response.json(view(await reconcile(env, later)));
       if (linkId && await env.DB.prepare(`SELECT 1 AS x WHERE ${linkTaken("?1", "?2", "?3")}`).bind(me.id, linkId, refundRef).first())
         throw new Fail(409, "discovery_link_used", "That discovery is already linked to another annotate job.");
-      if ((await balance(env, me.id)) < costMicro) throw new Fail(402, "insufficient_balance", `Needs ${dollars(costMicro)}; balance is ${dollars(await balance(env, me.id))}.`);
+      if ((await balance(env, me.id)) < costMicro) throw new Fail(402, "insufficient_balance", `Needs ${dollarsCeil(costMicro)}; balance is ${dollarsFloor(await balance(env, me.id))}.`);
       throw new Fail(429, "limit_reached", "Too many active jobs, or the service budget is used up for now.");
     }
     return Response.json(view((await ownJob(env, me.id, jobId))), { status: 201 });

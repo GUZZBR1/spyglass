@@ -63,7 +63,7 @@ spyglass estimate ./video.mp4 --objects "hand,screwdriver" --frames 200
 ```
 
 ```text
-Up to $0.333334. Balance: $20.00. You pay only for processed frames.
+Up to $0.34. Balance: $20.00. You pay only for processed frames.
 ```
 
 The `--max-cost` in the next step is a cap in dollars: the job never costs more than that.
@@ -84,7 +84,7 @@ spyglass annotate ./video.mp4 \
 Progress goes to stderr:
 
 ```text
-job job_4f1c9a: up to $0.333334 reserved
+job job_4f1c9a: up to $0.34 reserved
 uploaded 1/1
 job_4f1c9a: queued
 job_4f1c9a: processing
@@ -95,7 +95,7 @@ downloaded 377/377
 The final line goes to stdout:
 
 ```text
-187 images, 412 objects in ./dataset. Used $0.311667 in 94s.
+187 images, 412 objects in ./dataset. Used $0.31 in 94s.
 ```
 
 The numbers on this page are examples. Your job prints its own.

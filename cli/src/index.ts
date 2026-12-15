@@ -214,10 +214,31 @@ const money = (value: string) => {
   if (micro < 1) throw new InvalidArgumentError("Expected a positive dollar amount.");
   return micro;
 };
-/** Never rounded: a printed ceiling must still cover the job when passed to --max-cost. */
+/* Human display only, always in whole cents; JSON output keeps exact *_micro and
+ * *_usd. Which way to round depends on what the number promises:
+ *   dollars      nearest cent: settled amounts and balances.
+ *   dollarsCeil  up: estimates, reservations and "needs X". A printed ceiling
+ *                must still cover the job when passed to --max-cost.
+ *   dollarsFloor down: money that is short, so it never looks like enough.
+ * Same rule as api/src/pricing.ts. */
+const CENT = 10_000; // microdollars
+/** Whole cents to text, by integer arithmetic. A non-zero amount that lands on
+ *  zero cents reads "<$0.01", never "$0.00" (which would look free). */
+const centsText = (cents: number, micro: number) => {
+  if (cents === 0 && micro > 0) return "<$0.01";
+  const abs = Math.abs(cents);
+  return `${cents < 0 ? "-" : ""}$${(abs - (abs % 100)) / 100}.${String(abs % 100).padStart(2, "0")}`;
+};
+/** Cents at or below the amount (also for negative amounts). */
+const centsBelow = (micro: number) => (micro - (((micro % CENT) + CENT) % CENT)) / CENT;
 const dollars = (micro: number | null | undefined) =>
-  micro === null || micro === undefined ? "$0.00"
-    : `$${(micro / 1_000_000).toFixed(6).replace(/(\.\d{2,}?)0+$/, "$1")}`;
+  centsText(Math.sign(micro ?? 0) * centsBelow(Math.abs(micro ?? 0) + CENT / 2) || 0, micro ?? 0);
+const dollarsCeil = (micro: number) => centsText(-centsBelow(-micro) || 0, micro);
+const dollarsFloor = (micro: number) => centsText(centsBelow(micro), micro);
+/** A balance next to the cost it has to cover: rounded down when it falls short. */
+const balanceFor = (balance: number, cost: number) => (balance < cost ? dollarsFloor : dollars)(balance);
+/** The user's own --max-cost: exact (2 to 6 decimals), so it is never inflated. */
+const authorized = (micro: number) => `$${(micro / 1_000_000).toFixed(6).replace(/(\.\d{2,}?)0+$/, "$1")}`;
 type Options = { objects: string; format: string; frames: number; dedup?: number; interval?: number; maxCost?: number; output: string; wait: boolean; discoverFrames: number };
 const fileSpecs = (files: Awaited<ReturnType<typeof collect>>) => files.map(({ name, size }) => ({ name, size }));
 const settings = (files: Awaited<ReturnType<typeof collect>>, o: Options) => ({
@@ -364,7 +385,7 @@ async function submit(config: object, files: Awaited<ReturnType<typeof collect>>
     progress("results_expired", { job: job.id }, `${job.id}: its results were deleted; starting a new job, which costs again`);
   }
   if (job.state === "failed" || job.state === "cancelled") throw new CliError(job.error ?? `Job ${job.state}.`, 1, `job_${job.state}`, job.id);
-  progress("job_reserved", { job: job.id, max_cost_micro: job.reserved_micro, max_cost_usd: job.reserved_usd }, `job ${job.id}: up to ${dollars(job.reserved_micro)} reserved`);
+  progress("job_reserved", { job: job.id, max_cost_micro: job.reserved_micro, max_cost_usd: job.reserved_usd }, `job ${job.id}: up to ${dollarsCeil(job.reserved_micro)} reserved`);
   if (job.state === "uploading") {
     for (const [i, file] of files.entries()) {
       await upload(job.id, file);
@@ -414,12 +435,12 @@ annotation(program.command("estimate")).action(async (input, o: Options) => {
         net_max_cost_micro: annotate.max_cost_micro, net_max_cost_usd: annotate.max_cost_micro / 1_000_000,
         balance_micro: discover.balance_micro, balance_usd: discover.balance_usd,
         affordable: discover.balance_micro >= total, breakdown: annotate.breakdown },
-      `Up to ${dollars(total)} authorized, ${dollars(annotate.max_cost_micro)} net (discovery included). Balance: ${dollars(discover.balance_micro)}. You pay only for processed frames.`);
+      `Up to ${dollarsCeil(total)} authorized, ${dollarsCeil(annotate.max_cost_micro)} net (discovery included). Balance: ${balanceFor(discover.balance_micro, total)}. You pay only for processed frames.`);
   }
   const data = await estimate(settings(files, o));
   const parts = [data.breakdown.video_frames ? `${data.breakdown.video_frames} video frames` : "",
     data.breakdown.images ? `${data.breakdown.images} images` : ""].filter(Boolean).join(" + ");
-  print(data, `Up to ${dollars(data.max_cost_micro)}${parts ? ` (${parts})` : ""}. Balance: ${dollars(data.balance_micro)}. You pay only for processed frames.`);
+  print(data, `Up to ${dollarsCeil(data.max_cost_micro)}${parts ? ` (${parts})` : ""}. Balance: ${balanceFor(data.balance_micro, data.max_cost_micro)}. You pay only for processed frames.`);
 });
 
 
@@ -439,7 +460,7 @@ async function authorize(maxCostUsd: number | undefined, estimateMicro: () => Pr
   const rl = createInterface({ input: process.stdin, output: process.stderr });
   try {
     const answer = await Promise.race([
-      rl.question(`Maximum charge: ${dollars(total)}\nAvailable balance: ${dollars(balance)}\nContinue? [y/N] `),
+      rl.question(`Maximum charge: ${dollarsCeil(total)}\nAvailable balance: ${balanceFor(balance, total)}\nContinue? [y/N] `),
       new Promise<string>((resolve) => rl.once("close", () => resolve(""))),
     ]);
     if (!/^y(es)?$/i.test(answer.trim()))
@@ -556,7 +577,7 @@ ${partial} inputs failed; see report.json.` : ""));
       ]);
       if (discoverEst.max_cost_micro + annotateEst.max_cost_micro > budget)
         throw new CliError(
-          `This run needs up to ${dollars(discoverEst.max_cost_micro + annotateEst.max_cost_micro)} authorized (${dollars(annotateEst.max_cost_micro)} net), above --max-cost ${dollars(budget)}. Nothing was charged.`,
+          `This run needs up to ${dollarsCeil(discoverEst.max_cost_micro + annotateEst.max_cost_micro)} authorized (${dollarsCeil(annotateEst.max_cost_micro)} net), above --max-cost ${authorized(budget)}. Nothing was charged.`,
           4, "over_max_cost");
       const config = discoverSettings(files, o.discoverFrames, true);
       const key = jobKey([config, files.map((f) => [f.source, f.mtime]), "auto", budget]);
@@ -565,7 +586,7 @@ ${partial} inputs failed; see report.json.` : ""));
       if (!(await resumableJob(key))
           && discoverEst.balance_micro < discoverEst.max_cost_micro + annotateEst.max_cost_micro)
         throw new CliError(
-          `This run needs up to ${dollars(discoverEst.max_cost_micro + annotateEst.max_cost_micro)} authorized but the balance is ${dollars(discoverEst.balance_micro)}. Nothing was charged.`,
+          `This run needs up to ${dollarsCeil(discoverEst.max_cost_micro + annotateEst.max_cost_micro)} authorized but the balance is ${dollarsFloor(discoverEst.balance_micro)}. Nothing was charged.`,
           4, "insufficient_balance");
       const discoverJob = await submit(config, files, key, discoverEst.max_cost_micro);
       const done = await follow(discoverJob.id);
@@ -585,7 +606,7 @@ ${partial} inputs failed; see report.json.` : ""));
         `discovered: ${objects}`);
       if (annotateEst.max_cost_micro > budget)
         throw new CliError(
-          `Annotation can cost ${dollars(annotateEst.max_cost_micro)} but only ${dollars(budget)} remains of --max-cost ${dollars(o.maxCost!)}. Stopping before annotation.`,
+          `Annotation can cost ${dollarsCeil(annotateEst.max_cost_micro)} but only ${dollarsFloor(budget)} remains of --max-cost ${authorized(o.maxCost!)}. Stopping before annotation.`,
           4, "over_max_cost", done.id);
     }
     const annotate = settings(files, { ...o, objects });
@@ -662,7 +683,7 @@ program.command("doctor").action(async () => {
 });
 program.command("jobs").action(async () => {
   const data = await json<{ jobs: Job[] }>("/v1/jobs");
-  print(data, data.jobs.map((j) => `${j.id}  ${j.state}  ${dollars(j.used_micro ?? j.reserved_micro)}`).join("\n") || "No jobs.");
+  print(data, data.jobs.map((j) => `${j.id}  ${j.state}  ${j.used_micro == null ? dollarsCeil(j.reserved_micro) : dollars(j.used_micro)}`).join("\n") || "No jobs.");
 });
 program.command("status").argument("<job>", "job id, listed by spyglass jobs").action(async (id) => {
   const job = await json<Job>(`/v1/jobs/${encodeURIComponent(id)}`);
