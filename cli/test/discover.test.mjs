@@ -8,7 +8,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-let server, api, input, jobs, keys, balance, resumeHeaders, expired, uploads, estimateRequests;
+let server, api, input, jobs, keys, balance, resumeHeaders, expired, uploads, uploadsByJob, estimateRequests, expireBetweenLegs;
 
 const concepts = [
   { name: "cat", categories: { animal: 2 }, frames_seen: 2, example_phrases: ["two cats"], verified: null },
@@ -17,7 +17,7 @@ const concepts = [
 ];
 
 before(async () => {
-  jobs = new Map(); keys = new Map(); balance = 20_000_000; resumeHeaders = []; expired = new Set(); uploads = 0; estimateRequests = [];
+  jobs = new Map(); keys = new Map(); balance = 20_000_000; resumeHeaders = []; expired = new Set(); uploads = 0; uploadsByJob = {}; estimateRequests = []; expireBetweenLegs = false;
   server = createServer((req, res) => {
     const json = (body, status = 200) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
     let data = "";
@@ -48,17 +48,32 @@ before(async () => {
         resumeHeaders.push(req.headers["x-spyglass-resume-sequence"]);
         const key = req.headers["idempotency-key"];
         if (keys.has(key)) return json(jobs.get(keys.get(key)));
+        // The 24-hour window closes after discovery completes but before
+        // the annotate leg is created: the real API refuses it outright.
+        if (body.discovery_id && expireBetweenLegs) {
+          expireBetweenLegs = false;
+          return json({ error: { code: "bad_discovery_link",
+            message: "included_discovery_job must be your completed included discovery from the last 24 hours." } }, 400);
+        }
         const id = `job_${jobs.size + 1}`;
         const reserved = body.kind === "discover" ? 250_000 : body.frames * 2_000;
+        // Mirror the real API: a discovery_id annotate is stored without
+        // files/discovery_id, linked to the discovery for refund and assets.
+        const config = body.discovery_id
+          ? { kind: "annotate", objects: body.objects, format: body.format, frames: body.frames,
+              dedup: body.dedup ?? null, interval: body.interval ?? null,
+              included_discovery_job: body.discovery_id, asset_job: body.discovery_id,
+              discovery_refund_micro: 250_000 }
+          : body;
         const job = { id, state: "uploading", reserved_micro: reserved, used_micro: null,
-          reserved_usd: reserved / 1_000_000, used_usd: null, error: null, report: null, config: body };
+          reserved_usd: reserved / 1_000_000, used_usd: null, error: null, report: null, config };
         jobs.set(id, job); keys.set(key, id);
         return json(job, 201);
       }
       const match = req.url.match(/^\/v1\/jobs\/(job_\d+)(\/files\/.+|\/start|\/evidence|\/result(\/.+)?)?$/);
       if (match) {
         const job = jobs.get(match[1]);
-        if (match[2]?.startsWith("/files/")) { uploads++; return json({ ok: true }); }
+        if (match[2]?.startsWith("/files/")) { uploads++; uploadsByJob[job.id] = (uploadsByJob[job.id] ?? 0) + 1; return json({ ok: true }); }
         if (match[2] === "/start") {
           job.state = "completed";
           if (job.config.kind === "discover") {
@@ -220,14 +235,21 @@ test("estimate --objects auto shows discover + annotate + total", async () => {
 test("annotate --objects auto discovers, skips verified-absent, annotates within budget", async () => {
   const dir = await mkdtemp(join(tmpdir(), "spyglass-cli-out-"));
   const output = join(dir, "dataset");
+  const beforeJobs = new Set(jobs.keys()), beforeUploads = uploads;
   const result = await run(["annotate", input, "--objects", "auto", "--frames", "30",
     "--discover-frames", "5", "--max-cost", "0.31", "--output", output]);
   assert.equal(result.code, 0, result.stderr + result.stdout);
   const data = JSON.parse(result.stdout);
   assert.deepEqual(data.discovered_objects, ["cat", "couch"]);
-  const annotateJob = [...jobs.values()].find((j) => j.config.objects?.includes("cat"));
+  const created = [...jobs.values()].filter((j) => !beforeJobs.has(j.id));
+  const annotateJob = created.find((j) => j.config.objects?.includes("cat"));
   assert.deepEqual(annotateJob.config.objects, ["cat", "couch"]);
   assert.ok(annotateJob.config.included_discovery_job, "annotate links the discovery for its refund");
+  assert.equal(annotateJob.config.asset_job, annotateJob.config.included_discovery_job,
+    "auto annotate reuses the discovery assets, like agent-guided");
+  assert.equal(annotateJob.config.files, undefined, "annotate leg sends no file specs");
+  assert.equal(uploads - beforeUploads, 1, "the single input is uploaded once, for discovery only");
+  assert.equal(uploadsByJob[annotateJob.id] ?? 0, 0, "nothing is uploaded to the annotate job");
 });
 
 test("annotate --objects auto keeps the paid annotation when only the discovery expired", async () => {
@@ -383,7 +405,8 @@ test("annotate --discovery-id needs no input and uploads nothing", async () => {
   assert.equal(submitted.code, 0, submitted.stdout + submitted.stderr);
   const job = JSON.parse(submitted.stdout);
   assert.equal(job.discovery_id, discoveryId);
-  assert.equal(job.config.discovery_id, discoveryId);
+  assert.equal(job.config.asset_job, discoveryId, "server points the job at the discovery assets");
+  assert.equal(job.config.included_discovery_job, discoveryId);
   assert.deepEqual(job.config.objects, ["bus", "car"]);
   assert.equal(job.config.files, undefined, "no file specs: the server reuses the discovery media");
   const again = await run([...args, "--no-wait"]);
@@ -473,4 +496,127 @@ test("non-printable Unicode class names are rejected before estimate, like the e
     assert.match(result.stdout + result.stderr, /printable/);
   }
   assert.equal(estimateRequests.length, before, "nothing sent for unrepresentable classes");
+});
+
+test("auto uploads each file exactly once and repeating the command uploads nothing", async () => {
+  const media = await mkdtemp(join(tmpdir(), "spyglass-auto-media-"));
+  await writeFile(join(media, "a.jpg"), "abc");
+  await writeFile(join(media, "b.jpg"), "xyz");
+  const output = join(await mkdtemp(join(tmpdir(), "spyglass-cli-out-")), "dataset");
+  const args = ["annotate", media, "--objects", "auto", "--frames", "10",
+    "--discover-frames", "5", "--max-cost", "0.27", "--output", output];
+  const beforeJobs = new Set(jobs.keys()), beforeUploads = uploads;
+  const first = await run(args);
+  assert.equal(first.code, 0, first.stdout + first.stderr);
+  const created = [...jobs.values()].filter((j) => !beforeJobs.has(j.id));
+  const discovery = created.find((j) => j.config.kind === "discover");
+  const annotate = created.find((j) => j.config.kind !== "discover");
+  assert.equal(uploads - beforeUploads, 2, "two files, two uploads in total");
+  assert.equal(uploadsByJob[discovery.id], 2, "both files went to the discovery job");
+  assert.equal(uploadsByJob[annotate.id] ?? 0, 0, "the annotate leg uploaded nothing");
+  assert.equal(annotate.config.asset_job, discovery.id);
+  assert.equal(annotate.config.included_discovery_job, discovery.id);
+  assert.equal(annotate.config.files, undefined);
+  // Repeating the same command finds the paid annotation before any
+  // discovery: no new job, no upload, no second charge.
+  await rm(output, { recursive: true });
+  const jobsAfterFirst = jobs.size, uploadsAfterFirst = uploads;
+  const repeat = await run(args);
+  assert.equal(repeat.code, 0, repeat.stdout + repeat.stderr);
+  assert.equal(JSON.parse(repeat.stdout).id, JSON.parse(first.stdout).id);
+  assert.equal(jobs.size, jobsAfterFirst);
+  assert.equal(uploads, uploadsAfterFirst);
+});
+
+test("resuming an asset-linked auto annotate in uploading uploads nothing", async () => {
+  const output = join(await mkdtemp(join(tmpdir(), "spyglass-cli-out-")), "dataset");
+  const args = ["annotate", input, "--objects", "auto", "--frames", "11",
+    "--discover-frames", "5", "--max-cost", "0.272", "--output", output, "--no-wait"];
+  const first = await run(args);
+  assert.equal(first.code, 0, first.stdout + first.stderr);
+  const annotate = jobs.get(JSON.parse(first.stdout).id);
+  assert.ok(annotate.config.asset_job, "annotate is asset-linked");
+  // The CLI died after creating the annotate but before /start.
+  annotate.state = "uploading";
+  const beforeUploads = uploads;
+  const resumed = await run(args);
+  assert.equal(resumed.code, 0, resumed.stdout + resumed.stderr);
+  assert.equal(JSON.parse(resumed.stdout).id, annotate.id, "same job resumed");
+  assert.equal(uploads, beforeUploads, "start verifies discovery assets; nothing re-uploads");
+  assert.notEqual(annotate.state, "uploading", "the resumed job was started");
+});
+
+test("resuming a legacy classic auto annotate in uploading still receives its files", async () => {
+  const output = join(await mkdtemp(join(tmpdir(), "spyglass-cli-out-")), "dataset");
+  const args = ["annotate", input, "--objects", "auto", "--frames", "12",
+    "--discover-frames", "5", "--max-cost", "0.274", "--output", output, "--no-wait"];
+  const first = await run(args);
+  assert.equal(first.code, 0, first.stdout + first.stderr);
+  const annotate = jobs.get(JSON.parse(first.stdout).id);
+  // A job created by a pre-single-upload CLI: linked for the refund, but it
+  // reads its own uploaded copy, so it has no asset_job.
+  delete annotate.config.asset_job;
+  annotate.state = "uploading";
+  const beforeUploads = uploads;
+  const resumed = await run(args);
+  assert.equal(resumed.code, 0, resumed.stdout + resumed.stderr);
+  assert.equal(JSON.parse(resumed.stdout).id, annotate.id, "same legacy job resumed, not recreated");
+  assert.equal(uploads, beforeUploads + 1, "the legacy job still gets its file uploaded");
+  assert.notEqual(annotate.state, "uploading", "the resumed job was started");
+});
+
+test("retrying auto after the annotate leg failed reuses discovery assets, no upload", async () => {
+  const output = join(await mkdtemp(join(tmpdir(), "spyglass-cli-out-")), "dataset");
+  const args = ["annotate", input, "--objects", "auto", "--frames", "13",
+    "--discover-frames", "5", "--max-cost", "0.276", "--output", output, "--no-wait"];
+  const first = await run(args);
+  assert.equal(first.code, 0, first.stdout + first.stderr);
+  const failed = jobs.get(JSON.parse(first.stdout).id);
+  const discovery = failed.config.asset_job;
+  failed.state = "failed"; // server-side failure frees the discovery link
+  const beforeUploads = uploads;
+  const retry = await run(args);
+  assert.equal(retry.code, 0, retry.stdout + retry.stderr);
+  const retried = jobs.get(JSON.parse(retry.stdout).id);
+  assert.notEqual(retried.id, failed.id, "a new attempt replaces the failed annotate");
+  assert.equal(retried.config.asset_job, discovery, "same discovery assets, discovery not redone");
+  assert.equal(uploads, beforeUploads, "the retry uploads nothing");
+});
+
+test("retrying auto after the annotate leg was cancelled reuses discovery assets, no upload", async () => {
+  const output = join(await mkdtemp(join(tmpdir(), "spyglass-cli-out-")), "dataset");
+  const args = ["annotate", input, "--objects", "auto", "--frames", "14",
+    "--discover-frames", "5", "--max-cost", "0.278", "--output", output, "--no-wait"];
+  const first = await run(args);
+  assert.equal(first.code, 0, first.stdout + first.stderr);
+  const cancelled = jobs.get(JSON.parse(first.stdout).id);
+  const discovery = cancelled.config.asset_job;
+  cancelled.state = "cancelled"; // cancellation frees the discovery link
+  const beforeUploads = uploads, beforeJobs = jobs.size;
+  const retry = await run(args);
+  assert.equal(retry.code, 0, retry.stdout + retry.stderr);
+  const retried = jobs.get(JSON.parse(retry.stdout).id);
+  assert.notEqual(retried.id, cancelled.id, "a new attempt replaces the cancelled annotate");
+  assert.equal(jobs.size, beforeJobs + 1, "only the annotate attempt is recreated");
+  assert.equal(retried.config.asset_job, discovery, "same discovery assets, discovery not redone");
+  assert.equal(uploads, beforeUploads, "the retry uploads nothing");
+});
+
+test("auto stops with a declared error when the discovery expires between legs", async () => {
+  const output = join(await mkdtemp(join(tmpdir(), "spyglass-cli-out-")), "dataset");
+  const args = ["annotate", input, "--objects", "auto", "--frames", "15",
+    "--discover-frames", "5", "--max-cost", "0.28", "--output", output, "--no-wait"];
+  const beforeUploads = uploads, beforeJobs = new Set(jobs.keys());
+  expireBetweenLegs = true; // window closes after discovery, before annotate
+  const result = await run(args);
+  assert.notEqual(result.code, 0, result.stdout + result.stderr);
+  assert.equal(JSON.parse(result.stdout).error.code, "bad_discovery_link",
+    "the expiry is declared, not silently worked around");
+  const created = [...jobs.values()].filter((j) => !beforeJobs.has(j.id));
+  assert.equal(created.length, 1, "no annotate job was created or charged");
+  assert.equal(created[0].config.kind, "discover");
+  assert.equal(created[0].state, "completed");
+  assert.equal(created[0].used_micro, 250_000, "the discovery fee stands as settled");
+  assert.equal(uploads, beforeUploads + 1,
+    "the file uploaded once, for discovery; the refused leg uploaded nothing");
 });

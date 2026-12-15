@@ -1408,9 +1408,17 @@ test("agent-guided: other accounts, unknown and expired discoveries are rejected
   assert.equal(view.reusable_unavailable_reason, "expired");
   assert.equal(view.linked_annotate_job_id, null);
   assert.equal(view.expires_at, old + 86_400);
-  assert.equal((await annotateFrom(a.token, "expired-ann", discovery)).status, 400);
+  // Expiry between the legs: the annotate is refused before any
+  // reservation, so nothing is charged for it and the settled discovery
+  // fee stands as already paid.
+  const settled = await balanceMicro(a.token);
+  const refused = await annotateFrom(a.token, "expired-ann", discovery);
+  assert.equal(refused.status, 400);
+  assert.equal(refused.data.error.code, "bad_discovery_link");
+  assert.equal(await balanceMicro(a.token), settled, "no annotate reservation or charge");
   assert.equal((await call("/v1/estimates", { method: "POST", token: a.token,
     json: { discovery_id: discovery, objects: ["bus"] } })).status, 400);
+  assert.equal(await balanceMicro(a.token), settled);
 });
 
 test("discover view carries candidates, warnings, suggested and experimental rankings", async () => {
@@ -1526,6 +1534,81 @@ test("reusable reflects the linked annotate, and a cancelled annotate frees it",
   view = (await call(`/v1/discoveries/${discovery}`, { token })).data;
   assert.equal(view.reusable, true, "failed/cancelled frees the link for a retry");
   assert.equal(view.linked_annotate_job_id, null);
+});
+
+test("asset-linked annotate cancelled after starting refunds the discovery once; retry reuses assets", async () => {
+  const { token } = await account("cancel-started", 10_000);
+  const before = await balanceMicro(token);
+  const discovery = await guidedDiscovery(token, "cancel-started-disc");
+  const { data: annotate } = await annotateFrom(token, "cancel-started-ann", discovery);
+  assert.equal((await start(token, annotate.id)).data.state, "queued");
+  const cancelled = (await cancel(token, annotate.id)).data;
+  assert.equal(cancelled.state, "cancelled");
+  assert.equal(cancelled.used_micro, 0, "cancelling delivers nothing and charges nothing");
+  assert.equal(await balanceMicro(token), before,
+    "reservation released and the included discovery refunded at cancellation");
+  assert.equal((await call(`/v1/discoveries/${discovery}`, { token })).data.reusable, true,
+    "the cancelled annotate frees the link");
+  // Retry from the same discovery_id: no upload, assets still retained,
+  // and the already-paid refund is not credited a second time.
+  const { data: retry, status } = await annotateFrom(token, "cancel-started-retry", discovery);
+  assert.equal(status, 201, JSON.stringify(retry));
+  assert.equal(retry.config.asset_job, discovery);
+  assert.equal(retry.config.discovery_refund_micro, 0, "refund already paid at cancellation");
+  assert.equal((await start(token, retry.id)).data.state, "queued");
+  assert.equal((await call(`/internal/jobs/${retry.id}/inputs/a.jpg`, { token: lastJob.secret })).data, "abc",
+    "retry reads the discovery inputs; nothing was re-uploaded");
+  await call(`/internal/jobs/${retry.id}/done`, { method: "POST", token: lastJob.secret,
+    json: { report: { images: 1 } } });
+  assert.equal(await balanceMicro(token), before - 2_000,
+    "only the retried image was paid; the discovery refund landed exactly once");
+});
+
+test("asset-linked annotate cancelled while uploading earns no refund yet; retry settles it once", async () => {
+  const { token } = await account("cancel-uploading", 10_000);
+  const before = await balanceMicro(token);
+  const discovery = await guidedDiscovery(token, "cancel-uploading-disc");
+  const { data: annotate } = await annotateFrom(token, "cancel-uploading-ann", discovery);
+  // The single-upload auto flow makes this window near-zero, but the state
+  // exists: never dispatched, so the delivered discovery fee still stands.
+  const cancelled = (await cancel(token, annotate.id)).data;
+  assert.equal(cancelled.state, "cancelled");
+  assert.equal(cancelled.used_micro, 0);
+  assert.equal(await balanceMicro(token), before - 250_000,
+    "annotate reservation released, discovery fee not refunded from uploading");
+  assert.equal((await call(`/v1/discoveries/${discovery}`, { token })).data.reusable, true);
+  const { data: retry, status } = await annotateFrom(token, "cancel-uploading-retry", discovery);
+  assert.equal(status, 201, JSON.stringify(retry));
+  assert.equal(retry.config.discovery_refund_micro, 250_000, "the retry still earns the refund");
+  assert.equal((await start(token, retry.id)).data.state, "queued");
+  await call(`/internal/jobs/${retry.id}/done`, { method: "POST", token: lastJob.secret,
+    json: { report: { images: 1 } } });
+  assert.equal(await balanceMicro(token), before - 2_000,
+    "refund lands once, when the retry settles; only the image was paid");
+});
+
+test("failed asset-linked annotate refunds the discovery once; retry completes without a second refund", async () => {
+  const { token } = await account("failed-linked", 10_000);
+  const before = await balanceMicro(token);
+  const discovery = await guidedDiscovery(token, "failed-linked-disc");
+  const { data: annotate } = await annotateFrom(token, "failed-linked-ann", discovery);
+  assert.equal((await start(token, annotate.id)).data.state, "queued");
+  await call(`/internal/jobs/${annotate.id}/done`, { method: "POST", token: lastJob.secret,
+    json: { error: "Processing failed." } });
+  assert.equal((await call(`/v1/jobs/${annotate.id}`, { token })).data.state, "failed");
+  assert.equal(await balanceMicro(token), before,
+    "failure charges nothing and refunds the included discovery");
+  const { data: retry, status } = await annotateFrom(token, "failed-linked-retry", discovery);
+  assert.equal(status, 201, JSON.stringify(retry));
+  assert.equal(retry.config.asset_job, discovery);
+  assert.equal(retry.config.discovery_refund_micro, 0, "refund already paid at failure");
+  assert.equal((await start(token, retry.id)).data.state, "queued");
+  assert.equal((await call(`/internal/jobs/${retry.id}/inputs/a.jpg`, { token: lastJob.secret })).data, "abc",
+    "discovery inputs survive the failed annotate for the retry");
+  await call(`/internal/jobs/${retry.id}/done`, { method: "POST", token: lastJob.secret,
+    json: { report: { images: 1 } } });
+  assert.equal(await balanceMicro(token), before - 2_000,
+    "only the retried image was paid; the discovery refund landed exactly once");
 });
 
 test("estimates separate final cost, upfront, temporarily required balance and refund", async () => {

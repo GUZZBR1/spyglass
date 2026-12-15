@@ -354,9 +354,11 @@ const settings = (files: Awaited<ReturnType<typeof collect>>, o: Options) => ({
 });
 const discoverSettings = (files: Awaited<ReturnType<typeof collect>>, frames: number, included = false) =>
   ({ kind: "discover", files: fileSpecs(files), frames, included });
-/** Agent-guided annotate/estimate body: no files — the server injects the
- *  discovery's retained inputs. Objects are always explicit here; "auto"
- *  already ran discovery and chose for itself. */
+/** Annotate/estimate body from a discovery: no files — the server injects
+ *  the discovery's retained inputs. Used by agent-guided (--discovery-id,
+ *  objects chosen by the calling agent) and by the second leg of
+ *  --objects auto (objects chosen by the ranking), so in both modes the
+ *  media is uploaded exactly once, for discovery. */
 const discoverySettings = (o: Options) => ({
   discovery_id: o.discoveryId,
   objects: o.objects.split(",").map((s) => s.trim()).filter(Boolean),
@@ -956,7 +958,13 @@ annotation(program.command("annotate"))
       : null;
     const existing = autoKey ? await resumableJob(autoKey) : null;
     if (existing) {
-      const job = await submit(existing.config ?? settings(files, o), files, autoKey!, existing.reserved_micro);
+      // An asset-linked annotate (created from a discovery_id) reads the
+      // discovery's retained inputs: resuming it uploads nothing, even in
+      // uploading. A legacy classic annotate (pre-single-upload CLI, no
+      // asset_job) still expects its own copy, so it gets the files.
+      const assetLinked = Boolean(existing.config?.asset_job ?? existing.config?.discovery_id);
+      const job = await submit(existing.config ?? settings(files, o), assetLinked ? [] : files,
+        autoKey!, existing.reserved_micro);
       if (!o.wait) return print({ ...job, discovered_objects: job.config?.objects ?? existing.config?.objects ?? [] }, job.id);
       const done = await follow(job.id, "re-run the same annotate --objects auto command (same --max-cost and --output) to resume this annotation, or download it when done.");
       warnIntervalNotHonoured(done);
@@ -1008,13 +1016,21 @@ annotation(program.command("annotate"))
           `Annotation can cost ${dollarsCeil(annotateEst.max_cost_micro)} but only ${dollarsFloor(budget)} remains of --max-cost ${authorized(o.maxCost!)}. Stopping before annotation.`,
           4, "over_max_cost", done.id);
     }
+    // Auto's second leg reuses the discovery's retained inputs through
+    // discovery_id, exactly like agent-guided: the files were uploaded
+    // once, for discovery, and are never sent again. The server sets
+    // included_discovery_job and asset_job from it, so the included-fee
+    // refund, the one-annotate-per-discovery link and input retention
+    // behave as before. Explicit objects upload their files as always.
     const annotate = settings(files, { ...o, objects });
-    const config = { ...annotate, ...(discoveryJobId ? { included_discovery_job: discoveryJobId } : {}) };
+    const config = discoveryJobId
+      ? discoverySettings({ ...o, objects, discoveryId: discoveryJobId })
+      : annotate;
     // The same command on the same files resumes the same job; it is never billed twice. --output marks a new run.
     // Auto runs key on files+options only (autoKey, looked up before any
     // discovery); explicit objects key on the full config minus the link.
     const key = autoKey ?? jobKey([annotate, files.map((f) => [f.source, f.mtime]), resolve(o.output), o.maxCost]);
-    const job = await submit(config, files, key, budget);
+    const job = await submit(config, discoveryJobId ? [] : files, key, budget);
     if (!o.wait) return print(discovered ? { ...job, discovered_objects: discovered.map((c) => c.name) } : job, job.id);
     const done = await follow(job.id, "re-run the same annotate command (same --max-cost and --output) to resume this annotation, or download it when done.");
     warnIntervalNotHonoured(done);

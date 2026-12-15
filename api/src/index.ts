@@ -1146,8 +1146,8 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     // temporarily required across both legs, US$0.25 refunded when the
     // linked annotate settles, US$0.10 final). max_cost_micro stays the
     // upfront maximum for THIS job, which is what --max-cost caps.
-    // The classic link (files re-uploaded, --objects auto) prices the same
-    // refund as the discovery_id path.
+    // The legacy classic link (files re-uploaded, old --objects auto CLI)
+    // prices the same refund as the discovery_id path.
     const linkedJob = discovery?.linked ?? (config.included_discovery_job
       ? await env.DB.prepare("SELECT * FROM jobs WHERE id = ? AND user_id = ?")
           .bind(config.included_discovery_job, me.id).first<Job>() : null);
@@ -1224,8 +1224,8 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
         .bind(config.included_discovery_job, me.id).first<Job>();
       const linkedConfig = discovery?.linkedConfig
         ?? (linked && !linked.purged_at ? JSON.parse(linked.config) as Config : null);
-      // The classic link (files uploaded again, --objects auto) still
-      // requires an included discovery. The discovery_id path may also
+      // The legacy classic link (files uploaded again, old --objects auto
+      // CLI) still requires an included discovery. The discovery_id path may also
       // reuse a standalone discovery — it just earns no refund, because
       // the fee was the standalone price, already settled.
       if (!linked || linked.state !== "completed" || linked.unit !== "micro_usd" ||
