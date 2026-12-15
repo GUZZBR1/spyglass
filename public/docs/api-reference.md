@@ -24,7 +24,12 @@ Every error has this shape:
 {"error": {"code": "over_max_cost", "message": "This job can cost $0.50, above the authorized maximum."}}
 ```
 
-See [Limits and errors](/docs/limits-and-errors) for the codes.
+Some errors add optional fields next to `code` and `message`; clients that only read those two keep working:
+
+- `error.retry_after_seconds` on `429 rate_limited`: seconds to wait before retrying. The same value is in the `Retry-After` header, alongside `RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset` (seconds until the one-minute window resets). Wait the full delay instead of retrying in a loop.
+- `error.reason` (and `error.reasons`, when several apply) on `429 limit_reached`: which usage limit refused the job — `active_jobs`, `discovery_quota`, `daily_cap`, `monthly_cap` or `service_budget`. For `active_jobs`, wait for a job to finish or cancel one; the caps are rolling windows with no single reset time, so this response carries no `Retry-After`.
+
+See [Limits and errors](/docs/limits-and-errors) for the codes and the full retry guidance.
 
 ## Try it
 
