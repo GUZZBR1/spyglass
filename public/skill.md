@@ -63,7 +63,9 @@ be inferred safely, ask one focused question. Three modalities, pick by what the
 
 Before estimating, check that every required class is representable as a distinct CLI object:
 `--objects` splits on commas and trims whitespace, accepts at most 10 distinct names of at most
-100 characters without control characters, and the entire value `auto` invokes discovery. For
+100 characters, every character printable (invisible Unicode such as U+200B
+zero-width space or U+202F narrow no-break space is rejected by the engine), and the entire
+value `auto` invokes discovery. For
 example, a class containing a comma or a single class named `auto` cannot be passed unchanged.
 Never silently split, rename or drop a class. Stop and explain the incompatibility unless a
 verified, unambiguous mapping to model prompts and back to the original names and IDs is possible;
@@ -143,9 +145,15 @@ or use Spyglass alone is not that authorization. A sufficiently specific prior a
 its stated scope; do not ask again. Pass the approved maximum as `--max-cost <approved-max>`; never raise it on
 your own. A previous approval covers only the files and plan it named: if this job uploads
 different or additional files, ask again, even when the budget was already approved.
-Enumerate the exact media included in any directory input before approval; immediately before
-upload, verify the directory still resolves to the same authorized files. If it changed, stop and
-obtain authorization for the new set rather than sending additional media.
+Enumerate the exact media included in any directory input before approval and record the
+approved set as a JSON list of `{name, size, mtime}`. Pass it to estimate, discover and
+annotate as `--expect-files <path>`: the CLI refuses to send anything if the input no longer
+resolves to exactly that set (a file added, removed, resized or touched since approval), and
+re-checks each file immediately before uploading it. Estimate also prints the set it priced as
+`approved_files`, which can be saved and passed to the annotate command. Checking the folder
+yourself is not enough — the CLI re-lists it, so only the `--expect-files` contract makes the
+approved scope binding. If it changed, stop and obtain authorization for the new set rather
+than sending additional media.
 
 ### Agent-guided flow (discover, choose, annotate)
 

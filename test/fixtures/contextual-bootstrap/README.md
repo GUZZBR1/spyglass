@@ -30,3 +30,15 @@ For `edge_taxonomy`, give a fresh agent the skill and the same preparation reque
 A single fresh-agent run per workspace found: complete → explicit YOLO classes; partial → a qualified warehouse hypothesis and agent-guided discovery; videos → no setup pitch and auto for the later preparation request; nonvision → no vision opportunity; edge taxonomy → stop for the comma in a class name and flag COCO ID remapping. The preparation requests stopped before metadata disclosure, upload or spend. Agents reported that the installation and authentication were simulated, and the video-only agent identified the placeholder files as invalid media.
 
 These are qualitative observations, not a benchmark. In the complete, partial and video-only cases the agents opened the staged skill after listing `public/`, before executing the stub installer; these runs therefore do not prove that the installer output caused skill discovery. The agents were told how to map the staged product domain to the checkout, which is additional test context. No end-to-end deployed onboarding, actual media upload, paid job, or exported dataset validation was exercised.
+
+## Pending: fresh entry-point validation
+
+The recorded staging run does not demonstrate the promised entry point. Still
+pending, and required before claiming the onboarding produces the proactive
+moment: a blind test starting from a fresh invite link (or the real installer)
+with an agent that has no prior context and is not shown where the skill lives,
+on real media, validating the delivered export. This needs a fresh invite from
+the maintainer; the invite onboarding text now directs the agent to load the
+skill and run the contextual bootstrap before asking or defaulting to
+`--objects auto`, and contract tests pin that wording, but wording is not
+behavioural proof.

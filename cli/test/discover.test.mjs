@@ -375,3 +375,39 @@ test("estimate --discovery-id surfaces final vs upfront vs refund", async () => 
   assert.match(human.stdout, /Final cost up to \$0\.06/);
   assert.match(human.stdout, /temporarily required/);
 });
+
+test("expect-files binds the approved set: added or swapped files are refused before any request", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "spyglass-expect-"));
+  const a = join(dir, "a.jpg");
+  await writeFile(a, "abc");
+  const est = await run(["estimate", dir, "--objects", "car"]);
+  assert.equal(est.code, 0, est.stdout + est.stderr);
+  const manifest = join(dir, "approved.json");
+  await writeFile(manifest, JSON.stringify(JSON.parse(est.stdout).approved_files));
+  // Exact set passes.
+  const ok = await run(["estimate", dir, "--objects", "car", "--expect-files", manifest]);
+  assert.equal(ok.code, 0, ok.stdout + ok.stderr);
+  // A file added after approval is refused, with no estimate request sent.
+  await writeFile(join(dir, "b.jpg"), "xyz");
+  const before = estimateRequests.length;
+  const added = await run(["estimate", dir, "--objects", "car", "--expect-files", manifest]);
+  assert.notEqual(added.code, 0);
+  assert.match(added.stdout + added.stderr, /files_changed|changed since approval/);
+  assert.equal(estimateRequests.length, before, "no metadata sent for the unapproved set");
+  await rm(join(dir, "b.jpg"));
+  // A swapped file (same name, different size) is refused too.
+  await writeFile(a, "abcdef");
+  const swapped = await run(["annotate", dir, "--objects", "car", "--max-cost", "1", "--expect-files", manifest]);
+  assert.notEqual(swapped.code, 0);
+  assert.match(swapped.stdout + swapped.stderr, /files_changed|changed since approval/);
+});
+
+test("non-printable Unicode class names are rejected before estimate, like the engine", async () => {
+  const before = estimateRequests.length;
+  for (const name of ["car\u200b", "city\u202fbus", "car\u007f"]) {
+    const result = await run(["estimate", input, "--objects", name]);
+    assert.notEqual(result.code, 0, name);
+    assert.match(result.stdout + result.stderr, /printable/);
+  }
+  assert.equal(estimateRequests.length, before, "nothing sent for unrepresentable classes");
+});

@@ -212,7 +212,54 @@ async function collect(input: string) {
   return Promise.all(paths.map(async (path) => ({ path, name: basename(path), size: (await stat(path)).size, mtime: (await stat(path)).mtimeMs, source: resolve(path) })));
 }
 
-async function upload(jobId: string, file: { path: string; name: string; size: number }) {
+/** The engine rejects concepts Python's str.isprintable() rejects: control,
+ * format, surrogate, private-use, unassigned and separator characters other
+ * than the ASCII space (e.g. U+200B, U+202F). Mirror that here and in the API
+ * so an unrepresentable class fails before estimate/upload, not in the GPU job. */
+const NON_PRINTABLE = /(?:\p{C}|[^\P{Z} ])/u;
+function checkObjects(objects: string) {
+  if (objects.trim() === "auto") return;
+  const names = objects.split(",").map((n) => n.trim()).filter(Boolean);
+  if (!names.length || names.length > 10 || new Set(names).size !== names.length
+    || names.some((n) => n.length > 100 || NON_PRINTABLE.test(n)))
+    throw new CliError("Give 1 to 10 distinct printable concepts of at most 100 characters (invisible Unicode such as U+200B or U+202F is not printable).", 2, "bad_input");
+}
+
+type ApprovedFile = { name: string; size: number; mtime: number };
+const approvedFiles = (files: Awaited<ReturnType<typeof collect>>): ApprovedFile[] =>
+  files.map(({ name, size, mtime }) => ({ name, size, mtime })).sort((a, b) => a.name.localeCompare(b.name));
+
+/** Collect, and when the agent approved an exact file set (--expect-files, the
+ * approved_files manifest from estimate or one the agent recorded while
+ * enumerating), refuse to proceed if the input now resolves to anything else:
+ * a file added, removed, resized or touched since approval is not sent. */
+async function collectApproved(input: string, expectFiles?: string) {
+  const files = await collect(input);
+  if (!expectFiles) return files;
+  let expected: unknown;
+  try { expected = JSON.parse(await readFile(expectFiles, "utf8")); }
+  catch { throw new CliError(`--expect-files must be a JSON file with the approved file list: ${expectFiles}`, 2, "bad_input"); }
+  const list = (Array.isArray(expected) ? expected : (expected as { approved_files?: unknown })?.approved_files) as ApprovedFile[] | undefined;
+  if (!Array.isArray(list) || list.some((f) => typeof f?.name !== "string" || typeof f?.size !== "number" || typeof f?.mtime !== "number"))
+    throw new CliError("--expect-files must list [{name, size, mtime}] (the approved_files from estimate).", 2, "bad_input");
+  const want = [...list].sort((a, b) => a.name.localeCompare(b.name));
+  const got = approvedFiles(files);
+  if (JSON.stringify(want) !== JSON.stringify(got)) {
+    const changed = got.filter((f) => !want.some((w) => w.name === f.name && w.size === f.size && w.mtime === f.mtime)).map((f) => f.name);
+    const missing = want.filter((w) => !got.some((f) => f.name === w.name)).map((w) => w.name);
+    throw new CliError(`Input changed since approval; nothing was sent. Changed or added: ${changed.join(", ") || "none"}. Missing: ${missing.join(", ") || "none"}. Re-enumerate and get approval for the new set.`, 2, "files_changed");
+  }
+  return files;
+}
+
+async function upload(jobId: string, file: { path: string; name: string; size: number; mtime?: number }) {
+  // The bytes must still be the ones collect() approved: a file swapped or
+  // touched between listing and upload is refused, never silently sent.
+  if (file.mtime) {
+    const now = await stat(file.path).catch(() => null);
+    if (!now || now.size !== file.size || now.mtimeMs !== file.mtime)
+      throw new CliError(`File changed since it was listed, refusing to upload: ${file.name}. Re-run so the new file is part of the approved set.`, 2, "files_changed");
+  }
   const target = `/v1/jobs/${jobId}/files/${encodeURIComponent(file.name)}`;
   const send = async (path: string, start: number, end: number) => (await request(path, {
     method: "PUT", duplex: "half", headers: { "content-length": String(end - start + 1) },
@@ -285,7 +332,7 @@ const dollarsFloor = (micro: number) => centsText(centsBelow(micro), micro);
 const balanceFor = (balance: number, cost: number) => (balance < cost ? dollarsFloor : dollars)(balance);
 /** The user's own --max-cost: exact (2 to 6 decimals), so it is never inflated. */
 const authorized = (micro: number) => `$${(micro / 1_000_000).toFixed(6).replace(/(\.\d{2,}?)0+$/, "$1")}`;
-type Options = { objects: string; format: string; frames: number; dedup?: number; interval?: number; maxCost?: number; output: string; wait: boolean; discoverFrames: number; discoveryId?: string };
+type Options = { expectFiles?: string; objects: string; format: string; frames: number; dedup?: number; interval?: number; maxCost?: number; output: string; wait: boolean; discoverFrames: number; discoveryId?: string };
 const fileSpecs = (files: Awaited<ReturnType<typeof collect>>) => files.map(({ name, size }) => ({ name, size }));
 const settings = (files: Awaited<ReturnType<typeof collect>>, o: Options) => ({
   files: fileSpecs(files), objects: o.objects.split(",").map((s) => s.trim()).filter(Boolean),
@@ -438,6 +485,7 @@ const annotation = (command: Command) => command
   .addOption(new Option("--format <format>", "coco: one JSON file with boxes and masks; yolo: a text file of boxes per image; yolo-seg: a text file of mask outlines per image").default("coco", "coco"))
   .addOption(new Option("--frames <n>", "most frames to produce from videos; you pay per processed frame ($0.10/min at 1 FPS)").argParser(integer).default(100, "100, max: 2,000"))
   .option("--discover-frames <n>", "Only with --objects auto. Discovery is included, up to 20 sampled frames.", integer, 20)
+  .option("--expect-files <path>", "JSON approved file list [{name,size,mtime}] (estimate prints it as approved_files); refuse if the input no longer resolves to exactly that set")
   .option("--interval <seconds>", "time between video frames", number)
   .option("--dedup <difference>", "drop near-identical video frames, e.g. 2", number);
 
@@ -524,6 +572,7 @@ async function resumableJob(key: string): Promise<Job | null> {
 }
 
 annotation(program.command("estimate")).action(async (input, o: Options) => {
+  checkObjects(o.objects);
   checkDiscoveryInput(input, o);
   if (o.discoveryId) {
     const data = await estimate(discoverySettings(o));
@@ -535,7 +584,7 @@ annotation(program.command("estimate")).action(async (input, o: Options) => {
       : b ? ` Final cost up to ${dollarsCeil(b.final_cost_micro ?? data.max_cost_micro)}, all upfront, no refund.` : "";
     return print(data, `Up to ${dollarsCeil(data.max_cost_micro)}${parts ? ` (${parts})` : ""} reusing discovery ${o.discoveryId}, no upload.${money} Balance: ${balanceFor(data.balance_micro, data.max_cost_micro)}. You pay only for processed frames.`);
   }
-  const files = await collect(input);
+  const files = await collectApproved(input, o.expectFiles);
   if (o.objects.trim() === "auto") {
     const [discover, annotate] = await Promise.all([
       estimate(discoverSettings(files, o.discoverFrames, true)),
@@ -558,13 +607,13 @@ annotation(program.command("estimate")).action(async (input, o: Options) => {
         net_max_cost_micro: annotate.max_cost_micro, net_max_cost_usd: annotate.max_cost_micro / 1_000_000,
         budget,
         balance_micro: discover.balance_micro, balance_usd: discover.balance_usd,
-        affordable: discover.balance_micro >= total, breakdown: annotate.breakdown },
+        affordable: discover.balance_micro >= total, breakdown: annotate.breakdown, approved_files: approvedFiles(files) },
       `Final cost up to ${dollarsCeil(annotate.max_cost_micro)} (discovery included). Upfront ${dollarsCeil(total)} is temporarily required from balance: ${dollarsCeil(discover.max_cost_micro)} discovery, refunded when the linked annotate settles, plus ${dollarsCeil(annotate.max_cost_micro)} annotation. Balance: ${balanceFor(discover.balance_micro, total)}. You pay only for processed frames.`);
   }
   const data = await estimate(settings(files, o));
   const parts = [data.breakdown.video_frames ? `${data.breakdown.video_frames} video frames` : "",
     data.breakdown.images ? `${data.breakdown.images} images` : ""].filter(Boolean).join(" + ");
-  print(data, `Up to ${dollarsCeil(data.max_cost_micro)}${parts ? ` (${parts})` : ""}. Balance: ${balanceFor(data.balance_micro, data.max_cost_micro)}. You pay only for processed frames.`);
+  print({ ...data, approved_files: approvedFiles(files) }, `Up to ${dollarsCeil(data.max_cost_micro)}${parts ? ` (${parts})` : ""}. Balance: ${balanceFor(data.balance_micro, data.max_cost_micro)}. You pay only for processed frames.`);
 });
 
 
@@ -603,10 +652,11 @@ program.command("discover")
   .option("--standalone", "pay the flat $0.25 with no refund: by default discovery is included, so annotating from its discovery_id refunds the fee (an abandoned discovery still pays it)")
   .option("--max-cost <usd>", "cap on the upfront amount this command may take (the $0.25 discovery fee, refunded later only if annotated); required in JSON/non-interactive mode, confirmed interactively otherwise", money)
   .option("--no-wait", "submit the job and return at once: the job ID in human mode, the full job object in JSON mode")
-  .action(async (input, o: { frames: number; maxCost?: number; wait: boolean; standalone?: boolean }) => {
+  .option("--expect-files <path>", "JSON approved file list [{name,size,mtime}]; refuse if the input no longer resolves to exactly that set")
+  .action(async (input, o: { frames: number; maxCost?: number; wait: boolean; standalone?: boolean; expectFiles?: string }) => {
     requireCapWhenNonInteractive(o.maxCost); // before any download
     ui().plan(["upload", "discover"]);
-    const files = await collect(input);
+    const files = await collectApproved(input, o.expectFiles);
     // Included by default: the agent-guided flow (discover, choose classes,
     // annotate --discovery-id) earns the refund; --standalone opts out.
     const config = discoverSettings(files, o.frames, !o.standalone);
@@ -694,6 +744,7 @@ annotation(program.command("annotate"))
   .action(async (input, o: Options) => {
     const started = Date.now();
     requireCapWhenNonInteractive(o.maxCost); // before any download
+    checkObjects(o.objects);
     checkDiscoveryInput(input, o);
     if ((await readdir(o.output).catch(() => [])).length) throw new CliError(`Output directory is not empty: ${o.output}`, 2, "output_not_empty");
     if (o.discoveryId) {
@@ -722,7 +773,7 @@ annotation(program.command("annotate"))
       return;
     }
     ui().plan(o.objects.trim() === "auto" ? ["upload", "discover", "label", "export"] : ["upload", "label", "export"]);
-    const files = await collect(input);
+    const files = await collectApproved(input, o.expectFiles);
     let objects = o.objects;
     let budget = await authorize(o.maxCost, async () => {
       if (o.objects.trim() === "auto") {

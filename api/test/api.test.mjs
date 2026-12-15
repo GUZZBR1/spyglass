@@ -355,10 +355,21 @@ test("an agent with only the invite link gets full setup from the initial HTML, 
     return Object.fromEntries([...line.matchAll(/--([\w-]+) ([^\s,]+)/g)].map((m) => [m[1], m[2]]));
   };
   const estimate = params("estimate"), annotate = params("annotate");
-  for (const key of ["objects", "discover-frames", "frames"])
+  for (const key of ["objects", "frames"])
     assert.equal(estimate[key], annotate[key], `estimate and annotate examples share --${key}`);
   assert.equal(annotate["max-cost"], "<approved-cap-usd>", "cap is the approved-budget placeholder");
   assert.doesNotMatch(section, /--max-cost [\d.]/, "no literal --max-cost amount to copy");
+  // Invite entry point reconciles with the contextual bootstrap: load the
+  // skill and inspect local context before asking or defaulting to auto.
+  assert.match(section, /Load the operating instructions before asking the user anything/);
+  assert.match(section, /contextual bootstrap/);
+  assert.match(section, /inspect it locally and read-only first/);
+  assert.match(section, /explicit classes when a complete taxonomy exists/);
+  assert.match(section, /agent-guided discovery when an objective/);
+  assert.match(section, /--objects auto only when there is no usable class list/);
+  assert.doesNotMatch(section, /Ask the user what dataset they want/);
+  assert.ok(section.indexOf("contextual bootstrap") < section.indexOf("spyglass estimate"),
+    "bootstrap comes before any estimate example");
   // Single source of truth: the pill copies exactly this text with the real URL substituted.
   const script = page.match(/<script>([\s\S]*?)<\/script>/)[1];
   const code = "inv_" + "b".repeat(32);
@@ -519,6 +530,19 @@ test("active job list finds an old active job behind newer finished ones", async
   assert.equal(recent.some((j) => j.id === old.id), false);
   const active = (await call("/v1/jobs?active=1", { token })).data.jobs;
   assert.deepEqual(active.map((j) => j.id), [old.id]);
+});
+
+test("non-printable Unicode concepts are refused at estimate, matching the engine", async () => {
+  const { token } = await account("printable", 500);
+  for (const name of ["car\u200b", "city\u202fbus", "car\u007f"]) {
+    const res = await call("/v1/estimates", { method: "POST", token,
+      json: { files: [{ name: "a.jpg", size: 3 }], objects: [name], frames: 1 } });
+    assert.equal(res.status, 400, name);
+    assert.equal(res.data.error.code, "bad_objects");
+  }
+  const ok = await call("/v1/estimates", { method: "POST", token,
+    json: { files: [{ name: "a.jpg", size: 3 }], objects: ["city bus"], frames: 1 } });
+  assert.equal(ok.status, 200);
 });
 
 test("discover standalone is a flat US$0.25, settled once on success", async () => {
