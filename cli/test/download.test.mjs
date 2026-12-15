@@ -111,3 +111,13 @@ test("download still refuses a folder holding a real dotfile", async () => {
   assert.match(result.stdout + result.stderr, /output_not_empty|not empty/);
   assert.equal(await readFile(join(output, ".git", "HEAD"), "utf8"), "ref: refs/heads/main", "nothing was touched");
 });
+
+test("download refuses an output path that is a file, untouched", async () => {
+  const output = join(scratch, "a-file");
+  await writeFile(output, "not a directory");
+
+  const result = await runDownload(output);
+  assert.notEqual(result.code, 0);
+  assert.match(result.stdout + result.stderr, /not a usable directory/);
+  assert.equal(await readFile(output, "utf8"), "not a directory");
+});

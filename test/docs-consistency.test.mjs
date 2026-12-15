@@ -85,7 +85,23 @@ test("the estimator command samples at the 1 FPS it prices", () => {
 test("every next.config.ts link, header and rewrite target resolves", () => {
   // The Link headers and rewrites in next.config.ts point agents at these
   // paths; renaming or deleting one would silently advertise a 404. Most
-  // are public files, three are generated routes under src/app/.
+  // are public files, three are generated routes under src/app/. Link and
+  // rewrite targets are read out of the config itself, so a new one is
+  // guarded the day it is added; the fixed list covers header sources,
+  // which name paths without pointing at them.
+  const config = read("next.config.ts");
+  const pointed = [
+    ...[...config.matchAll(/<(\/[^>]+)>/g)].map((match) => match[1]),
+    ...[...config.matchAll(/destination: "(\/[^":]+)"/g)].map((match) => match[1]),
+  ];
+  assert.ok(pointed.length >= 8, "next.config.ts targets not found");
+  for (const target of new Set(pointed))
+    assert.ok(
+      existsSync(path.join(root, "public", target))
+        || existsSync(path.join(root, "public", `${target}.md`)) // a docs page: /docs/privacy -> public/docs/privacy.md
+        || existsSync(path.join(root, "src/app", target, "route.ts")),
+      `next.config.ts points at ${target}, which resolves to no public file or route`,
+    );
   const targets = [
     "public/llms.txt",
     "src/app/llms-full.txt/route.ts",

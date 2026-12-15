@@ -366,13 +366,17 @@ function checkDiscoveryInput(input: string | undefined, o: Options) {
 // a dataset may land where only these sit, and they are removed at
 // publish time. Any other entry, dotfiles included (.git above all),
 // still blocks: existing files are never overwritten or mixed into.
-const OS_JUNK = new Set([".DS_Store", "Thumbs.db", "desktop.ini"]);
+const OS_JUNK = new Set([".ds_store", "thumbs.db", "desktop.ini"]);
 async function outputEntries(output: string) {
-  const entries = await readdir(output, { withFileTypes: true }).catch(() => []);
-  return {
-    blockers: entries.filter((e) => !(e.isFile() && OS_JUNK.has(e.name))),
-    junk: entries.filter((e) => e.isFile() && OS_JUNK.has(e.name)).map((e) => e.name),
-  };
+  // Only a missing directory counts as empty. A file, an unreadable
+  // directory or any other failure refuses here, before a job is created
+  // or charged, instead of surfacing as a raw rename error at the end.
+  const entries = await readdir(output, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return [];
+    throw new CliError(`Output path is not a usable directory: ${output}`, 2, "output_not_empty");
+  });
+  const junk = (e: (typeof entries)[number]) => e.isFile() && OS_JUNK.has(e.name.toLowerCase());
+  return { blockers: entries.filter((e) => !junk(e)), junk: entries.filter(junk).map((e) => e.name) };
 }
 
 async function download(jobId: string, output: string) {
