@@ -103,7 +103,8 @@ export function createField(layout: Layout, random: () => number) {
   const inL = runsOf(rows, () => -[0, 0, 1, 2, 3][below(5)], 3, 6);
   const inR = runsOf(rows, () => -[0, 0, 1, 2, 3, 4][below(6)], 3, 6);
 
-  const chart = (x: number, y: number) => x >= left + 1 + inL[y] && x < right - 1 - inR[y] && y >= top + sink[x] && y < bottom - 1 + lap[x];
+  const chart = (x: number, y: number) =>
+    x >= 0 && x < cols && y >= 0 && y < rows && x >= left + 1 + inL[y] && x < right - 1 - inR[y] && y >= top + sink[x] && y < bottom - 1 + lap[x];
   const solid = (x: number, y: number) => x < 0 || x >= cols || y >= rows || chart(x, y);
   const taken = (x: number, y: number) => y >= 0 && owner[y * cols + x] !== 0;
 

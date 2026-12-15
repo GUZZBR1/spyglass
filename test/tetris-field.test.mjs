@@ -44,3 +44,10 @@ for (const [name, layout] of [["desktop", DESKTOP], ["mobile", MOBILE]]) {
     }
   });
 }
+
+test("chart rejects out-of-bounds coordinates", () => {
+  const field = createField(DESKTOP, seeded(11));
+  for (const [x, y] of [[-1, 20], [DESKTOP.cols, 20], [20, -1], [20, DESKTOP.rows]]) {
+    assert.equal(field.chart(x, y), false);
+  }
+});
