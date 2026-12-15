@@ -108,9 +108,15 @@ class Concept:
     frames_seen: int = 0
     example_phrases: list[str] = field(default_factory=list)
     categories: dict[str, int] = field(default_factory=dict)
+    aliases: list[str] = field(default_factory=list)  # original names consolidated into this one
+    frame_indices: list[int] = field(default_factory=list)
 
 
 def _singular(word: str) -> str:
+    if word == "buses":
+        return "bus"
+    if word in {"bus", "glass", "grass", "lens", "series", "species"}:
+        return word  # already singular; stripping s would truncate it
     if word.endswith("ies") and len(word) > 3:
         return word[:-3] + "y"
     if word.endswith(("ches", "shes", "xes", "sses")):
@@ -256,6 +262,16 @@ def aggregate_discoveries(frames: list[list[str]]) -> list[Concept]:
     seen in a single frame is kept but ranked last: the caller decides the
     cut, we only report the evidence.
     """
+    # True synonyms and generic/specific person terms consolidate into one
+    # class; near neighbours that train differently (car/truck,
+    # person/jacket) stay separate. Deliberately short: a class list is
+    # not a thesaurus, and merging distinct objects is worse than listing
+    # both. Original names are preserved as aliases for audit.
+    synonyms = {"man": "person", "men": "person", "woman": "person",
+                "women": "person", "people": "person", "boy": "person",
+                "girl": "person", "child": "person", "children": "person",
+                "bike": "bicycle", "motorbike": "motorcycle",
+                "sofa": "couch", "automobile": "car"}
     by_name: dict[str, Concept] = {}
     for phrases in frames:
         seen_this_frame: set[str] = set()
@@ -295,7 +311,7 @@ _SPAN_PARTS = {
 # Objects named in the plural; singularizing them names something else.
 _PLURAL_OBJECTS = {"glasses", "scissors", "pants", "jeans", "shorts", "trousers"}
 _SPAN_QUANTITIES = {"bunch", "piece", "slice", "handful", "group", "set", "row", "pair"}
-_SPAN_LEAD = {"a", "an", "the", "this", "that", "two", "three", "four", "five",
+_SPAN_LEAD = {"a", "an", "the", "this", "that", "another", "other", "two", "three", "four", "five",
               "six", "seven", "eight", "nine", "ten", "numerous",
               "several", "many", "some", "its", "his", "her", "their"}
 
@@ -335,6 +351,13 @@ def span_concept(span: str) -> str | None:
     return " ".join(words)
 
 
+def _truncated(name: str) -> bool:
+    """Caption cut mid-word ("double-decker bu"): a final fragment of at
+    most two letters that is not a real short noun."""
+    last = name.split()[-1]
+    return len(last) <= 2 and last not in {"tv", "bus", "egg", "hat", "cat", "dog", "cup", "box", "bed", "key", "toy", "bag", "car"}
+
+
 def aggregate_span_discoveries(frames: list[list[Span | str]]) -> list[Concept]:
     """Aggregate per-frame extracted spans, ranked by frame frequency.
 
@@ -342,6 +365,16 @@ def aggregate_span_discoveries(frames: list[list[Span | str]]) -> list[Concept]:
     "stove top"), the compound wins: it is the more specific name, and it
     keeps the evidence gathered under the bare one.
     """
+    # True synonyms and generic/specific person terms consolidate into one
+    # class; near neighbours that train differently (car/truck,
+    # person/jacket) stay separate. Deliberately short: a class list is
+    # not a thesaurus, and merging distinct objects is worse than listing
+    # both. Original names are preserved as aliases for audit.
+    synonyms = {"man": "person", "men": "person", "woman": "person",
+                "women": "person", "people": "person", "boy": "person",
+                "girl": "person", "child": "person", "children": "person",
+                "bike": "bicycle", "motorbike": "motorcycle",
+                "sofa": "couch", "automobile": "car"}
     by_name: dict[str, Concept] = {}
     frames_of: dict[str, set[int]] = {}
     for frame, spans in enumerate(frames):
@@ -349,9 +382,13 @@ def aggregate_span_discoveries(frames: list[list[Span | str]]) -> list[Concept]:
             span = raw.text if isinstance(raw, Span) else raw
             category = raw.category if isinstance(raw, Span) else None
             name = span_concept(span)
-            if not name:
+            if not name or _truncated(name):
                 continue
-            concept = by_name.setdefault(name, Concept(name=name))
+            canonical = synonyms.get(name, name)
+            concept = by_name.setdefault(canonical, Concept(name=canonical))
+            if name != canonical and name not in concept.aliases:
+                concept.aliases.append(name)
+            name = canonical
             if category:
                 concept.categories[category] = \
                     concept.categories.get(category, 0) + 1
@@ -373,5 +410,6 @@ def aggregate_span_discoveries(frames: list[list[Span | str]]) -> list[Concept]:
         concept.example_phrases = list(dict.fromkeys(
             concept.example_phrases + dropped.example_phrases))[:3]
     for name, concept in by_name.items():
-        concept.frames_seen = len(frames_of[name])
+        concept.frame_indices = sorted(frames_of[name])
+        concept.frames_seen = len(concept.frame_indices)
     return sorted(by_name.values(), key=lambda c: (-c.frames_seen, c.name))

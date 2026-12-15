@@ -272,3 +272,27 @@ def test_extractor_keeps_the_label_of_each_span():
     extractor = SpanExtractor.__new__(SpanExtractor)  # skip loading GLiNER
     extractor.model = Model()
     assert extractor.spans(["a chef with a pie"]) == [Span("pie", "food"), Span("chef", "person")]
+
+
+def test_aggregate_consolidates_synonyms_and_rejects_truncated():
+    concepts = aggregate_span_discoveries(
+        [["person", "man", "another person", "woman"],
+         ["bicycle", "bike", "car", "truck", "jacket", "double-decker bu"]])
+    by_name = {c.name: c for c in concepts}
+    assert set(by_name) == {"person", "bicycle", "car", "truck", "jacket"}, by_name.keys()
+    assert set(by_name["person"].aliases) == {"man", "woman"}
+    assert by_name["bicycle"].aliases == ["bike"]
+    assert by_name["person"].frames_seen == 1
+
+
+def test_aggregate_frame_indices_include_synonym_frames_and_bus_survives():
+    concepts = aggregate_span_discoveries(
+        [["cat"], ["man"], ["women"], ["bus", "double-decker bus", "double-decker bu"]])
+    by_name = {c.name: c for c in concepts}
+    assert by_name["person"].frame_indices == [1, 2]
+    assert by_name["person"].frames_seen == 2
+    assert "bus" in by_name and "double-decker bus" in by_name
+    plural = aggregate_span_discoveries([["double-decker bus"], ["two double-decker buses"]])
+    assert [c.name for c in plural] == ["double-decker bus"]
+    assert plural[0].frames_seen == 2
+    assert not any(name.endswith(" bu") for name in by_name)
