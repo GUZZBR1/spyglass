@@ -1,35 +1,70 @@
 ---
 name: spyglass
-description: Turn images or videos into annotated computer vision datasets (boxes and masks). Use when the user wants to label, annotate or segment their own media, build or extend a training dataset, or turn video into training data. You already have the project context; decide the details yourself and ask the user only about budget.
+description: Set up Spyglass and turn images or videos into annotated computer vision datasets. After an agent-led integration, inspect the authorized workspace locally for a relevant opportunity; for dataset requests, infer the workflow from evidence and ask only for decisions or permissions that cannot be inferred.
 ---
 
 # spyglass
 
 Install (Node.js 20+): `npm install -g @spyglass-ai/cli`. Docs: https://spyglass-roan.vercel.app/docs.md
 
-You are running inside the user's project. That project already says what the dataset should be.
-Do not interrogate the user about details you can read or decide. The only questions that are
-theirs are budget and the first upload of private files, and those are one question, asked once,
-with numbers attached.
+Use the calling agent's judgment and the available evidence. Do not ask for details you can
+reliably infer, but do not guess when an ambiguity affects the user's intent or dataset integrity.
+
+## Contextual bootstrap after integration
+
+When you finish an agent-led Spyglass integration and have authorized workspace access, inspect
+the project immediately, even if the user has not asked to label anything. This is an instruction
+to the active agent, not a hook: installing the CLI or making this skill available alone does not
+run it. Respect explicit user instructions to skip or limit inspection. Search only the authorized
+workspace, locally and read-only; do not access secrets, ignored/private locations outside that
+scope, or send project content to a service. Do not install tools, change files, run project code,
+call the Spyglass API, estimate, upload or spend as part of this bootstrap.
+
+Look at relevant README and training configuration/code, class maps (`data.yaml`, COCO categories,
+label maps), dataset layouts and media paths. Use bounded file listings and targeted reads; avoid
+reading media contents or assuming that a file is unannotated just from its extension. Identify
+the project objective, task (detection or segmentation), expected class names and IDs, export
+format, and candidate media where supported by evidence. Distinguish existing labeled datasets
+from potentially unannotated media, and note ambiguity or conflicting taxonomies.
+
+- **Strong evidence:** A relevant vision task, compatible media and a clear need or plausible
+  opportunity are supported by concrete files. Briefly propose a plan with media, classes and
+  format where known, citing paths for each inference. Call unlabeled status a hypothesis unless
+  verified. Say that no files were uploaded and no money spent.
+- **Partial evidence:** A relevant vision objective and possible media exist, but classes, format
+  or labeling need are uncertain. Present a concise hypothesis with the evidence and unknowns;
+  suggest agent-guided discovery when an objective can guide class selection. Do not claim certainty.
+- **Insufficient evidence:** No credible vision use case or media opportunity is established. Do
+  not interrupt the user with a speculative Spyglass pitch. Videos alone establish media, not a
+  labeling need; respond normally to the integration request.
+
+Do not invent numerical confidence scores. Bootstrap is a suggestion, not permission to create a
+dataset. A generic setup request, workspace access, or omitted parameters never authorizes upload,
+spending, modifying files, or running discovery or annotation. For a later dataset request, follow
+the workflow below and obtain any missing authorization before those actions.
 
 ## 1. Read the context before asking anything
 
-- Existing dataset or training code (`data.yaml`, COCO json, label folders, training config,
-  README): its class names are the object names, its format is the output format.
+- Inspect authorized local project context first: README, dataset and training code (`data.yaml`,
+  COCO JSON, label maps, label folders, training config), media paths and their relationships.
+  Find the relevant taxonomy, IDs, task and training format; a nearby but unrelated dataset is not
+  evidence of the intended classes. Treat file names and partial context as hypotheses.
 - The conversation: what the user said they are building names the objects.
 - File and folder names of the media itself.
 
-Object names are short noun phrases (`hand`, `screwdriver`, `red car`). If the context names
-them, use them. Three modalities, pick by what the context gives you:
+Preserve existing class names, spelling, order and IDs; do not silently substitute aliases or
+expand an established taxonomy from discovery. If evidence conflicts or a critical choice cannot
+be inferred safely, ask one focused question. Three modalities, pick by what the context gives you:
 
-1. **Explicit** — the project or conversation names the classes:
+1. **Explicit** — a relevant, sufficiently complete project taxonomy or the conversation names the classes:
    `annotate <input> --objects "a,b"`. No discovery needed.
 2. **Agent-guided** (recommended when there is a contextual objective — the user wants
    *something specific out of* this media, but the exact class names should come from what
    is actually in it): run `discover` first, choose up to 10 classes yourself from its
    `candidates` using the objective, then `annotate --discovery-id <job> --objects "a,b"`.
    The discovery's uploaded media is reused server-side, so there is no second upload.
-3. **Auto** — nothing names the classes and there is no specific objective:
+3. **Auto** — no usable class list and no specific objective to guide selection, including a
+   generic dataset request for a folder containing only videos:
    `annotate <input> --objects auto` with a single `--max-cost` cap. Discovery is included,
    and it labels up to 10 of the concepts found, chosen by frequency ranking alone.
 
@@ -69,11 +104,14 @@ present is real. Whatever sampling you choose here — `--frames`, and `--interv
 when you use them, and the `--format` — repeat exactly in the annotate command; the CLI
 defaults differ per run, and an estimate without the format does not validate it.
 
-## 3. Ask once, about budget
+## 3. Obtain authorization for the concrete plan
 
 Present the plan in one message: what will be uploaded, which objects, how many frames, the
-maximum cost in dollars from the estimate (`max_cost_usd`), and where the dataset will land. Their yes covers that
-upload and that spend. Pass that maximum as `--max-cost <approved-max>`; never raise it on
+maximum cost in dollars from the estimate (`max_cost_usd`), and where the dataset will land.
+Describe discovery and its possible abandoned fee if applicable. Ask together for any missing
+authorization to upload the named files and spend up to that amount; a generic request to set up
+or use Spyglass alone is not that authorization. A sufficiently specific prior approval covers
+its stated scope; do not ask again. Pass the approved maximum as `--max-cost <approved-max>`; never raise it on
 your own. A previous approval covers only the files and plan it named: if this job uploads
 different or additional files, ask again, even when the budget was already approved.
 
@@ -184,6 +222,12 @@ classes with zero detections, failures. Annotations are model output (SAM 3), no
 reviewed; no detection does not prove an object is absent. If a class came back empty, say so
 and suggest the likely cause (name too specific, object absent, frames too sparse) instead of
 silently delivering a dataset missing a class.
+
+Inspect the actual export as well: check the class map and IDs against the intended taxonomy,
+the format and task against the training pipeline, and representative images and annotations
+for missing or malformed labels. Report incompatibilities and review limitations rather than
+claiming training readiness; never overwrite or merge into an existing dataset without verifying
+the mapping and the user's authorization for changes.
 
 ## 6. Optional: audit the merged dataset
 
