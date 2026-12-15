@@ -70,7 +70,7 @@ The error body repeats the wait as `error.retry_after_seconds`, for clients that
 | `error.reason` | Meaning and fix |
 |---|---|
 | `active_jobs` | 4 jobs are already active. Wait for one to finish, or cancel one with `POST /v1/jobs/:id/cancel`. |
-| `discovery_quota` | The daily discovery quota for this account is used up. Try again tomorrow. |
+| `discovery_quota` | The daily discovery quota for this account is used up. It is a rolling 24-hour window, so capacity returns gradually. |
 | `daily_cap` | The account's daily usage limit is used up. It is a rolling 24-hour window, so capacity returns gradually. |
 | `monthly_cap` | The account's monthly usage limit is used up. It is a rolling 30-day window. |
 | `service_budget` | The service-wide budget is used up for now. Try again later. |

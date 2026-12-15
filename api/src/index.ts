@@ -87,8 +87,12 @@ async function rateLimit(env: Env, key: string, max: number) {
     .bind(`${minute}:${key}`).first<{ n: number }>();
   if (row!.n > max) {
     // Seconds until this window rolls over, from the same clock reading that
-    // picked the window. RateLimit-* follows the IETF draft naming;
-    // RateLimit-Reset and Retry-After are both delta-seconds here.
+    // picked the window. RateLimit-Limit/-Remaining/-Reset is the widely
+    // deployed de-facto trio, not the current IETF draft
+    // (draft-ietf-httpapi-ratelimit-headers, which since its -08 revision
+    // defines RateLimit + RateLimit-Policy structured fields instead); the
+    // trio stays for the clients that already read it. RateLimit-Reset and
+    // Retry-After are both delta-seconds here.
     const retryAfter = Math.min(60, Math.max(1, Math.ceil(((minute + 1) * 60_000 - startedMs) / 1000)));
     throw new Fail(429, "rate_limited", "Too many requests. Wait a minute.", {
       retry_after_seconds: retryAfter,
@@ -766,14 +770,18 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
       // Re-read each limit predicate once, after the fact, to name the cause
       // for the client. This read decides nothing (the reservation already
       // failed closed), so a race here can only omit or add a reason, never
-      // admit a job. Global caps collapse into service_budget: which global
-      // window is full is not the client's business. No retry_after_seconds:
+      // admit a job. The two global caps are diagnosed separately only so
+      // the ranking below stays honest (a full global month outranks a
+      // daily cap); they collapse into service_budget before anything
+      // leaves the server, so neither the shared budget nor which global
+      // window is full is exposed. No retry_after_seconds:
       // these are rolling 24h/30d windows and job lifetimes, with no single
       // reset instant to promise.
       const diag = await env.DB.prepare(
         `SELECT (${spentSince("?3")} + ?2 > ?4) AS daily_cap,
                 (${spentSince("?5")} + ?2 > ?6) AS monthly_cap,
-                (${spentGlobalSince("?3")} + ?2 > ?7 OR ${spentGlobalSince("?5")} + ?2 > ?8) AS service_budget,
+                (${spentGlobalSince("?3")} + ?2 > ?7) AS global_daily,
+                (${spentGlobalSince("?5")} + ?2 > ?8) AS global_monthly,
                 ((SELECT COUNT(*) FROM ledger r WHERE r.user_id = ?1 AND r.kind = 'reservation'
                   AND NOT EXISTS (SELECT 1 FROM ledger c WHERE c.ref = r.ref AND c.kind = 'capture')) >= ?9) AS active_jobs,
                 (?12 = 'discover' AND (SELECT COUNT(*) FROM jobs j WHERE j.user_id = ?1 AND j.created_at > ?10
@@ -784,16 +792,29 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
         .bind(me.id, units, at - 86400, Number(env.DAILY_UNIT_CAP), at - 30 * 86400, Number(env.MONTHLY_UNIT_CAP),
           Number(env.GLOBAL_DAILY_UNIT_CAP ?? 50000), Number(env.GLOBAL_MONTHLY_UNIT_CAP ?? 500000),
           LIMITS.activeJobs, at - 86400, includedDiscoverPerDay(env), config.kind)
-        .first<{ daily_cap: number; monthly_cap: number; service_budget: number; active_jobs: number; discovery_quota: number }>();
+        .first<{ daily_cap: number; monthly_cap: number; global_daily: number; global_monthly: number; active_jobs: number; discovery_quota: number }>();
       // Longest-clearing limit first: it is the one that decides when a
-      // retry can succeed, so it becomes the primary reason.
-      const reasons = (["monthly_cap", "daily_cap", "discovery_quota", "service_budget", "active_jobs"] as const)
-        .filter((name) => diag?.[name]);
+      // retry can succeed, so it becomes the primary reason. The global
+      // caps rank by their own window (month before day) and only then
+      // collapse into the single public service_budget reason, so a full
+      // global month is never masked by a daily cap promising a shorter
+      // wait than the block will actually last.
+      const ranked: [string, number | undefined][] = [
+        ["monthly_cap", diag?.monthly_cap],
+        ["service_budget", diag?.global_monthly],
+        ["daily_cap", diag?.daily_cap],
+        ["discovery_quota", diag?.discovery_quota],
+        ["service_budget", diag?.global_daily],
+        ["active_jobs", diag?.active_jobs],
+      ];
+      const reasons = [...new Set(ranked.filter(([, hit]) => hit).map(([name]) => name))];
+      // Windows roll (24h / 30d), they do not reset at midnight: say so
+      // instead of promising "tomorrow".
       const messages: Record<string, string> = {
         active_jobs: "Too many active jobs. Wait for one to finish, or cancel one.",
-        discovery_quota: "Daily discovery quota reached. Try again tomorrow.",
-        daily_cap: "Daily usage limit reached. Try again tomorrow.",
-        monthly_cap: "Monthly usage limit reached.",
+        discovery_quota: "Daily discovery quota reached. Capacity returns as the last 24 hours roll forward.",
+        daily_cap: "Daily usage limit reached. Capacity returns as the last 24 hours roll forward.",
+        monthly_cap: "Monthly usage limit reached. Capacity returns as the last 30 days roll forward.",
         service_budget: "The service budget is used up for now. Try again later.",
       };
       throw new Fail(429, "limit_reached",

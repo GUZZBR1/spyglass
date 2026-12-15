@@ -545,6 +545,8 @@ test("included discovery holds the fee and is capped per account per day", async
   assert.equal(eleventh.status, 429, "included discovery cannot be farmed");
   assert.equal(eleventh.data.error.code, "limit_reached");
   assert.equal(eleventh.data.error.reason, "discovery_quota");
+  assert.equal(eleventh.data.error.message,
+    "Daily discovery quota reached. Capacity returns as the last 24 hours roll forward.");
   assert.equal(await balance(token), 10_000, "cancelled holds are released in full");
 });
 
@@ -692,8 +694,83 @@ test("monthly cap counts purged jobs through the ledger", async () => {
     assert.equal(third.status, 429, "19,800 purged units + 300 exceeds the 20,000 monthly cap");
     assert.equal(third.data.error.code, "limit_reached");
     assert.equal(third.data.error.reason, "monthly_cap");
+    assert.deepEqual(third.data.error.reasons, ["monthly_cap"]);
+    assert.equal(third.data.error.message,
+      "Monthly usage limit reached. Capacity returns as the last 30 days roll forward.");
   } finally {
     sql(`UPDATE ledger SET units = CASE kind WHEN 'reservation' THEN 1 ELSE 0 END WHERE ref IN ('${jobs[0]}', '${jobs[1]}') AND kind IN ('reservation', 'capture')`);
+  }
+});
+
+test("daily cap names itself, with rolling-window wording", async () => {
+  const { token } = await account("daily-cap", 5000);
+  const job = (await create(token, "daily-a")).data;
+  await cancel(token, job.id);
+  // 1,900 captured units inside the last 24h: a 300-frame job crosses the
+  // 2,000 daily cap (test fixture) but neither the 20,000 monthly cap nor
+  // any global cap, so daily_cap must be the only reason named.
+  sql(`UPDATE ledger SET units = 1900 WHERE ref = '${job.id}' AND kind IN ('reservation', 'capture')`);
+  try {
+    const refused = await create(token, "daily-b", { files: [{ name: "v.mp4", size: 3 }], frames: 300, max_cost_micro: 1_000_000 });
+    assert.equal(refused.status, 429);
+    assert.equal(refused.data.error.code, "limit_reached");
+    assert.equal(refused.data.error.reason, "daily_cap");
+    assert.deepEqual(refused.data.error.reasons, ["daily_cap"]);
+    assert.equal(refused.data.error.message,
+      "Daily usage limit reached. Capacity returns as the last 24 hours roll forward.");
+    assert.equal(refused.data.error.retry_after_seconds, undefined);
+    assert.equal(refused.headers.get("retry-after"), null);
+  } finally {
+    sql(`UPDATE ledger SET units = CASE kind WHEN 'reservation' THEN 1 ELSE 0 END WHERE ref = '${job.id}' AND kind IN ('reservation', 'capture')`);
+  }
+});
+
+test("service budget collapses the global caps and outranks a daily cap when the global month is full", async () => {
+  const { token } = await account("service-budget", 10);
+  const daily = await account("service-budget-daily", 5000);
+  const dailyJob = (await create(daily.token, "sb-daily-a")).data;
+  await cancel(daily.token, dailyJob.id);
+  // This account is also over its daily cap for a 300-frame job (see above),
+  // which is what makes the ordering assertion below meaningful.
+  sql(`UPDATE ledger SET units = 1900 WHERE ref = '${dailyJob.id}' AND kind IN ('reservation', 'capture')`);
+  // A foreign reservation two days old: inside the global 30-day window,
+  // outside the global 24h one. At 60,000 units it is over the global
+  // daily cap's value but under the 500,000 global monthly cap, so jobs
+  // must still be admitted; at 500,000 the global month is full.
+  const ref = `global-budget-${run}`;
+  const twoDaysAgo = Math.floor(Date.now() / 1000) - 2 * 86400;
+  sql(`INSERT INTO ledger (user_id, kind, amount, units, ref, at, unit)
+       VALUES ('global-budget-fixture', 'reservation', 0, 60000, '${ref}', ${twoDaysAgo}, 'micro_usd')`);
+  try {
+    const admitted = await create(token, "sb-a");
+    assert.equal(admitted.status, 201, "60,000 global units two days ago is under the monthly global cap");
+    await cancel(token, admitted.data.id);
+    // While the global month is still under its cap, a refusal caused by
+    // the account's own daily cap must not name service_budget: the
+    // 60,000 two-day-old units only trip it if the global daily/monthly
+    // caps are read against the wrong windows.
+    const dailyOnly = await create(daily.token, "sb-daily-pre", { files: [{ name: "v.mp4", size: 3 }], frames: 300, max_cost_micro: 1_000_000 });
+    assert.equal(dailyOnly.status, 429);
+    assert.deepEqual(dailyOnly.data.error.reasons, ["daily_cap"]);
+    sql(`UPDATE ledger SET units = 500000 WHERE ref = '${ref}'`);
+    const refused = await create(token, "sb-b");
+    assert.equal(refused.status, 429);
+    assert.equal(refused.data.error.code, "limit_reached");
+    assert.equal(refused.data.error.reason, "service_budget");
+    assert.deepEqual(refused.data.error.reasons, ["service_budget"]);
+    assert.equal(refused.data.error.message, "The service budget is used up for now. Try again later.");
+    assert.equal(refused.data.error.retry_after_seconds, undefined);
+    assert.equal(refused.headers.get("retry-after"), null);
+    // The global month clears last, so it — not the daily cap — is the
+    // primary reason and the message must not promise a 24h wait.
+    const both = await create(daily.token, "sb-daily-b", { files: [{ name: "v.mp4", size: 3 }], frames: 300, max_cost_micro: 1_000_000 });
+    assert.equal(both.status, 429);
+    assert.equal(both.data.error.reason, "service_budget");
+    assert.deepEqual(both.data.error.reasons, ["service_budget", "daily_cap"]);
+    assert.equal(both.data.error.message, "The service budget is used up for now. Try again later.");
+  } finally {
+    sql(`DELETE FROM ledger WHERE ref = '${ref}'`);
+    sql(`UPDATE ledger SET units = CASE kind WHEN 'reservation' THEN 1 ELSE 0 END WHERE ref = '${dailyJob.id}' AND kind IN ('reservation', 'capture')`);
   }
 });
 
