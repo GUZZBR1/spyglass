@@ -290,7 +290,8 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
             image.save(output / "images" / f"{name}.jpg", quality=95)
             width, height = image.size
             if fmt != "coco":
-                lines, dropped = export.yolo_lines(detections, width, height, fmt == "yolo-seg")
+                # From here on only what has a label line: manifest, report and preview must agree with it.
+                lines, detections, dropped = export.yolo_lines(detections, width, height, fmt == "yolo-seg")
                 lossy += dropped
                 (output / "labels" / f"{name}.txt").write_text("".join(line + "\n" for line in lines))
             records.append((f"images/{name}.jpg", width, height, detections))
@@ -331,7 +332,9 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
         **strategy_field,
         "produced": {"video_frames": produced_video, "images": len(records) - produced_video},
         "images": len(records), "objects": sum(counts.values()), "objects_per_class": counts,
-        "images_without_detections": empty, "failures": failures, "near_duplicates_removed": duplicates,
+        "images_without_detections": empty,
+        "classes_without_annotations": [c for c, n in counts.items() if n == 0],
+        "failures": failures, "near_duplicates_removed": duplicates,
         "seconds_total": round(time.monotonic() - started, 2), "seconds_inference": round(inference_seconds, 2),
         "device": info.get("device"),
         "limitations": [

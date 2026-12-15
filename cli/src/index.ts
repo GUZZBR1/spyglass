@@ -17,6 +17,7 @@ import { banner, startScreen } from "./banner/index.js";
 import { CliError as BaseCliError } from "./errors.js";
 import { describe, DESCRIPTION, JOIN } from "./help.js";
 import { fetchPublic } from "./remote.js";
+import { oneLine, safe } from "./safe.js";
 
 const CONFIG = join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "spyglass", "config.json");
 const PACKAGE_VERSION = (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }).version;
@@ -63,12 +64,12 @@ const apiUrl = async () => {
   return url.origin;
 };
 const jsonMode = () => program.opts().json ?? !process.stdout.isTTY;
-const note = (message: string) => process.stderr.write(message + "\n");
+const note = (message: string) => process.stderr.write(safe(message) + "\n");
 /** Progress: human text on a TTY, one JSON object per line on stderr otherwise. */
 const progress = (event: string, data: Record<string, unknown>, text: string) =>
   note(jsonMode() ? JSON.stringify({ event, ...data }) : text);
 const print = (value: unknown, text: string): void => {
-  process.stdout.write((jsonMode() ? JSON.stringify(value) : text) + "\n");
+  process.stdout.write(safe(jsonMode() ? JSON.stringify(value) : text) + "\n");
 };
 
 /** Node fetch hides the real failure in error.cause (ENOTFOUND, ECONNREFUSED, ...).
@@ -123,7 +124,7 @@ type Concept = { name: string; categories: Record<string, number>; frames_seen: 
 type Job = { id: string; state: string; reserved_micro: number; used_micro: number | null;
   reserved_usd: number; used_usd: number | null; error: string | null;
   config?: { objects?: string[]; frames?: number } & Record<string, unknown>;
-  report: { images: number; objects: number; failures: unknown[]; kind?: string; sampled_frames?: number; caption_failed?: number; near_duplicates_removed?: number; preview?: string | null; concepts?: Concept[] } | null };
+  report: { images: number; objects: number; failures: unknown[]; kind?: string; sampled_frames?: number; caption_failed?: number; near_duplicates_removed?: number; preview?: string | null; concepts?: Concept[]; classes_without_annotations?: string[]; images_without_detections?: string[] } | null };
 
 const MAX_BYTES = 2 * 1024 ** 3;
 
@@ -138,7 +139,7 @@ async function fetchLink(link: string) {
   process.on("exit", () => rmSync(folder, { recursive: true, force: true }));
   const path = join(folder, name);
   let received = 0;
-  progress("downloading", { file: name }, `downloading ${name}`);
+  progress("downloading", { file: name }, `downloading ${oneLine(name)}`);
   await pipeline(Readable.fromWeb(response.body as import("node:stream/web").ReadableStream), async function* (source) {
     for await (const chunk of source) {
       if ((received += chunk.length) > MAX_BYTES) throw new CliError("The file is larger than 2 GB.", 2, "bad_input");
@@ -151,10 +152,16 @@ async function fetchLink(link: string) {
 
 async function collect(input: string) {
   if (/^https?:\/\//i.test(input)) return fetchLink(input);
-  const info = await stat(input).catch(() => { throw new CliError(`No such file or directory: ${input}`, 2, "bad_input"); });
-  const paths = info.isDirectory()
-    ? (await readdir(input, { withFileTypes: true })).filter((e) => e.isFile() && !e.name.startsWith(".") && MEDIA.test(e.name)).map((e) => join(input, e.name)).sort()
-    : [input];
+  const info = await stat(input).catch(() => { throw new CliError(`No such file or directory: ${oneLine(input)}`, 2, "bad_input"); });
+  let paths = [input];
+  if (info.isDirectory()) {
+    const entries = await readdir(input, { withFileTypes: true });
+    const ignored = entries.filter((e) => e.isDirectory() || (e.isFile() && !e.name.startsWith(".") && !MEDIA.test(e.name)));
+    if (ignored.length)
+      progress("ignored_inputs", { ignored: ignored.map((e) => e.name) },
+        `warning: ignoring ${ignored.length} unsupported item(s) in ${oneLine(input)}: ${ignored.map((e) => oneLine(e.name)).join(", ")} (subdirectories are not read)`);
+    paths = entries.filter((e) => e.isFile() && !e.name.startsWith(".") && MEDIA.test(e.name)).map((e) => join(input, e.name)).sort();
+  }
   if (!paths.length || !paths.every((p) => MEDIA.test(p))) throw new CliError("No supported images or videos (subdirectories are not read).", 2, "bad_input");
   return Promise.all(paths.map(async (path) => ({ path, name: basename(path), size: (await stat(path)).size, mtime: (await stat(path)).mtimeMs, source: resolve(path) })));
 }
@@ -179,7 +186,7 @@ async function upload(jobId: string, file: { path: string; name: string; size: n
       const part = next++;
       try {
         done[part - 1] = await send(`${target}?upload_id=${id}&part=${part}`, (part - 1) * size, Math.min(part * size, file.size) - 1);
-        progress("upload_part", { file: file.name, part, parts }, `${file.name}: part ${part}/${parts}`);
+        progress("upload_part", { file: file.name, part, parts }, `${oneLine(file.name)}: part ${part}/${parts}`);
       } catch (error) {
         failed = true;
         throw error;
@@ -265,7 +272,7 @@ async function follow(jobId: string, minutes = 90) {
     if (job.state === "completed") return job;
     if (job.state === "failed" || job.state === "cancelled") throw new CliError(job.error ?? `Job ${job.state}.`, 1, `job_${job.state}`, jobId);
   }
-  throw new CliError(`Still running. Check later: spyglass status ${jobId}`, 5, "still_running", jobId);
+  throw new CliError(`Still running remotely; local wait timed out, the job was not cancelled. Resume: spyglass status ${jobId}, then spyglass download ${jobId}`, 5, "still_running", jobId);
 }
 
 program.name("spyglass").description(DESCRIPTION)
@@ -487,6 +494,10 @@ async function datasetSummary(done: Job, output: string, o: Options, started: nu
     `Format: ${o.format}  Objects: ${done.report!.objects}  Time: ${duration}`,
     `Cost: ${dollars(done.used_micro)}${balance ? `  Balance: ${dollars(balance.balance_micro)}` : ""}`,
     ...(summary.preview ? [`Preview: ${summary.preview}`] : []),
+    ...((done.report!.classes_without_annotations?.length)
+      ? [`Warning: no annotations for: ${done.report!.classes_without_annotations.join(", ")}`] : []),
+    ...((done.report!.images_without_detections?.length)
+      ? [`Warning: ${done.report!.images_without_detections.length} image(s) without detections (kept as negatives).`] : []),
     `Report: ${output}/report.json`,
     "Annotations are model-generated, not human reviewed.",
   ].join("\n");
@@ -560,7 +571,10 @@ ${partial} inputs failed; see report.json.` : ""));
       const done = await follow(discoverJob.id);
       discovered = (done.report?.concepts ?? [])
         .filter((c) => c.verified !== false)
-        .sort((a, b) => b.frames_seen - a.frames_seen)
+        .sort((a, b) => b.frames_seen - a.frames_seen
+        || Number(b.verified === true) - Number(a.verified === true)
+        || Object.values(b.categories).reduce((x, y) => x + y, 0) - Object.values(a.categories).reduce((x, y) => x + y, 0)
+        || a.name.localeCompare(b.name))
         .slice(0, 10);
       if (!discovered.length)
         throw new CliError(`Discovery found no ${jsonMode() ? "concepts" : "objects"} to annotate. ${done.used_micro ? `Discovery cost ${dollars(done.used_micro)}; no annotation was charged.` : "Nothing was charged."}`, 1, "no_concepts", done.id);
@@ -668,7 +682,7 @@ describe(program);
 
 const wantsJson = () => !process.argv.includes("--no-json") && (process.argv.includes("--json") || !process.stdout.isTTY);
 for (const command of [program, ...program.commands]) {
-  command.configureOutput({ outputError: (str, write) => { if (!wantsJson()) write(str); } });
+  command.configureOutput({ outputError: (str, write) => { if (!wantsJson()) write(safe(str)); } });
 }
 // A bare `spyglass` welcomes a person with a short start screen; everyone else still gets the usage error.
 const greeting = process.argv.length === 2 ? startScreen() : "";
@@ -679,7 +693,7 @@ if (greeting) {
     if (error.exitCode === 0) process.exit(0);
     if (wantsJson()) {
       const message = String(error.message).replace(/^error:\s*/, "").trim();
-      process.stdout.write(JSON.stringify({ error: { code: "usage", message, hint: "Run spyglass --help for usage." } }) + "\n");
+      process.stdout.write(safe(JSON.stringify({ error: { code: "usage", message, hint: "Run spyglass --help for usage." } })) + "\n");
     }
     process.exit(2);
   }
@@ -687,7 +701,7 @@ if (greeting) {
   const hint = error instanceof BaseCliError ? error.hint ?? HINTS[error.code]?.hint : undefined;
   const next = error instanceof BaseCliError ? error.next : undefined;
   const detail = { error: { code: error.code ?? "error", message: error.message, hint, next }, job: error.job };
-  if (jsonMode()) process.stdout.write(JSON.stringify(detail) + "\n");
+  if (jsonMode()) process.stdout.write(safe(JSON.stringify(detail)) + "\n");
   else note(`error: ${error.message}${hint ? "\n" + hint : ""}${next ? "\nNext: " + next : ""}`);
   process.exit(exit);
 });

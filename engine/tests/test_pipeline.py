@@ -695,6 +695,10 @@ def test_preview_yolo_seg_shows_only_exported_polygons(tmp_path):
     report = annotate([folder], ["screw"], tmp_path / "out", two_regions, "yolo-seg")
     labels = (tmp_path / "out" / "labels" / "000000.txt").read_text().strip().splitlines()
     assert len(labels) == 1, "only the largest contour was exported"
+    manifest = json.loads((tmp_path / "out" / "manifest.json").read_text())
+    assert [o["score"] for o in manifest["images"][0]["objects"]] == [0.9]
+    assert report["objects"] == 1 and report["objects_per_class"] == {"screw": 1}
+    assert report["images_without_detections"] == []
     with Image.open(tmp_path / "out" / "preview.jpg") as sheet:
         pixels = np.asarray(sheet.convert("RGB")).astype(int)
     # Frame scaled 3.75x: dropped region centre ~(277, 202) stays white;
@@ -704,3 +708,18 @@ def test_preview_yolo_seg_shows_only_exported_polygons(tmp_path):
     # Box derives from the exported polygon (ends x=39,y=29 -> 146,108
     # scaled), not the model box (78,58): below/right of it stays white.
     assert (pixels[150, 200] > 240).all(), "no box extending over the dropped region"
+
+
+def test_yolo_seg_image_with_no_usable_polygon_is_empty_everywhere(images, tmp_path):
+    def speck(image, concepts):
+        mask = np.zeros((image.size[1], image.size[0]), bool)
+        mask[0, 0] = True
+        return [{"class_id": 0, "score": 0.9, "box": [0.0, 0.0, 1.0, 1.0], "mask": mask}]
+
+    out = tmp_path / "out"
+    report = annotate([images], ["screw"], out, speck, "yolo-seg")
+    entries = json.loads((out / "manifest.json").read_text())["images"]
+    assert entries and all(entry["objects"] == [] for entry in entries)
+    assert all(path.read_text() == "" for path in (out / "labels").iterdir())
+    assert report["images_without_detections"] == [entry["image"] for entry in entries]
+    assert report["objects"] == 0 and report["classes_without_annotations"] == ["screw"]
