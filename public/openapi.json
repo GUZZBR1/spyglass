@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "description": "spyglass turns images and videos into annotated computer vision datasets (boxes and masks) by naming what to find. The API is in private beta and invite only: there is no public sign-up. Obtain an account token through the spyglass CLI (`spyglass join` with an invite link, or `spyglass login`) and send it as a bearer token. The invite and device-login bootstrap endpoints are intentionally not part of this public description.\n\nMoney is integer microdollars end to end (1 USD = 1,000,000 microdollars); fields ending in `_usd` are decimal dollar views of the same amounts. The server is the price authority: read current prices from `GET /v1/balance` or `POST /v1/estimates`, never compute them client-side. Creating a job reserves its maximum cost against the balance; settlement charges only what was produced and never more than the authorized `max_cost_micro`. Failed and cancelled jobs cost 0. Results are deleted 24 hours after a job finishes.\n\nAuthenticated requests are rate limited to 600 per minute per account (result file downloads have a separate, higher budget). A `429` with code `rate_limited` carries `Retry-After` and `RateLimit-*` headers and `error.retry_after_seconds`; wait that long. A `429` with code `limit_reached` names its cause in `error.reason` and carries no `Retry-After`, because usage caps use rolling windows. Errors always have the shape `{\"error\": {\"code\": \"...\", \"message\": \"...\"}}`.",
+    "description": "spyglass turns images and videos into annotated computer vision datasets (boxes and masks) by naming what to find. The API is in private beta and invite only: there is no public sign-up. Obtain an account token through the spyglass CLI (`spyglass join` with an invite link, or `spyglass login`) and send it as a bearer token. The invite and device-login bootstrap endpoints are intentionally not part of this public description.\n\nMoney is integer microdollars end to end (1 USD = 1,000,000 microdollars); fields ending in `_usd` are decimal dollar views of the same amounts. The server is the price authority: read current prices from `GET /v1/balance` or `POST /v1/estimates`, never compute them client-side. Creating a job reserves its maximum cost against the balance; settlement charges only what was produced and never more than the authorized `max_cost_micro`. Failed and cancelled jobs cost 0. Results are deleted 24 hours after a job finishes.\n\nAuthenticated requests are rate limited to 600 per minute per account (result file downloads have a separate, higher budget). A `429` with code `rate_limited` carries `Retry-After` and `RateLimit-*` headers and `error.retry_after_seconds`; wait that long. A `429` with code `limit_reached` carries no `Retry-After`, because usage caps use rolling windows; it names the exhausted limit in `error.reason` (and every exhausted limit in `error.reasons`) whenever the server can identify it, which a race between concurrent requests can occasionally prevent. Errors always have the shape `{\"error\": {\"code\": \"...\", \"message\": \"...\"}}`.",
     "title": "spyglass API",
     "version": "v1"
   },
@@ -52,8 +52,8 @@
             },
             "description": "Service information. No authentication required."
           },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
+          "500": {
+            "$ref": "#/components/responses/InternalError"
           }
         },
         "security": [],
@@ -82,6 +82,9 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
           }
         },
         "summary": "Get the authenticated account",
@@ -110,6 +113,9 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
           }
         },
         "summary": "Revoke the presented bearer token",
@@ -137,6 +143,9 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
           }
         },
         "summary": "Get balance, current pricing and recent ledger entries",
@@ -178,6 +187,9 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
           }
         },
         "summary": "Estimate a job's maximum cost without reserving anything",
@@ -240,6 +252,9 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
           }
         },
         "summary": "List recent jobs, active jobs, or look up a job by idempotency key",
@@ -306,6 +321,9 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
           }
         },
         "summary": "Create a job and reserve its maximum cost",
@@ -340,6 +358,9 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
           }
         },
         "summary": "Delete a finished job's files now",
@@ -369,6 +390,9 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
           }
         },
         "summary": "Get a job's state, progress, report and cost",
@@ -448,6 +472,9 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
           }
         },
         "summary": "Begin or complete a multipart upload for a large file",
@@ -522,6 +549,9 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
           }
         },
         "summary": "Upload a declared file, or one part of a large file",
@@ -561,6 +591,9 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
           }
         },
         "summary": "Start a job after all its files are uploaded",
@@ -600,6 +633,9 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
           }
         },
         "summary": "Cancel a job; cancellation always costs 0",
@@ -637,6 +673,9 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
           }
         },
         "summary": "List the files of a completed job's dataset",
@@ -665,6 +704,9 @@
             },
             "description": "The file bytes."
           },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -679,6 +721,9 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
           }
         },
         "summary": "Download one file of a completed job's dataset",
@@ -785,6 +830,16 @@
         },
         "description": "The resource is gone: results expired after the 24-hour retention (`expired`), or the request uses a retired credits field (`upgrade_required`)."
       },
+      "InternalError": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        },
+        "description": "Unexpected server error (`internal`). The failure is on the server side; work that did not run is not charged."
+      },
       "NotFound": {
         "content": {
           "application/json": {
@@ -813,7 +868,37 @@
             }
           }
         },
-        "description": "Rate limit or usage cap reached (`rate_limited`, `limit_reached`). No `Retry-After` header is sent; wait a minute before retrying."
+        "description": "Rate limit or usage cap reached. Two different refusals share this status. `rate_limited`: too many requests in the current one-minute window; the response carries `Retry-After` and `RateLimit-*` headers and `error.retry_after_seconds`, all in delta-seconds \u2014 wait that long before retrying. `limit_reached`: a usage cap (active jobs, daily/monthly usage, discovery quota or the service budget) refused the job; it carries no `Retry-After`, because those caps use rolling windows with no single reset instant, and instead names the exhausted limit in `error.reason` and every exhausted limit in `error.reasons` whenever the server can identify it \u2014 a race between concurrent requests can occasionally leave both absent.",
+        "headers": {
+          "RateLimit-Limit": {
+            "description": "Only on `rate_limited`: requests allowed in the current one-minute window.",
+            "schema": {
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "RateLimit-Remaining": {
+            "description": "Only on `rate_limited`: requests remaining in the current window; 0 when this response is sent.",
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "RateLimit-Reset": {
+            "description": "Only on `rate_limited`: delta-seconds until the current window resets; same value as `Retry-After`.",
+            "schema": {
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "Retry-After": {
+            "description": "Only on `rate_limited`: delta-seconds to wait before retrying; same value as `error.retry_after_seconds`. Absent on `limit_reached`.",
+            "schema": {
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        }
       },
       "Unauthorized": {
         "content": {
@@ -920,14 +1005,21 @@
                   "monthly_cap",
                   "service_budget"
                 ],
-                "description": "On `limit_reached` only: the usage limit that refused the job."
+                "description": "On `limit_reached` only: the usage limit that refused the job, when the server can identify it. A race between concurrent requests can occasionally leave it (and `reasons`) absent."
               },
               "reasons": {
                 "type": "array",
                 "items": {
+                  "enum": [
+                    "active_jobs",
+                    "discovery_quota",
+                    "daily_cap",
+                    "monthly_cap",
+                    "service_budget"
+                  ],
                   "type": "string"
                 },
-                "description": "On `limit_reached` only: every usage limit currently refusing, when more than one applies."
+                "description": "On `limit_reached` only: every usage limit currently refusing, present whenever `reason` is; its first entry is the `reason`. Absent together with `reason` when a race prevented identifying the limit."
               }
             },
             "required": [
