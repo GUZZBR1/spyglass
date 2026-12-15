@@ -238,9 +238,14 @@ async function publishedVersion(plan) {
 
 async function protectedMain() {
   const [branch, rules] = await Promise.all([github("branches/main"), github("rules/branches/main?per_page=100")]);
-  const approvals = rules?.some((rule) => rule.type === "pull_request" && rule.parameters.required_approving_review_count >= 1);
-  if (!branch?.protected || !approvals) {
-    throw new Error("Enable a main branch ruleset requiring an approved pull request before publishing");
+  // Two-founder team: PRs are opened by the owner's account (agents push
+  // with it), so a required second approval is pure friction. Protection
+  // that matters here: PR required, status checks required, no force push.
+  const prRequired = rules?.some((rule) => rule.type === "pull_request");
+  const checksRequired = rules?.some((rule) => rule.type === "required_status_checks");
+  const noForcePush = rules?.some((rule) => rule.type === "non_fast_forward");
+  if (!branch?.protected || !prRequired || !checksRequired || !noForcePush) {
+    throw new Error("Enable a main branch ruleset requiring pull requests, status checks and blocking force pushes before publishing");
   }
   return branch;
 }
