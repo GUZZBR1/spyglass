@@ -62,11 +62,14 @@ available on demand, free, for the job's owner only:
 spyglass evidence job_x --json | jq '.evidence.frames[0]'
 ```
 
-Evidence lives and dies with the discovery job: it is inside the same 24-hour
-retention, an explicit job delete removes it immediately, and it is never part of a
+Evidence is accessible for 24 hours after the discovery ends. After that, the detail
+endpoint returns `410` and the compact view omits it even if a linked annotate still
+needs the discovery's inputs. A periodic sweep removes the stored evidence independently
+of those inputs. An allowed explicit job delete removes it immediately, and it is never part of a
 delivered dataset (`concepts.json` carries no evidence). Discoveries recorded before
 evidence existed simply carry no `evidence` field. The job list omits the compact
-field; fetch the single job (`spyglass status <job> --json`) to read it.
+field; fetch the single job (`spyglass status <job> --json`) to read it. Successful
+job and discovery JSON responses use `Cache-Control: no-store`, including the compact view.
 
 ## Label without naming
 

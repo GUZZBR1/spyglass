@@ -648,7 +648,9 @@ test("evidence is compact in the job view, detailed on demand, owner-only, and d
 
   const id = await completeDiscovery("evidence-1");
   assert.ok(storedEvidence(id).evidence, "evidence is stored with the report");
-  const view = (await call(`/v1/jobs/${id}`, { token })).data;
+  const viewResponse = await call(`/v1/jobs/${id}`, { token });
+  assert.equal(viewResponse.headers.get("cache-control"), "no-store", "compact evidence is private");
+  const view = viewResponse.data;
   assert.equal(view.report.evidence, undefined,
     "the stored block itself never rides in the public report");
   assert.deepEqual(view.report.concepts.map((c) => c.name), ["city bus", "bus"]);
@@ -690,9 +692,13 @@ test("evidence is compact in the job view, detailed on demand, owner-only, and d
   const listed = (await call("/v1/jobs", { token })).data.jobs.find((j) => j.id === id);
   assert.equal(listed.evidence, undefined, "job list omits compact evidence");
   assert.ok(listed.candidates, "list candidates unchanged");
-  const byKey = (await call("/v1/jobs?request_key=evidence-1", { token })).data.job;
+  const keyResponse = await call("/v1/jobs?request_key=evidence-1", { token });
+  assert.equal(keyResponse.headers.get("cache-control"), "no-store");
+  const byKey = keyResponse.data.job;
   assert.deepEqual(byKey.evidence, compact, "idempotency lookup is a single-job view");
-  const alias = (await call(`/v1/discoveries/${id}`, { token })).data;
+  const aliasResponse = await call(`/v1/discoveries/${id}`, { token });
+  assert.equal(aliasResponse.headers.get("cache-control"), "no-store");
+  const alias = aliasResponse.data;
   assert.deepEqual(alias.evidence, compact, "discovery recovery alias carries it too");
 
   // Detailed tier: the stored block verbatim, owner-only, no-store.
@@ -748,6 +754,18 @@ test("evidence is compact in the job view, detailed on demand, owner-only, and d
   assert.deepEqual(truncatedView.data.evidence.degradation, minimal.degradation);
   assert.deepEqual((await call(`/v1/jobs/${truncated}/evidence`, { token })).data.evidence,
     minimal);
+
+  for (const [key, block] of [
+    ["null-frame", { version: 1, frames: [null] }],
+    ["malformed-spans", { version: 1, frames: [{ frame: 0, parsed_phrases: ["cat"], spans: [null], parsed_phrases_without_spans: [] }] }],
+    ["invalid-index", { version: 1, frames: [{ frame: 0, parsed_phrases: ["cat"], spans: [], parsed_phrases_without_spans: [3] }] }],
+  ]) {
+    const malformed = await completeDiscovery(`evidence-${key}`, block);
+    const response = await call(`/v1/jobs/${malformed}`, { token });
+    assert.equal(response.status, 200, key);
+    assert.equal(response.data.evidence.available, false, key);
+    assert.deepEqual((await call(`/v1/jobs/${malformed}/evidence`, { token })).data.evidence, block);
+  }
 
   // Older jobs without a block: field omitted, detail 404, nothing invented.
   const legacy = await completeDiscovery("evidence-legacy", null);
@@ -1337,11 +1355,22 @@ test("retention sweep never deletes discovery inputs under a live linked annotat
   sql(`UPDATE jobs SET created_at = ${nowSec - 23 * 3600 - 50 * 60}, updated_at = ${nowSec - 23 * 3600 - 50 * 60} WHERE id = '${discovery}'`);
   const { data: annotate, status } = await annotateFrom(token, "retention-ann", discovery);
   assert.equal(status, 201, JSON.stringify(annotate));
+  sql(`UPDATE jobs SET report = json_set(report, '$.evidence', json('{"version":1,"frames":[{"frame":0,"parsed_phrases":["private detail"],"spans":[],"parsed_phrases_without_spans":[0]}]}')) WHERE id = '${discovery}'`);
+  sql(`UPDATE jobs SET created_at = ${nowSec - 100_000}, updated_at = ${nowSec - 86_000} WHERE id = '${discovery}'`);
+  assert.equal((await call(`/v1/jobs/${discovery}/evidence`, { token })).status, 200,
+    "retention is measured from job completion, not creation");
   // Authorisation expiry passes while the annotate is still uploading;
   // the sweep must keep the physical inputs it will read.
   const old = nowSec - 90_000;
   sql(`UPDATE jobs SET created_at = ${old}, updated_at = ${old} WHERE id = '${discovery}'`);
+  assert.equal((await call(`/v1/jobs/${discovery}/evidence`, { token })).status, 410,
+    "expired evidence is inaccessible even before the sweep");
+  assert.equal((await call(`/v1/jobs/${discovery}`, { token })).data.evidence, undefined);
+  assert.equal((await call(`/v1/discoveries/${discovery}`, { token })).data.evidence, undefined);
+  assert.equal((await call("/v1/jobs?request_key=retention-disc", { token })).data.job.evidence, undefined);
   assert.equal((await fetch(`${API}/cdn-cgi/local/scheduled`)).status, 200);
+  assert.equal(sqlQuery(`SELECT json_extract(report, '$.evidence') AS evidence FROM jobs WHERE id = '${discovery}'`)[0].evidence, null,
+    "the sweep scrubs evidence even while the inputs remain linked");
   const view = (await call(`/v1/discoveries/${discovery}`, { token })).data;
   assert.equal(view.reusable, false);
   assert.equal(view.reusable_unavailable_reason, "linked_annotate_active");

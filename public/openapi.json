@@ -692,7 +692,7 @@
     },
     "/v1/jobs/{id}/evidence": {
       "get": {
-        "description": "Detailed discovery evidence on demand: the stored block verbatim (raw caption answers, parsed phrases, spans, relations, verifier rejections), instead of paying for hundreds of phrases on every job poll — the compact summary rides in the single-job view as `evidence`. Owner-only: another account's job is indistinguishable from a missing one. Free, `cache-control: no-store`, and inside the same 24-hour retention as the job: explicit delete removes it immediately and after the retention purge this returns `410` with code `expired`. `404` when no evidence is stored (annotate job, discovery recorded before evidence existed, or deleted job); `409` while the discovery is still running.",
+        "description": "Detailed discovery evidence on demand: the stored block verbatim (raw caption answers, parsed phrases, spans, relations, verifier rejections), instead of paying for hundreds of phrases on every job poll — the compact summary rides in the single-job view as `evidence`. Owner-only: another account's job is indistinguishable from a missing one. Free, `cache-control: no-store`, and inaccessible 24 hours after discovery ends, even if linked inputs are retained: explicit delete removes it immediately when allowed, and a periodic sweep scrubs the stored block. After expiry this returns `410` with code `expired`. `404` when no evidence is stored (annotate job, discovery recorded before evidence existed, or deleted job); `409` while the discovery is still running.",
         "operationId": "getJobEvidence",
         "responses": {
           "200": {
@@ -1561,7 +1561,7 @@
         "type": "object"
       },
       "EvidenceDetail": {
-        "description": "The full stored discovery evidence block, verbatim: raw caption answers and parsed phrases per frame, every span with its fate, suggested relations with their basis, verifier rejections with scores, and any declared degradation. Owner-only, inside the job's 24-hour retention.",
+        "description": "The full stored discovery evidence block, verbatim: raw caption answers and parsed phrases per frame, every span with its fate, suggested relations with their basis, verifier rejections with scores, and any declared degradation. Owner-only, inaccessible 24 hours after discovery ends.",
         "properties": {
           "id": {
             "pattern": "^job_\\w+$",

@@ -40,7 +40,7 @@ spyglass <command> [options]
 | `discover <input>` | Names the objects in sampled frames, without labeling. Flat $0.25, included by default (refunded by a linked annotate). |
 | `jobs` | Lists the 20 most recent jobs. |
 | `status <job>` | Prints the state of a job. A discover job also carries `candidates`, `suggested` and compact `evidence`. |
-| `evidence <job>` | Prints the full evidence recorded for a discovery job (raw caption answers, every parsed phrase and span). Free, owner-only, expires with the job's 24-hour retention. Pipe `--json` through `jq` instead of reading it whole. |
+| `evidence <job>` | Prints the full evidence recorded for a discovery job (raw caption answers, every parsed phrase and span). Free, owner-only, inaccessible 24 hours after discovery ends. Pipe `--json` through `jq` instead of reading it whole. |
 | `download <job>` | Waits for the job, up to 90 minutes (45 before CLI 0.2.1), then downloads the dataset. |
 | `cancel <job>` | Cancels a job. Costs $0 in any state, except that cancelling an `--objects auto` run while uploading keeps the $0.25 discovery hold. |
 

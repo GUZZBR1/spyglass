@@ -215,8 +215,9 @@ The output carries:
   candidates already fit. The full record (raw caption answers, every parsed phrase and
   span per frame, plus suggested relations) is on demand and free:
   `spyglass evidence <discovery_id> --json`, ideally piped through `jq` instead of read
-  whole. Evidence is owner-only and expires with the job's 24-hour retention; older
-  discoveries may carry no `evidence` field at all.
+  whole. Evidence is owner-only and becomes inaccessible 24 hours after discovery ends,
+  even when linked annotation inputs are retained longer; a periodic sweep removes the
+  stored block. Older discoveries may carry no `evidence` field at all.
 - `reusable`, `reusable_unavailable_reason` and `linked_annotate_job_id` — whether this
   discovery can still back an annotate, and if not, why (`linked_annotate_active`,
   `linked_annotate_completed`, `expired`, `not_completed`) and which annotate holds it.

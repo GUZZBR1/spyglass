@@ -415,7 +415,27 @@ function compactEvidence(stored: unknown, jobId: string) {
   const version = typeof block.version === "number" ? block.version : 1;
   const degradation = block.degradation && typeof block.degradation === "object"
     ? block.degradation : null;
-  if (!Array.isArray(block.frames) || (degradation && block.frames.length === 0))
+  // Never manufacture an empty summary from corrupt or future-incompatible
+  // frame data. Null phrases/indices are valid when extraction was unknown.
+  const validFrame = (raw: unknown) => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
+    const frame = raw as Record<string, unknown>;
+    if (!Number.isInteger(frame.frame) || (frame.frame as number) < 0 || !Array.isArray(frame.spans)) return false;
+    const parsed = frame.parsed_phrases ?? frame.phrases;
+    if (parsed != null && (!Array.isArray(parsed) || parsed.some((p) => typeof p !== "string"))) return false;
+    const without = frame.parsed_phrases_without_spans ?? frame.phrases_without_spans;
+    if (without != null && (!Array.isArray(without) || !Array.isArray(parsed)
+      || without.some((i) => !Number.isInteger(i) || i < 0 || i >= parsed.length))) return false;
+    return frame.spans.every((span) => {
+      if (!span || typeof span !== "object" || Array.isArray(span)) return false;
+      const item = span as Record<string, unknown>;
+      return typeof item.text === "string"
+        && (item.concept == null || typeof item.concept === "string")
+        && (item.dropped_reason == null || typeof item.dropped_reason === "string");
+    });
+  };
+  if (!Array.isArray(block.frames) || (degradation && block.frames.length === 0)
+      || !block.frames.every(validFrame))
     // Includes the engine's minimal degraded block (frames dropped to stay
     // inside its size budget, or preservation failed): declared, with the
     // degradation record carried through, never dressed up as empty.
@@ -526,6 +546,11 @@ function compactEvidence(stored: unknown, jobId: string) {
 }
 
 const ACTIVE_LINK = "('uploading','queued','processing','completed')";
+// Evidence expires with the discovery report, regardless of an annotate
+// job retaining the discovery's inputs for longer. Check at read time as
+// well as in the sweep, which runs periodically and in bounded batches.
+const evidenceExpired = (job: Job) =>
+  ["completed", "failed", "cancelled"].includes(job.state) && job.updated_at <= now() - RETENTION;
 async function view(env: Env, job: Job, options: { evidence?: boolean } = {}) {
   const config = JSON.parse(job.config) as Config;
   const stored = job.report ? JSON.parse(job.report) : null;
@@ -538,7 +563,7 @@ async function view(env: Env, job: Job, options: { evidence?: boolean } = {}) {
   const report = stored && typeof stored === "object" ? { ...stored } : stored;
   if (report) delete report.evidence;
   let evidence = null;
-  if (discovery && options.evidence !== false) {
+  if (discovery && options.evidence !== false && !evidenceExpired(job)) {
     try { evidence = compactEvidence(stored?.evidence, job.id); }
     catch { evidence = { version: 1, available: false,
       detail: { path: `/v1/jobs/${job.id}/evidence`, cli: `spyglass evidence ${job.id}` } }; }
@@ -1347,6 +1372,8 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
         throw new Fail(404, "not_found", "No evidence for this job: evidence is recorded for discover jobs.");
       if (["uploading", "queued", "processing"].includes(job.state))
         throw new Fail(409, "not_ready", `Job is ${job.state}.`);
+      if (evidenceExpired(job))
+        throw new Fail(410, "expired", "Evidence expires 24 hours after the discovery ends.");
       const stored = job.report ? JSON.parse(job.report) : null;
       if (!stored?.evidence || typeof stored.evidence !== "object")
         throw new Fail(404, "not_found",
@@ -1484,7 +1511,14 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
 export default {
   async fetch(request, env, ctx) {
     try {
-      return await route(request, env, ctx);
+      const response = await route(request, env, ctx);
+      // Compact evidence is sensitive too, including on recovery and
+      // idempotency views. Protect all job/discovery JSON responses.
+      const path = new URL(request.url).pathname;
+      if (/^\/v1\/(?:jobs|discoveries)(?:\/|$)/.test(path)
+          && response.headers.get("content-type")?.includes("application/json"))
+        response.headers.set("cache-control", "no-store");
+      return response;
     } catch (error) {
       if (error instanceof URIError) error = new Fail(400, "bad_path", "Malformed URL.");
       if (error instanceof Fail) {
@@ -1518,6 +1552,14 @@ export default {
       `EXISTS (SELECT 1 FROM jobs a WHERE json_extract(a.config, '$.asset_job') = ${id}
          AND (a.state IN ('uploading','queued','processing') OR a.updated_at >= ${cutoff}))`;
     const cutoff = now() - RETENTION;
+    // Drop private caption evidence on its own schedule. An asset-linked
+    // annotate may still need the discovery's inputs, but never its evidence.
+    await env.DB.prepare(`UPDATE jobs SET report = json_remove(report, '$.evidence')
+      WHERE id IN (SELECT id FROM jobs WHERE state IN ('completed','failed','cancelled')
+        AND purged_at IS NULL AND updated_at <= ? AND report IS NOT NULL
+        AND json_extract(config, '$.kind') = 'discover'
+        AND json_type(report, '$.evidence') IS NOT NULL ORDER BY updated_at LIMIT 100)`)
+      .bind(cutoff).run();
     const old = await env.DB.prepare(
       `SELECT id FROM jobs WHERE state IN ('completed','failed','cancelled') AND purged_at IS NULL AND updated_at < ?
        AND NOT ${assetInUse("jobs.id", "?")} ORDER BY updated_at LIMIT 100`)
