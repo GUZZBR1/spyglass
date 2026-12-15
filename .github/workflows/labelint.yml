@@ -10,11 +10,10 @@ permissions:
 
 # One CI per ref, newest wins: a push supersedes the run it replaces, so a
 # pending run can be cancelled instead of burning a full suite per push.
-# Deploy-dependent workflows key off `workflow_run` success, so a cancelled
-# run publishes nothing.
+# Main is never cancelled, so every merge keeps its validation record.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   labelint:
