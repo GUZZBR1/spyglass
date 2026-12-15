@@ -668,7 +668,7 @@ test("discover standalone is a flat US$0.25, settled once on success", async () 
 });
 
 test("evidence is compact in the job view, detailed on demand, owner-only, and dies with purge", async () => {
-  const { token } = await account("evidence", 1000);
+  const { token } = await account("evidence", 2000);
   const { token: other } = await account("evidence-other", 10);
   const evidence = { version: 1,
     frames: [{ frame: 0,
@@ -748,7 +748,8 @@ test("evidence is compact in the job view, detailed on demand, owner-only, and d
     [{ name: "chicken wing", reason: "absent_in_all_checked_frames", threshold: 0.05,
        max_probability: 0.008, candidate_frames: [0] }]);
   assert.deepEqual(compact.truncation.omitted,
-    { span_forms: 0, dropped_spans: 0, parsed_phrases_without_spans_examples: 0 });
+    { concepts: 0, span_forms: 0, dropped_spans: 0,
+      parsed_phrases_without_spans_examples: 0, verifier_rejections: 0 });
   assert.deepEqual(compact.detail,
     { path: `/v1/jobs/${id}/evidence`, cli: `spyglass evidence ${id}` });
   assert.match(compact.note, /not decisions/);
@@ -801,7 +802,8 @@ test("evidence is compact in the job view, detailed on demand, owner-only, and d
   assert.equal(cappedView.evidence.parsed_phrases_without_spans.examples.length, 10);
   assert.equal(cappedView.evidence.parsed_phrases_without_spans.truncated, true);
   assert.deepEqual(cappedView.evidence.truncation.omitted,
-    { span_forms: 2, dropped_spans: 0, parsed_phrases_without_spans_examples: 2 });
+    { concepts: 0, span_forms: 2, dropped_spans: 0,
+      parsed_phrases_without_spans_examples: 2, verifier_rejections: 0 });
   assert.deepEqual(cappedView.evidence.degradation,
     { reason: "evidence_size_budget", dropped: ["raw_caption"] },
     "declared degradation rides in the compact tier, not only the detail");
@@ -830,6 +832,55 @@ test("evidence is compact in the job view, detailed on demand, owner-only, and d
     assert.equal(response.data.evidence.available, false, key);
     assert.deepEqual((await call(`/v1/jobs/${malformed}/evidence`, { token })).data.evidence, block);
   }
+
+  // Malformed roots and destination-less spans degrade declared: stored
+  // evidence that cannot be summarised must not look absent or intact.
+  const rootList = await completeDiscovery("evidence-root-list", [{ version: 1 }]);
+  const rootListView = await call(`/v1/jobs/${rootList}`, { token });
+  assert.equal(rootListView.status, 200);
+  assert.equal(rootListView.data.evidence.available, false,
+    "a list-root block is unavailable evidence, not a pre-evidence job");
+  const rootListDetail = await call(`/v1/jobs/${rootList}/evidence`, { token });
+  assert.equal(rootListDetail.status, 404);
+  assert.match(rootListDetail.data.error.message, /malformed/);
+  const noDestination = await completeDiscovery("evidence-no-destination", { version: 1,
+    frames: [{ frame: 0, parsed_phrases: ["the robot arm"],
+      spans: [{ text: "robot arm", category: "physical object", phrase_index: 0,
+        normalized: null, concept: null, dropped_reason: null }],
+      parsed_phrases_without_spans: [] }],
+    relations: [], verifier_rejections: [], degradation: null });
+  const noDestinationView = await call(`/v1/jobs/${noDestination}`, { token });
+  assert.equal(noDestinationView.status, 200);
+  assert.equal(noDestinationView.data.evidence.available, false,
+    "a span with neither concept nor dropped_reason degrades the block");
+
+  // Global caps: a pathological corpus cannot make the compact tier's
+  // token budget a function of the corpus. 500 transformed concepts and
+  // 100 verifier rejections compact to the declared caps, omissions
+  // counted, and the whole compact block stays small.
+  const pathological = await completeDiscovery("evidence-pathological", { version: 1,
+    frames: [{ frame: 0, raw_caption: null, raw_caption_truncated: false,
+      parsed_phrases: [...Array(500)].map((_, i) => `shade thing${i}`),
+      spans: [...Array(500)].map((_, i) => ({ text: `shade thing${i}`,
+        category: "physical object", phrase_index: i,
+        normalized: `thing${i}`, concept: `thing${i}`, dropped_reason: null })),
+      parsed_phrases_without_spans: [] }],
+    relations: [],
+    verifier_rejections: [...Array(100)].map((_, i) => ({
+      concept: { name: `rejected${i}`, categories: {} },
+      reason: "absent_in_all_checked_frames", threshold: 0.05,
+      candidate_frames: [0], checks: [{ frame: 0, probability: 0.01 }] })),
+    degradation: null },
+    [{ name: "thing0", categories: {}, frames_seen: 1,
+       example_phrases: [], aliases: [], frame_indices: [0] }]);
+  const pathologicalView = (await call(`/v1/jobs/${pathological}`, { token })).data;
+  assert.equal(Object.keys(pathologicalView.evidence.concepts).length, 50);
+  assert.equal(pathologicalView.evidence.verifier_rejections.length, 50);
+  assert.deepEqual(pathologicalView.evidence.truncation.omitted,
+    { concepts: 450, span_forms: 450, dropped_spans: 0,
+      parsed_phrases_without_spans_examples: 0, verifier_rejections: 50 });
+  assert.ok(JSON.stringify(pathologicalView.evidence).length < 25_000,
+    "compact evidence stays inside its token budget on a pathological corpus");
 
   // Older jobs without a block: field omitted, detail 404, nothing invented.
   const legacy = await completeDiscovery("evidence-legacy", null);

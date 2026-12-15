@@ -1346,7 +1346,7 @@
           },
           "concepts": {
             "type": "object",
-            "description": "Per concept, the original span forms that were transformed into it (identical forms, aliases and example phrases are already in candidates). Capped per concept; see truncation.",
+            "description": "Per concept, the original span forms that were transformed into it (identical forms, aliases and example phrases are already in candidates). Capped per concept and in total (most-evidenced concepts kept); see truncation.",
             "additionalProperties": {
               "type": "object",
               "properties": {
@@ -1516,6 +1516,7 @@
           },
           "verifier_rejections": {
             "type": "array",
+            "description": "Concepts removed by visual verification. Capped in total; see truncation.",
             "items": {
               "type": "object",
               "properties": {

@@ -410,14 +410,19 @@ const experimentalNames = (list: Candidate[]) => list
  * field (nothing invented for older jobs), and a malformed or truncated
  * block degrades to `available: false` instead of failing the job view.
  */
-const EVIDENCE_CAPS = { span_forms_per_concept: 5, dropped_spans: 50,
-  parsed_phrases_without_spans_examples: 10 };
+const EVIDENCE_CAPS = { concepts: 50, span_forms_per_concept: 5, dropped_spans: 50,
+  parsed_phrases_without_spans_examples: 10, verifier_rejections: 50 };
 type EvidenceEntry = { form: string; count: number; frames: number[] };
 
 function compactEvidence(stored: unknown, jobId: string) {
-  if (!stored || typeof stored !== "object" || Array.isArray(stored)) return null;
-  const block = stored as Record<string, unknown>;
   const detail = { path: `/v1/jobs/${jobId}/evidence`, cli: `spyglass evidence ${jobId}` };
+  // Absent (pre-evidence job) omits the field; present but malformed must
+  // not look absent — it degrades declared, like any other corrupt block.
+  if (stored == null) return null;
+  if (typeof stored !== "object" || Array.isArray(stored))
+    return { version: 1, available: false, degradation: null, detail,
+      note: "Evidence was recorded in a form this API cannot summarise; the detail endpoint returns it as stored." };
+  const block = stored as Record<string, unknown>;
   const version = typeof block.version === "number" ? block.version : 1;
   const degradation = block.degradation && typeof block.degradation === "object"
     ? block.degradation : null;
@@ -435,9 +440,15 @@ function compactEvidence(stored: unknown, jobId: string) {
     return frame.spans.every((span) => {
       if (!span || typeof span !== "object" || Array.isArray(span)) return false;
       const item = span as Record<string, unknown>;
-      return typeof item.text === "string"
-        && (item.concept == null || typeof item.concept === "string")
-        && (item.dropped_reason == null || typeof item.dropped_reason === "string");
+      // Every span has exactly one destination: the concept it fed, or
+      // the structured reason it was dropped. Neither (or both) is
+      // malformed — it must degrade declared, never vanish silently.
+      const fed = typeof item.concept === "string" && item.concept.length > 0;
+      const droppedSpan = typeof item.dropped_reason === "string"
+        && item.dropped_reason.length > 0;
+      return typeof item.text === "string" && fed !== droppedSpan
+        && (item.concept == null || fed)
+        && (item.dropped_reason == null || droppedSpan);
     });
   };
   if (!Array.isArray(block.frames) || (degradation && block.frames.length === 0)
@@ -506,8 +517,18 @@ function compactEvidence(stored: unknown, jobId: string) {
     b.count - a.count || a.form.localeCompare(b.form);
   let formsOmitted = 0;
   const concepts: Record<string, { span_forms: EvidenceEntry[] }> = {};
-  for (const name of [...forms.keys()].sort()) {
-    const orderedForms = [...forms.get(name)!.values()].sort(byCountThenName);
+  // Global cap, not just per concept: the compact tier's token budget is
+  // a contract, not a function of how pathological the corpus is. The
+  // most-evidenced concepts stay; omissions are counted, never silent.
+  const rankedConcepts = [...forms.entries()]
+    .map(([name, byForm]) => ({ name, orderedForms: [...byForm.values()].sort(byCountThenName),
+      total: [...byForm.values()].reduce((sum, entry) => sum + entry.count, 0) }))
+    .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
+  const keptConcepts = rankedConcepts.slice(0, EVIDENCE_CAPS.concepts);
+  const conceptsOmitted = rankedConcepts.length - keptConcepts.length;
+  for (const { orderedForms } of rankedConcepts.slice(EVIDENCE_CAPS.concepts))
+    formsOmitted += orderedForms.length;
+  for (const { name, orderedForms } of keptConcepts.sort((a, b) => a.name.localeCompare(b.name))) {
     formsOmitted += Math.max(0, orderedForms.length - EVIDENCE_CAPS.span_forms_per_concept);
     concepts[name] = { span_forms: orderedForms.slice(0, EVIDENCE_CAPS.span_forms_per_concept) };
   }
@@ -525,7 +546,8 @@ function compactEvidence(stored: unknown, jobId: string) {
       return [{ name: concept.name,
         reason: typeof rejection.reason === "string" ? rejection.reason : null,
         threshold: typeof rejection.threshold === "number" ? rejection.threshold : null,
-        max_probability: checks.length ? Math.max(...checks) : null,
+        max_probability: checks.length
+          ? checks.reduce((best, p) => Math.max(best, p), checks[0]) : null,
         candidate_frames: Array.isArray(rejection.candidate_frames)
           ? rejection.candidate_frames.filter((f) => Number.isInteger(f)) : [] }];
     });
@@ -541,11 +563,13 @@ function compactEvidence(stored: unknown, jobId: string) {
       examples: withoutExamples,
       truncated: withoutTotal > withoutExamples.length },
     relations_total: Array.isArray(block.relations) ? block.relations.length : 0,
-    verifier_rejections: rejections,
+    verifier_rejections: rejections.slice(0, EVIDENCE_CAPS.verifier_rejections),
     truncation: { caps: EVIDENCE_CAPS, omitted: {
+      concepts: conceptsOmitted,
       span_forms: formsOmitted,
       dropped_spans: Math.max(0, droppedRanked.length - EVIDENCE_CAPS.dropped_spans),
-      parsed_phrases_without_spans_examples: withoutTotal - withoutExamples.length } },
+      parsed_phrases_without_spans_examples: withoutTotal - withoutExamples.length,
+      verifier_rejections: Math.max(0, rejections.length - EVIDENCE_CAPS.verifier_rejections) } },
     detail,
     note: "Evidence, not decisions: transformed forms, dropped spans and parsed phrases without spans are preserved as recorded. Nothing here merges, promotes or removes a candidate; taxonomy is the calling agent's call. Raw captions, full parsed phrases, spans and relations: the detail endpoint.",
   };
@@ -1393,9 +1417,12 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
       if (evidenceExpired(job))
         throw new Fail(410, "expired", "Evidence expires 24 hours after the discovery ends.");
       const stored = job.report ? JSON.parse(job.report) : null;
-      if (!stored?.evidence || typeof stored.evidence !== "object")
+      if (stored?.evidence == null)
         throw new Fail(404, "not_found",
           "No evidence is stored for this job. It may predate evidence recording, or the job was deleted.");
+      if (typeof stored.evidence !== "object" || Array.isArray(stored.evidence))
+        throw new Fail(404, "not_found",
+          "Stored evidence for this job is malformed and cannot be returned.");
       return Response.json({ id: jobId, discovery_id: jobId, evidence: stored.evidence },
         { headers: { "cache-control": "no-store" } });
     }

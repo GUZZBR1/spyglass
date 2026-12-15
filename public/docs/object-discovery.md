@@ -48,7 +48,9 @@ the candidates:
   the class itself in another; the evidence lets the calling agent decide.
 - `parsed_phrases_without_spans` — parsed caption phrases nothing was extracted from, as capped
   examples with the total counted. Caps are declared in `truncation` (`caps` and
-  `omitted`), never silent.
+  `omitted`), never silent — including global caps on how many concepts and
+  verifier rejections the compact tier carries, so its size is a contract,
+  not a function of the corpus. The full block is always in the detail tier.
 - `verifier_rejections` — concepts removed by visual verification, with the reason,
   threshold and best probability, instead of vanishing silently.
 - `counts` and `relations_total` — how much evidence there is in all.
