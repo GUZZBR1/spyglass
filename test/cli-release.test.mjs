@@ -95,6 +95,7 @@ test("CLI release plans follow package changes and recover a partial publish", a
     "BREAKING CHANGE: remove the old flag\n\nCo-authored-by: Ana <ana@example.com>",
     "BREAKING CHANGE: remove the old flag\n\nRelates-to: #84",
     "BREAKING CHANGE: remove the old flag\n\nIssue: #84",
+    "BREAKING CHANGE: remove the old flag\n\nIssue: #84, #85",
   ]) {
     git("checkout", "--quiet", "--detach", feature);
     const footer = commit(`fix(cli): rename an option\n\n${trailer}`, {
