@@ -246,21 +246,37 @@ test("Ctrl+C while waiting detaches: it says so and cancels nothing", { skip: pr
 });
 
 test("an absurd SPYGLASS_POLL_SECONDS is clamped, not a 1 ms busy poll", { skip: process.platform === "win32" }, async () => {
-  const { server, url } = await mockApi();
+  const { server, requests, url } = await mockApi();
   const { home, remove } = await sandbox();
+  let child;
   try {
-    const child = spawn(process.execPath, [CLI, "--api", url, "annotate", home, "--objects", "hand", "--max-cost", "1", "--output", join(home, "out")],
+    child = spawn(process.execPath, [CLI, "--api", url, "annotate", home, "--objects", "hand", "--max-cost", "1", "--output", join(home, "out")],
       { env: { HOME: home, XDG_CONFIG_HOME: home, SPYGLASS_TOKEN: "t", SPYGLASS_POLL_SECONDS: "1000000000000" } });
-    let stderr = "";
+    let stderr = "", exited = false;
     child.stderr.on("data", (c) => { stderr += c; });
-    // Long enough for an unclamped setTimeout overflow to warn and spin.
-    await new Promise((r) => setTimeout(r, 800));
+    child.on("close", () => { exited = true; });
+    const polls = () => requests.filter((r) => r === "GET /v1/jobs/job_1").length;
+    // Synchronise on the first poll actually reaching the API, not on a guess
+    // at how long the CLI takes to get there.
+    const deadline = Date.now() + 10_000;
+    while (polls() === 0) {
+      assert.ok(!exited, `CLI exited before its first poll: ${stderr}`);
+      assert.ok(Date.now() < deadline, `no poll reached the API in 10 s: ${stderr}`);
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    // Clamped to 30 s, so the count stays at exactly one poll through this
+    // window; unclamped, the setTimeout overflow would spin at 1 ms and the
+    // count would be in the hundreds, with the warning on stderr.
+    await new Promise((r) => setTimeout(r, 600));
+    assert.equal(polls(), 1, `expected exactly one poll, saw ${polls()}: ${stderr}`);
     assert.doesNotMatch(stderr, /TimeoutOverflowWarning/, stderr);
     child.kill("SIGINT");
     const signal = await new Promise((resolve) => child.on("close", (_, name) => resolve(name)));
     assert.equal(signal, "SIGINT");
+    assert.equal(polls(), 1, `polling continued after detach: ${requests.join(", ")}`);
     assert.doesNotMatch(stderr, /TimeoutOverflowWarning/, stderr);
   } finally {
+    child?.kill("SIGKILL"); // a failed assert must not leave a spinning CLI behind
     server.closeAllConnections();
     server.close();
     await remove();
