@@ -160,7 +160,8 @@ type Concept = { name: string; categories: Record<string, number>; frames_seen: 
 type Job = { progress?: JobSnapshot["progress"]; id: string; state: string; reserved_micro: number; used_micro: number | null;
   reserved_usd: number; used_usd: number | null; error: string | null;
   config?: { objects?: string[]; frames?: number } & Record<string, unknown>;
-  report: { images: number; objects: number; failures: unknown[]; kind?: string; sampled_frames?: number; caption_failed?: number; near_duplicates_removed?: number; preview?: string | null; concepts?: Concept[]; classes_without_annotations?: string[]; images_without_detections?: string[] } | null };
+  report: { images: number; objects: number; failures: unknown[]; kind?: string; sampled_frames?: number; caption_failed?: number; near_duplicates_removed?: number; preview?: string | null; concepts?: Concept[]; classes_without_annotations?: string[]; images_without_detections?: string[];
+    split?: { status: string; evaluation_ready: boolean; recommended_strategy?: string; group_key?: string; source_count?: number; sources?: { source: string; images: number }[] } } | null };
 
 const MAX_BYTES = 2 * 1024 ** 3;
 
@@ -576,6 +577,8 @@ async function datasetSummary(done: Job, output: string, o: Options, started: nu
     `Format: ${o.format}  Objects: ${done.report!.objects}  Time: ${duration}`,
     `Cost: ${dollars(done.used_micro)}${balance ? `  Balance: ${dollars(balance.balance_micro)}` : ""}`,
     ...(summary.preview ? [`Preview: ${summary.preview}`] : []),
+    ...(done.report!.split?.evaluation_ready === false
+      ? ["Unsplit dataset. Split by source before evaluation."] : []),
     ...((done.report!.classes_without_annotations?.length)
       ? [`Warning: no annotations for: ${done.report!.classes_without_annotations.join(", ")}`] : []),
     ...((done.report!.images_without_detections?.length)

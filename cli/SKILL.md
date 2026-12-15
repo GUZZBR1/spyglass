@@ -120,6 +120,14 @@ silently delivering a dataset missing a class.
 
 ## 6. Optional: audit the merged dataset
 
+A raw Spyglass delivery is unsplit: check `split.evaluation_ready` in
+`report.json` or `manifest.json` before training or evaluating — it is
+`false`, with `split.sources` counting delivered images per source. Split by
+source (the manifest `source` of each frame) before quoting validation
+metrics; `split.source_count: 1` means no honest internal validation set
+exists. Deliveries from before this field existed have no `split` object;
+treat them as unsplit too.
+
 After integrating a delivery into an existing dataset — remapped class IDs, merged folders,
 your own train/val split — you may audit the result with
 [labelint](https://github.com/lehuuchinh/labelint-rust), an independent dataset linter:
@@ -129,8 +137,7 @@ conflicting boxes, and labels a trainer silently drops actually occur.
 
 On a raw Spyglass delivery, investigate these findings before deciding they are expected:
 `split-leakage` is expected only when train and val point to the same images directory
-and the finding describes that shared directory. Split by source before evaluating; the
-manifest records each frame's origin. Other leakage needs investigation. COCO
+and the finding describes that shared directory. Other leakage needs investigation. COCO
 `area-mismatch` can occur because `area` is mask pixels rather than box area; verify it
 against the decoded segmentation mask before accepting it. Do not use an automatic split
 to turn one video's frames into train and validation and call the resulting metrics honest.

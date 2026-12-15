@@ -14,9 +14,11 @@ import { fileURLToPath } from "node:url";
 const CLI = process.env.SPYGLASS_RECORD ?? fileURLToPath(new URL("../dist/index.js", import.meta.url));
 const FIXTURE = new URL("fixtures/contract.json", import.meta.url);
 const job = { id: "job_1", state: "completed", reserved_micro: 2_000, used_micro: 2_000, reserved_usd: 0.002, used_usd: 0.002, error: null, config: { frames: 1 },
-  report: { images: 1, objects: 2, failures: [], preview: "preview.jpg" } };
+  report: { images: 1, objects: 2, failures: [], preview: "preview.jpg",
+    split: { status: "unsplit", evaluation_ready: false, recommended_strategy: "group_by_source",
+      group_key: "source", source_count: 1, sources: [{ source: "a.jpg", images: 1 }] } } };
 const concepts = [{ name: "cat", categories: { animal: 1 }, frames_seen: 1, example_phrases: [], verified: null }];
-let server, api, home, found = concepts;
+let server, api, home, found = concepts, withSplit = true, lastKind = "annotate";
 
 before(async () => {
   home = await mkdtemp(join(tmpdir(), "spyglass-contract-"));
@@ -36,14 +38,19 @@ before(async () => {
             sampled_frames: body.kind === "discover" ? body.frames : 0, discovery_micro: 0 } });
       }
       if (path === "/v1/jobs" && req.method === "POST") {
+        lastKind = body.kind ?? "annotate";
         if (body.max_cost_micro < 1) return json({ error: { code: "over_max_cost", message: "Too costly." } }, 402);
-        const report = body.kind === "discover" ? { ...job.report, kind: "discover", concepts: found } : job.report;
+        const base = withSplit ? job.report : { ...job.report, split: undefined };
+        const report = body.kind === "discover" ? { ...base, split: undefined, kind: "discover", concepts: found } : base;
         return json({ ...job, report });
       }
       if (path === "/v1/jobs") return json(req.url.includes("request_key") ? { job: null } : { jobs: [job] });
       if (path === "/v1/jobs/job_1/result") return json({ files: ["report.json", "preview.jpg"] });
       if (path.startsWith("/v1/jobs/job_1/result/")) return res.writeHead(200).end("{}");
-      if (path === "/v1/jobs/job_1") return json({ ...job, report: { ...job.report, kind: "discover", concepts: found } });
+      if (path === "/v1/jobs/job_1") {
+        const base = withSplit && lastKind !== "discover" ? job.report : { ...job.report, split: undefined };
+        return json({ ...job, report: { ...base, kind: "discover", concepts: found } });
+      }
       if (path === "/v1/jobs/job_1/cancel") return json({ ...job, state: "cancelled", used_micro: 0, used_usd: 0 });
       return json({ error: { code: "not_found", message: "Unknown job." } }, 404);
     });
@@ -88,4 +95,25 @@ test("work commands without a TTY answer exactly as on main", async () => {
   results.nothingFound = await run(["annotate", ...auto, "--max-cost", "0.01", "--output", "four"]);
   if (process.env.SPYGLASS_RECORD) return writeFileSync(FIXTURE, JSON.stringify(results, null, 2) + "\n");
   assert.deepEqual(results, JSON.parse(readFileSync(FIXTURE, "utf8")));
+});
+
+test("unsplit state reaches the agent in JSON and the human summary in one line", async () => {
+  const json = await run(["annotate", "a.jpg", "--objects", "cat", "--max-cost", "0.01", "--output", "unsplit-json"]);
+  assert.equal(json.code, 0, json.stderr);
+  assert.deepEqual(JSON.parse(json.stdout).report.split, job.report.split);
+  const human = await run(["--no-json", "annotate", "a.jpg", "--objects", "cat", "--max-cost", "0.01", "--output", "unsplit-human"]);
+  assert.equal(human.code, 0, human.stderr);
+  assert.equal(human.stdout.match(/Unsplit dataset\. Split by source before evaluation\./g)?.length, 1, human.stdout);
+});
+
+test("an old report without split neither crashes nor gains a false warning", async () => {
+  withSplit = false;
+  try {
+    const human = await run(["--no-json", "annotate", "a.jpg", "--objects", "cat", "--max-cost", "0.01", "--output", "old-report"]);
+    assert.equal(human.code, 0, human.stderr);
+    assert.doesNotMatch(human.stdout, /Unsplit dataset/);
+    const json = await run(["annotate", "a.jpg", "--objects", "cat", "--max-cost", "0.01", "--output", "old-report-json"]);
+    assert.equal(json.code, 0, json.stderr);
+    assert.equal(JSON.parse(json.stdout).report.split, undefined);
+  } finally { withSplit = true; }
 });

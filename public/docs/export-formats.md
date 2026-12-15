@@ -47,11 +47,17 @@ The points are normalized to 0 to 1. Each object keeps only its largest outline.
 YOLO and YOLO-seg datasets include a `data.yaml`:
 
 ```yaml
+# Spyglass delivery: UNSPLIT. train and val point at the same images.
+# Validation metrics from this file are not meaningful until you split
+# by source (see manifest.json: split.recommended_strategy).
 train: images
 val: images
+spyglass:
+  split_status: unsplit
+  evaluation_ready: false
 names:
   0: "hand"
   1: "screwdriver"
 ```
 
-`train` and `val` point at the same folder. Split the dataset by source before you evaluate a model. See [Known limitations](/docs/known-limitations).
+`train` and `val` point at the same folder: the delivery is one unsplit set, and the `spyglass:` block says so in the file itself. Split the dataset by source before you evaluate a model; `split.sources` in `manifest.json` and `report.json` counts delivered images per source. See [Known limitations](/docs/known-limitations).

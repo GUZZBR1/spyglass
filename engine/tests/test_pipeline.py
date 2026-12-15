@@ -769,3 +769,59 @@ def test_preview_legend_wraps_long_names_inside_their_column(images, tmp_path):
         assert sheet.size[0] == 1440
         # One row of frames (300) plus a legend taller than one 18px row.
         assert sheet.size[1] > 300 + 26
+
+
+@pytest.mark.parametrize("fmt", ["coco", "yolo", "yolo-seg"])
+def test_unsplit_state_in_manifest_and_report(images, tmp_path, fmt):
+    """Multi-source job: identical structured split object in both files,
+    per-source counts summing to delivered images. The images fixture holds
+    a.png and b.png, one delivered image each."""
+    out = tmp_path / "out"
+    report = annotate([images], ["hand"], out, fake, fmt)
+    manifest = json.loads((out / "manifest.json").read_text())
+    on_disk = json.loads((out / "report.json").read_text())
+    expected = {
+        "status": "unsplit",
+        "evaluation_ready": False,
+        "recommended_strategy": "group_by_source",
+        "group_key": "source",
+        "source_count": 2,
+        "sources": [{"source": "a.png", "images": 1}, {"source": "b.png", "images": 1}],
+    }
+    assert report["split"] == expected
+    assert on_disk["split"] == expected
+    assert manifest["split"] == expected
+    assert sum(s["images"] for s in expected["sources"]) == report["images"] == 2
+    if fmt == "coco":
+        assert report["limitations"][3] == "Dataset is unsplit; split by source before evaluating."
+        assert not (out / "data.yaml").exists()
+    else:
+        assert report["limitations"][3] == \
+            "data.yaml uses the same images for train and val; split by source before evaluating."
+        yaml = (out / "data.yaml").read_text()
+        assert yaml == (
+            "# Spyglass delivery: UNSPLIT. train and val point at the same images.\n"
+            "# Validation metrics from this file are not meaningful until you split\n"
+            "# by source (see manifest.json: split.recommended_strategy).\n"
+            "train: images\n"
+            "val: images\n"
+            "spyglass:\n"
+            "  split_status: unsplit\n"
+            "  evaluation_ready: false\n"
+            "names:\n"
+            '  0: "hand"\n')
+
+
+@pytest.mark.parametrize("fmt", ["coco", "yolo", "yolo-seg"])
+def test_unsplit_state_single_source(tmp_path, fmt):
+    """One source: source_count 1, stated honestly -- group_by_source cannot
+    produce an internal validation set from a single source."""
+    folder = tmp_path / "in"
+    folder.mkdir()
+    Image.new("RGB", (100, 80), "white").save(folder / "only.png")
+    out = tmp_path / "out"
+    report = annotate([folder], ["hand"], out, fake, fmt)
+    assert report["split"]["source_count"] == 1
+    assert report["split"]["sources"] == [{"source": "only.png", "images": 1}]
+    assert report["split"]["evaluation_ready"] is False
+    assert json.loads((out / "manifest.json").read_text())["split"] == report["split"]
