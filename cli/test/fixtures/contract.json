@@ -31,12 +31,12 @@
   },
   "overCap": {
     "code": 4,
-    "stdout": "{\"error\":{\"code\":\"over_max_cost\",\"message\":\"Annotation (up to $10.00) plus the $0.00 discovery hold exceeds --max-cost $0.01. Nothing was charged.\",\"hint\":\"The job would exceed --max-cost. Re-estimate, then raise the cap only with the user's approval.\",\"next\":\"spyglass estimate <input> --objects <list>\"}}\n",
+    "stdout": "{\"error\":{\"code\":\"over_max_cost\",\"message\":\"This run needs up to $10.00 authorized ($10.00 net), above --max-cost $0.01. Nothing was charged.\",\"hint\":\"The job would exceed --max-cost. Re-estimate, then raise the cap only with the user's approval.\",\"next\":\"spyglass estimate <input> --objects <list>\"}}\n",
     "stderr": ""
   },
   "noMaxCost": {
     "code": 2,
-    "stdout": "{\"error\":{\"code\":\"usage\",\"message\":\"required option '--max-cost <usd>' not specified\",\"hint\":\"Run spyglass --help for usage.\"}}\n",
+    "stdout": "{\"error\":{\"code\":\"max_cost_required\",\"message\":\"--max-cost is required in JSON and non-interactive mode. Estimate first, then pass the authorized cap.\"}}\n",
     "stderr": ""
   },
   "badNumber": {
