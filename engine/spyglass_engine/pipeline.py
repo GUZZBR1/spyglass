@@ -345,7 +345,13 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
     # the same selection through, avoiding a second video probe and decode pass.
     notify = on_progress or (lambda *_: None)
     notify("extracting", 0, None, 0)
-    selected, failures, duplicates, workdir = selection or frames.select(inputs, max_frames, interval, dedup)
+    selection = selection or frames.select(inputs, max_frames, interval, dedup)
+    selected, failures, duplicates, workdir = selection
+    # Requested vs effective interval, from the allocator itself: the user
+    # must not discover a widened spacing only after downloading. Absent
+    # only when a caller hand-built a plain-tuple selection.
+    sampling = getattr(selection, "sampling", None)
+    sampling_field = {"sampling": sampling} if sampling else {}
     with workdir:
         if not selected:
             raise frames.InputError(f"no usable input: {failures}")
@@ -426,6 +432,7 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
         "classes": concepts, "format": fmt, "model": info, **strategy_field,
         "split": split_state,
         "settings": {"max_frames": max_frames, "interval": interval, "dedup_threshold": dedup},
+        **sampling_field,
         "annotation_origin": "model, not human reviewed", "images": entries})
     # Produced split by source type: the API prices video frames and still
     # images at different rates, so settlement needs both counts.
@@ -433,6 +440,7 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
     produced_video = sum(1 for e in entries if e["source"].lower().endswith(video_exts))
     report = {
         **strategy_field,
+        **sampling_field,
         "split": split_state,
         "produced": {"video_frames": produced_video, "images": len(records) - produced_video},
         "images": len(records), "objects": sum(counts.values()), "objects_per_class": counts,
@@ -447,7 +455,10 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
             "Each frame is annotated on its own; objects are not tracked across frames.",
             ("Dataset is unsplit; split by source before evaluating." if fmt == "coco" else
              "data.yaml uses the same images for train and val; split by source before evaluating."),
-        ] + ([f"{lossy} instances lost parts or were skipped in polygon export."] if lossy else []),
+        ] + ([f"Requested interval {sampling['requested_interval_seconds']}s was not honoured: "
+              f"effective spacing {sampling['effective_interval_seconds']}s ({sampling['reason']})."]
+             if sampling and sampling["interval_honoured"] is False else [])
+        + ([f"{lossy} instances lost parts or were skipped in polygon export."] if lossy else []),
     }
     preview_started = time.monotonic()
     # The preview is visual evidence, not the dataset: a failure here must

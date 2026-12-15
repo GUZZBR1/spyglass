@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from array import array
 from bisect import bisect_right
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -339,29 +340,193 @@ def near_duplicate(a, b, threshold):
     return ImageStat.Stat(ImageChops.difference(a, b)).mean[0] < threshold
 
 
+def allocate_video_frames(durations, caps, budget):
+    """Split a shared frame budget across videos, in proportion to duration.
+
+    `caps[i]` is the most video i may take: the frames it actually has, and
+    with an interval the most that interval allows, so a short video never
+    samples denser than asked and its unused share goes to longer videos
+    instead of being lost. Every video gets one frame first (the caller only
+    calls this when the budget covers that); the rest is shared by duration
+    -- the same time spacing for every video, as far as integer frames and
+    the caps allow -- by largest remainder, redistributing whatever a capped
+    video cannot take. A video the proportion would round to zero still
+    gets one frame, taken from the largest share, so no source vanishes
+    while the budget covers one frame each. Deterministic: remainder ties
+    go to the longer video, then to the earlier source. The sum never
+    exceeds `budget`.
+    """
+    allocation = [0] * len(caps)
+    remaining = budget
+    while remaining > 0:
+        active = [i for i in range(len(caps)) if allocation[i] < caps[i]]
+        if not active:
+            break
+        weights = [max(durations[i], 0.0) for i in active]
+        if not any(weights):
+            weights = [1.0] * len(active)
+        total = sum(weights)
+        ideal = {i: remaining * w / total for i, w in zip(active, weights, strict=True)}
+        given = 0
+        for i in active:
+            take = min(caps[i] - allocation[i], int(ideal[i]))
+            allocation[i] += take
+            given += take
+        leftover = remaining - given
+        # One each to the largest fractional remainders; a video capped by
+        # its floor above is skipped, and the loop then re-shares what is
+        # left among the videos that can still take frames.
+        for i in sorted(active, key=lambda i: (-(ideal[i] - int(ideal[i])), -durations[i], i)):
+            if not leftover:
+                break
+            if allocation[i] < caps[i]:
+                allocation[i] += 1
+                leftover -= 1
+        if leftover == remaining:  # no progress is possible; never spin
+            break
+        remaining = leftover
+    for i, cap in enumerate(caps):
+        if cap and not allocation[i]:
+            donor = max(range(len(caps)), key=lambda j: (allocation[j], durations[j], -j))
+            if allocation[donor] <= 1:
+                break
+            allocation[donor] -= 1
+            allocation[i] = 1
+    return allocation
+
+
+class Selection(tuple):
+    """(frames, failures, duplicates_removed, workdir), plus `.sampling`:
+    the structured account of what the budget did to the requested interval
+    (see _sampling_block). Unpacks exactly like the plain tuple it replaces,
+    so existing consumers keep working; new ones read `.sampling`."""
+
+    def __new__(cls, frames, failures, duplicates, workdir, sampling):
+        self = super().__new__(cls, (frames, failures, duplicates, workdir))
+        self.sampling = sampling
+        return self
+
+
+def _sampling_block(media, probed, granted, max_frames, interval, produced):
+    """Requested vs effective interval, as ground truth for report/manifest.
+
+    The effective interval of a video is the spacing sample_times actually
+    used for its allocation: the requested interval when the allocation
+    covers it, otherwise duration/allocated (the even widening). A video
+    shorter than the interval gets one frame and is not a violation. When
+    no interval was requested, or there are no videos, `interval_honoured`
+    is None (nothing to honour), never a fabricated true. `reason` names
+    why the interval widened: "max_frames budget" (the authorised ceiling
+    could not cover it) or "source frame rate" (the video itself has fewer
+    frames than the interval asks for). Dedup/extraction losses after
+    allocation show up as produced_frames < allocated_frames; they do not
+    rewrite the allocated spacing.
+    """
+    per_source, reasons = [], []
+    indices = {}
+    for position, source in enumerate(media):
+        source_index = indices.setdefault(source.resolve(), position)
+        entry = probed[position]
+        if entry[0] == "error":
+            continue  # already reported in failures; it consumed no budget
+        allocated = granted.get(position, 0)
+        if entry[0] == "skipped":
+            # Never probed: the budget was already fully claimed by earlier
+            # usable sources, so there is no duration to report -- null,
+            # declared, never invented.
+            kind = entry[1]
+            honoured = False if interval is not None and kind == "video" else None
+            reason = "max_frames budget" if honoured is False else None
+            if reason:
+                reasons.append(reason)
+            per_source.append({"source": source.name, "source_index": source_index, "kind": kind,
+                               "duration_seconds": None, "frames_allocated": 0,
+                               "effective_interval_seconds": None,
+                               **({"interval_honoured": honoured, "reason": reason}
+                                  if interval is not None and kind == "video" else {})})
+            continue
+        if entry[0] == "image":
+            per_source.append({"source": source.name, "source_index": source_index, "kind": "image",
+                               "duration_seconds": None, "frames_allocated": allocated,
+                               "effective_interval_seconds": None})
+            continue
+        duration, shown = entry[2], len(entry[4])
+        if not allocated:
+            effective, honoured = None, False if interval is not None else None
+            reason = "max_frames budget" if interval is not None else None
+        else:
+            wanted = max(1, int(duration / interval)) if interval is not None else allocated
+            count = min(allocated, wanted)
+            effective = (interval if interval is not None and wanted <= allocated and interval <= duration
+                         else duration / count)
+            honoured = None if interval is None else effective <= interval + 1e-9
+            reason = None if honoured is not False else (
+                "max_frames budget" if allocated < min(wanted, shown) else "source frame rate")
+        if reason:
+            reasons.append(reason)
+        per_source.append({"source": source.name, "source_index": source_index, "kind": "video",
+                           "duration_seconds": round(duration, 3), "frames_allocated": allocated,
+                           "effective_interval_seconds": round(effective, 3) if effective is not None else None,
+                           **({"interval_honoured": honoured, "reason": reason} if interval is not None else {})})
+    videos = [s for s in per_source if s["kind"] == "video"]
+    spacings = [s["effective_interval_seconds"] for s in videos if s["effective_interval_seconds"] is not None]
+    return {
+        "requested_interval_seconds": interval,
+        "effective_interval_seconds": max(spacings) if spacings else None,
+        "interval_honoured": (all(s["interval_honoured"] for s in videos)
+                              if interval is not None and videos else None),
+        "reason": ("max_frames budget" if "max_frames budget" in reasons
+                   else reasons[0] if reasons else None),
+        "budget_frames": max_frames,
+        "allocated_frames": sum(granted.values()),
+        "produced_frames": produced,
+        "per_source": per_source,
+    }
+
+
 def select(paths, max_frames, interval=None, dedup=None):
     """Yield (image_path, source_name, source_index, timestamp) and collect failures and skips.
 
-    Returns (frames, failures, duplicates_removed, workdir). Keep workdir alive while using frames.
+    Returns a Selection: (frames, failures, duplicates_removed, workdir)
+    with `.sampling` describing requested vs effective interval. Keep
+    workdir alive while using frames.
+
+    `max_frames` is one budget for the whole job, still images included: it
+    is the authorised cost ceiling and is never exceeded. Videos share what
+    the images leave in proportion to their length (see
+    allocate_video_frames), so an interval means the same spacing in every
+    video instead of an equal slice each. When the budget cannot give every
+    source even one frame, sources are served in the order given and the
+    rest are reported skipped without being probed at all -- the ceiling
+    still holds, and a large batch pays no inspection for sources that
+    could never receive a frame.
     """
     workdir = tempfile.TemporaryDirectory(prefix="spyglass-")
     frames, failures, duplicates = [], [], 0
     media = collect(paths)
-    videos = [p for p in media if p.suffix.lower() in VIDEO_EXT]
-    images = len(media) - len(videos)
-    per_video = max(1, (max_frames - images) // len(videos)) if videos else 0
-    source_indices = {}
-    for position, source in enumerate(media):
-        source_index = source_indices.setdefault(source.resolve(), position)
-        if len(frames) >= max_frames:
-            failures.append({"source": source.name, "error": "skipped: max_frames reached"})
+    # Probe before allocating: a video's share depends on how long the
+    # others are, and an unreadable file must not consume budget the
+    # readable ones could have used. But probing stops as soon as
+    # max_frames usable sources are in hand: each claims at least one
+    # frame, so no later source can receive any, and inspecting it
+    # (ffprobe plus a full frame-times scan) would be pure waste in a
+    # large batch. Unreadable files do not count towards that, so probing
+    # continues past them. When usable sources fit the budget every
+    # source was probed and allocation is exactly as before. Failures and
+    # skips are still reported in source order, in the pass below.
+    probed = []  # per source: ("image",) | ("video", start, duration, fps, shown)
+    #              | ("error", message) | ("skipped", kind) -- never probed
+    usable_count = 0
+    for source in media:
+        if usable_count >= max_frames:
+            probed.append(("skipped", "image" if source.suffix.lower() in IMAGE_EXT else "video"))
             continue
         try:
             if source.suffix.lower() in IMAGE_EXT:
                 check_image(source)
-                frames.append((source, source.name, source_index, None))
+                probed.append(("image",))
+                usable_count += 1
                 continue
-            last = None
             duration, fps = probe_video(source)
             # Sample only the span that has pictures: audio can start earlier or run longer than the video, and
             # samples out there would be copies of the first or last frame.
@@ -369,9 +534,51 @@ def select(paths, max_frames, interval=None, dedup=None):
             shown = sorted(set(shown))
             start = max(0, shown[0])
             duration = round(min(duration, end) - start, 4)  # timestamps are printed rounded: 0.999999 is 1
-            # Never ask for more frames than the video has: the extra ones would be copies, and be charged.
-            wanted = min(per_video, max_frames - len(frames), len(shown))
-            times = [round(start + t, 3) for t in sample_times(duration, wanted, interval)]
+            # array('d'), not a list of floats: every video's frame times are
+            # held until allocation, and a job may carry many long videos.
+            probed.append(("video", start, duration, fps, array("d", shown)))
+            usable_count += 1
+        except (InputError, OSError, subprocess.TimeoutExpired) as error:
+            probed.append(("error", str(error)))
+    usable = [i for i, entry in enumerate(probed) if entry[0] in ("image", "video")]
+    granted = {}  # position -> frames it may produce (1 for a still image)
+    if max_frames >= len(usable):
+        images = [i for i in usable if probed[i][0] == "image"]
+        videos = [i for i in usable if probed[i][0] == "video"]
+        for i in images:
+            granted[i] = 1
+        if videos:
+            durations = [probed[i][2] for i in videos]
+            # Never ask for more frames than the video has (the extra ones
+            # would be copies, and be charged), and never sample denser
+            # than the interval: a video shorter than the interval still
+            # gets its one frame, as sample_times has always given it.
+            caps = [min(len(probed[i][4]),
+                        max(1, int(probed[i][2] / interval)) if interval is not None else len(probed[i][4]))
+                    for i in videos]
+            for i, count in zip(videos, allocate_video_frames(durations, caps, max_frames - len(images)), strict=True):
+                granted[i] = count
+    else:
+        # Not even one frame per source: serve in the order given.
+        for i in usable[:max(0, max_frames)]:
+            granted[i] = 1
+    source_indices = {}
+    for position, source in enumerate(media):
+        source_index = source_indices.setdefault(source.resolve(), position)
+        entry = probed[position]
+        if entry[0] == "error":
+            failures.append({"source": source.name, "error": entry[1]})
+            continue
+        if not granted.get(position):
+            failures.append({"source": source.name, "error": "skipped: max_frames reached"})
+            continue
+        if entry[0] == "image":
+            frames.append((source, source.name, source_index, None))
+            continue
+        _, start, duration, fps, shown = entry
+        try:
+            last = None
+            times = [round(start + t, 3) for t in sample_times(duration, granted[position], interval)]
             times = one_sample_per_frame(shown, times, spread=interval is None)
             targets = [Path(workdir.name) / f"{position:05d}_{i:06d}.jpg" for i in range(len(times))]
             extracted = extract_frames(source, times, targets, start + duration, fps)
@@ -388,4 +595,5 @@ def select(paths, max_frames, interval=None, dedup=None):
                 frames.append((target, source.name, source_index, seconds))
         except (InputError, OSError, subprocess.TimeoutExpired) as error:
             failures.append({"source": source.name, "error": str(error)})
-    return frames, failures, duplicates, workdir
+    sampling = _sampling_block(media, probed, granted, max_frames, interval, len(frames))
+    return Selection(frames, failures, duplicates, workdir, sampling)

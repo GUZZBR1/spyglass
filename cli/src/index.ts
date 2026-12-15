@@ -162,6 +162,14 @@ type Concept = { name: string; categories: Record<string, number>; frames_seen: 
 /** Structured discovery candidate from the API view: the concept plus the
  *  evidence and advisory warnings an agent chooses classes from. */
 type Candidate = Concept & { aliases: string[]; warnings: string[] };
+/** Requested vs effective sampling interval, as the engine's allocator
+ *  actually applied it. Older engines omit it; treat as optional. */
+type Sampling = { requested_interval_seconds: number | null; effective_interval_seconds: number | null;
+  interval_honoured: boolean | null; reason: string | null; budget_frames: number;
+  allocated_frames: number; produced_frames: number;
+  per_source: { source: string; source_index: number; kind: string; duration_seconds: number | null;
+    frames_allocated: number; effective_interval_seconds: number | null;
+    interval_honoured?: boolean; reason?: string | null }[] };
 type Job = { progress?: JobSnapshot["progress"]; id: string; state: string; reserved_micro: number; used_micro: number | null;
   discovery_id?: string; reusable?: boolean; reusable_unavailable_reason?: string | null;
   linked_annotate_job_id?: string | null; expires_at?: number; max_classes?: number;
@@ -175,6 +183,7 @@ type Job = { progress?: JobSnapshot["progress"]; id: string; state: string; rese
   reserved_usd: number; used_usd: number | null; error: string | null;
   config?: { objects?: string[]; frames?: number } & Record<string, unknown>;
   report: { images: number; objects: number; failures: unknown[]; kind?: string; sampled_frames?: number; caption_failed?: number; near_duplicates_removed?: number; preview?: string | null; concepts?: Concept[]; classes_without_annotations?: string[]; images_without_detections?: string[];
+    sampling?: Sampling;
     split?: { status: string; evaluation_ready: boolean; recommended_strategy?: string; group_key?: string; source_count?: number; sources?: { source_index: number; source: string; images: number }[] } } | null };
 
 const MAX_BYTES = 2 * 1024 ** 3;
@@ -830,6 +839,24 @@ program.command("discover")
       : [`No objects discovered. Used ${dollars(done.used_micro)}.`, next]);
   });
 
+/** The widened-interval warning, from the engine's own sampling account in
+ *  the completed job's report. Emitted before the dataset download starts
+ *  (and repeated in the final summary), so nobody learns the effective
+ *  spacing only after downloading. It cannot be known before the job runs:
+ *  durations live in the media, which only the engine probes, and the CLI
+ *  does not duplicate the allocator to guess. */
+function warnIntervalNotHonoured(done: Job) {
+  const s = done.report?.sampling;
+  if (!s || s.interval_honoured !== false) return;
+  progress("interval_not_honoured",
+    { job: done.id, requested_interval_seconds: s.requested_interval_seconds,
+      effective_interval_seconds: s.effective_interval_seconds, reason: s.reason,
+      budget_frames: s.budget_frames, allocated_frames: s.allocated_frames },
+    `Warning: requested interval ${s.requested_interval_seconds}s was not honoured; ` +
+    `effective spacing is ${s.effective_interval_seconds}s (${s.reason}). ` +
+    `Raise --frames or accept the wider spacing.`);
+}
+
 async function datasetSummary(done: Job, output: string, o: Options, started: number, extra: object = {}) {
   const balance = await json<{ balance_micro: number; balance_usd: number }>("/v1/balance").catch(() => null);
   const elapsed = Math.round((Date.now() - started) / 1000);
@@ -841,6 +868,7 @@ async function datasetSummary(done: Job, output: string, o: Options, started: nu
   const summary = { ...done, output, format: o.format, requested_frames: requested,
     delivered_frames: delivered, similar_frames_removed: removed,
     preview: done.report!.preview ? `${output}/${done.report!.preview}` : null,
+    ...(done.report!.sampling ? { sampling: done.report!.sampling } : {}),
     cost_used_micro: done.used_micro, cost_used_usd: done.used_usd,
     balance_micro: balance?.balance_micro ?? null, balance_usd: balance?.balance_usd ?? null,
     elapsed_seconds: elapsed, ...extra };
@@ -857,6 +885,9 @@ async function datasetSummary(done: Job, output: string, o: Options, started: nu
       ? [`Warning: no annotations for: ${done.report!.classes_without_annotations.join(", ")}`] : []),
     ...((done.report!.images_without_detections?.length)
       ? [`Warning: ${done.report!.images_without_detections.length} image(s) without detections (kept as negatives).`] : []),
+    ...(done.report!.sampling?.interval_honoured === false
+      ? [`Warning: requested interval ${done.report!.sampling.requested_interval_seconds}s was not honoured; ` +
+         `effective spacing ${done.report!.sampling.effective_interval_seconds}s (${done.report!.sampling.reason}).`] : []),
     `Report: ${output}/report.json`,
     "Annotations are model-generated, not human reviewed.",
   ];
@@ -889,6 +920,7 @@ annotation(program.command("annotate"))
       const job = await submit(config, [], key, budget);
       if (!o.wait) return print({ ...job, discovery_id: o.discoveryId }, job.id);
       const done = await follow(job.id, "re-run the same annotate --discovery-id command (same --max-cost and --output) to resume this annotation, or download it when done.");
+      warnIntervalNotHonoured(done);
       const output = await download(done.id, o.output);
       const partial = done.report!.failures.length;
       const { summary, human } = await datasetSummary(done, output, o, started,
@@ -927,6 +959,7 @@ annotation(program.command("annotate"))
       const job = await submit(existing.config ?? settings(files, o), files, autoKey!, existing.reserved_micro);
       if (!o.wait) return print({ ...job, discovered_objects: job.config?.objects ?? existing.config?.objects ?? [] }, job.id);
       const done = await follow(job.id, "re-run the same annotate --objects auto command (same --max-cost and --output) to resume this annotation, or download it when done.");
+      warnIntervalNotHonoured(done);
       const output = await download(done.id, o.output);
       const partial = done.report!.failures.length;
       const { summary, human } = await datasetSummary(done, output, o, started,
@@ -984,6 +1017,7 @@ annotation(program.command("annotate"))
     const job = await submit(config, files, key, budget);
     if (!o.wait) return print(discovered ? { ...job, discovered_objects: discovered.map((c) => c.name) } : job, job.id);
     const done = await follow(job.id, "re-run the same annotate command (same --max-cost and --output) to resume this annotation, or download it when done.");
+    warnIntervalNotHonoured(done);
     const output = await download(done.id, o.output);
     const partial = done.report!.failures.length;
     const { summary, human } = await datasetSummary(done, output, o, started,
