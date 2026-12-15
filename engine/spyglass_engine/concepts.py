@@ -267,7 +267,9 @@ def _merge_head_nouns(concepts: list[Concept]) -> list[Concept]:
     merged = []
     for concept in concepts:
         words = concept.name.split()
-        head = " ".join(words[1:]) if len(words) > 1 else None
+        # Only generic qualifiers merge: "police car", "school bus" and
+        # "double-decker bus" are granularity a dataset may want.
+        head = " ".join(words[1:]) if len(words) > 1 and words[0] in {"city", "urban", "municipal"} else None
         target = by_name.get(head) if head else None
         if target is not None and target is not concept:
             target.frames_seen = max(target.frames_seen, concept.frames_seen)

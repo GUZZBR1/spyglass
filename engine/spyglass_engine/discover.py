@@ -147,8 +147,11 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES, on
     output = Path(output)
     (output / "frames").mkdir(parents=True, exist_ok=True)
     notify = on_progress or (lambda *_: None)
+    timings = {"caption_per_frame": []}
+    started = time.monotonic()
     notify("extracting", 0, None, 0)
     selected, failures, _duplicates, workdir = frames.select([inputs], max_frames)
+    timings["select_seconds"] = round(time.monotonic() - started, 2)
     per_frame_spans = []
     frame_names = []
     sampled = 0
@@ -176,8 +179,12 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES, on
             sampled += 1
             try:
                 image.save(output / name, quality=90)
+                caption_started = time.monotonic()
                 phrases = caption(image)
+                timings["caption_per_frame"].append(round(time.monotonic() - caption_started, 2))
+                extract_started = time.monotonic()
                 per_frame_spans.append(extract(phrases))
+                timings["extract_seconds"] = round(timings.get("extract_seconds", 0) + time.monotonic() - extract_started, 2)
                 frame_names.append(name)
             except Exception as error:  # reached captioning: counted, recorded
                 caption_failed += 1
@@ -196,6 +203,7 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES, on
         # settles at $0 instead of keeping the discovery fee.
         raise frames.InputError(f"captioning failed on every frame: {failures}")
     notify("exporting", total, total, frames_failed)
+    aggregate_started = time.monotonic()
     concepts = []
     for concept in aggregate_span_discoveries(per_frame_spans):
         concepts.append({
@@ -208,8 +216,12 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES, on
         })
     (output / "concepts.json").write_text(
         json.dumps({"concepts": concepts}, indent=2, ensure_ascii=False))
+    timings["aggregate_seconds"] = round(time.monotonic() - aggregate_started, 2)
+    timings["caption_seconds"] = round(sum(timings["caption_per_frame"]), 2)
+    timings["total_seconds"] = round(time.monotonic() - started, 2)
     return {
         "kind": "discover",
+        "timings": timings,
         "sampled_frames": sampled,
         "caption_failed": caption_failed,
         "images": sampled,

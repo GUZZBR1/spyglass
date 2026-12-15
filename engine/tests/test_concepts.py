@@ -296,3 +296,13 @@ def test_aggregate_frame_indices_include_synonym_frames_and_bus_survives():
     assert [c.name for c in plural] == ["double-decker bus"]
     assert plural[0].frames_seen == 2
     assert not any(name.endswith(" bu") for name in by_name)
+
+
+def test_head_noun_merge_only_generic_qualifiers():
+    concepts = aggregate_discoveries(
+        [["a city bus", "a bus", "a police car", "a car", "a school bus",
+          "a double-decker bus", "a traffic light", "a light"]])
+    names = {c.name for c in concepts}
+    assert "city bus" not in names and "bus" in names
+    assert {"police car", "car", "school bus", "double-decker bus",
+            "traffic light", "light"} <= names
