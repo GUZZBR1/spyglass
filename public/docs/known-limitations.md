@@ -22,7 +22,7 @@ spyglass does not label every frame of a video. It samples frames evenly, or at 
 
 ## The `data.yaml` split
 
-YOLO and YOLO-seg datasets use the same images for `train` and `val`. Frames from one video look alike, so a random split leaks information between the two sets. Split by source before you evaluate.
+Every delivery is one unsplit set: YOLO and YOLO-seg `data.yaml` uses the same images for `train` and `val`, and `split.evaluation_ready` is `false` in `manifest.json` and `report.json` (COCO included). Frames from one video look alike, so a random split leaks information between the two sets. Group by `source_index` within each delivery before you evaluate; `split.sources` counts delivered images per source, and a single source cannot form an internal validation set by source. Separate files may come from the same recording or session: group them together when known. Multiple source files do not by themselves establish independence.
 
 ## Polygons lose parts in `yolo-seg`
 

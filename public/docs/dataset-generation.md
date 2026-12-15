@@ -44,8 +44,8 @@ Images are numbered by their position in the selection, starting at `000000`. If
 | `images/` | The selected frames, as JPEG. |
 | `annotations.json` | COCO only. Boxes and masks for every image. |
 | `labels/` | YOLO and YOLO-seg only. One text file per image. |
-| `data.yaml` | YOLO and YOLO-seg only. The class names, in order. |
-| `manifest.json` | The settings of the job, the classes, the model and, for each image, its source file and its objects. |
+| `data.yaml` | YOLO and YOLO-seg only. The class names, in order, and the unsplit state. |
+| `manifest.json` | The settings of the job, the classes, the model, the split state and, for each image, its source file and its objects. |
 | `report.json` | The counts, the failures, the removed duplicates and the limitations of the run. |
 
 ## `report.json`
@@ -62,6 +62,7 @@ seconds_inference           time spent in SAM 3
 device                      the hardware that ran SAM 3
 limitations                 what the run cannot tell you
 produced                    video frames and still images produced, which set the charge
+split                       the split state: unsplit, not evaluation-ready, images per source
 concept_batching            optional: how the object names were grouped for SAM 3
 ```
 
@@ -69,6 +70,17 @@ Example values for a YOLO job with `--objects "hand,screwdriver,glove"` on two v
 
 ```json
 {
+  "split": {
+    "status": "unsplit",
+    "evaluation_ready": false,
+    "recommended_strategy": "group_by_source",
+    "group_key": "source_index",
+    "source_count": 2,
+    "sources": [
+      { "source_index": 0, "source": "clip.mp4", "images": 2 },
+      { "source_index": 1, "source": "photo.jpg", "images": 1 }
+    ]
+  },
   "produced": { "video_frames": 2, "images": 1 },
   "images": 3,
   "objects": 7,
@@ -108,15 +120,16 @@ Field types:
 
 - `images`, `objects` and `near_duplicates_removed` are integers.
 - `produced` has the integers `video_frames` and `images`.
+- `split` is the same object in `manifest.json` and `report.json`. It records the delivered state: `status` is `"unsplit"` and `evaluation_ready` is `false`; splitting files yourself does not automatically update these records. For each image, group by `source_index` within this delivery; `split.sources` maps each index to its source file name and delivered image count. Names can repeat and indices are local to a delivery. `source_count: 1` means this delivery cannot form an internal validation set grouped by source. Multiple files can come from one recording or session, so group those together when known; a higher source count does not establish independence. Reports from before this field existed have no `split` object; treat them as unsplit too.
 - `concept_batching` is an object that only some runs have. Treat it as optional.
 - `objects_per_class` maps each class name to an integer. Every name in `--objects` is a key, so a class with no objects shows `0`.
 - `images_without_detections` is an array of paths relative to the dataset folder, such as `images/000002.jpg`. It is a list, not a count.
 - `failures` is an array of objects with `source` (the input file name) and `error` (a message). `timestamp` is on failures of a frame: seconds into a video, or `null` for a still image. An input that was skipped or could not be read has only `source` and `error`.
 - `seconds_total` and `seconds_inference` are numbers of seconds, rounded to 0.01.
 - `device` is a string such as `cuda` or `cpu`, or `null` when the model reports no device.
-- `limitations` is an array of strings. Every report has the four lines in the example. A fifth line, with the number of instances that lost parts in polygon export, appears only for `yolo-seg` jobs.
+- `limitations` is an array of strings. Every report has four lines; the fourth names the unsplit state (for COCO, which has no `data.yaml`, it reads "Dataset is unsplit; split by source before evaluating."). A fifth line, with the number of instances that lost parts in polygon export, appears only for `yolo-seg` jobs.
 
-Read `report.json` before you train. Check `failures` and `images_without_detections` first.
+Read `report.json` before you train. Check `split.evaluation_ready`, `failures` and `images_without_detections` first.
 
 ## Re-run a job
 

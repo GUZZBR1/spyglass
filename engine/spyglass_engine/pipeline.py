@@ -292,6 +292,26 @@ def _preview(output, records, concepts, fmt='coco', count=6):
     return "preview.jpg"
 
 
+def _split_state(entries):
+    """Structured unsplit state for manifest/report: one delivered set, no
+    train/val split. Counts cover delivered images only (entries), in
+    first-seen source order, and sum to the delivered image count."""
+    counts = {}
+    for entry in entries:
+        index = entry["source_index"]
+        if index not in counts:
+            counts[index] = {"source_index": index, "source": entry["source"], "images": 0}
+        counts[index]["images"] += 1
+    return {
+        "status": "unsplit",
+        "evaluation_ready": False,
+        "recommended_strategy": "group_by_source",
+        "group_key": "source_index",
+        "source_count": len(counts),
+        "sources": list(counts.values()),
+    }
+
+
 def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, interval=None, dedup=None, selection=None,
              prefetch=None, on_progress=None):
     """predict(image, concepts) -> detections. Returns the report.
@@ -383,7 +403,16 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
     else:
         # A single set: splitting near-identical video frames would leak between train and test.
         names = "".join(f"  {i}: {export.json.dumps(c)}\n" for i, c in enumerate(concepts))
-        (output / "data.yaml").write_text(f"train: images\nval: images\nnames:\n{names}")
+        (output / "data.yaml").write_text(
+            "# Spyglass delivery: UNSPLIT. train and val point at the same images.\n"
+            "# Validation metrics from this file are not meaningful until you split\n"
+            "# by source (see manifest.json: split.recommended_strategy).\n"
+            "train: images\n"
+            "val: images\n"
+            "spyglass:\n"
+            "  split_status: unsplit\n"
+            "  evaluation_ready: false\n"
+            f"names:\n{names}")
 
     info = getattr(predict, "info", {})
     # Additive observability: which grounding path this job actually took
@@ -392,8 +421,10 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
     # the field as optional.
     strategy = getattr(predict, "last_concept_strategy", None)
     strategy_field = {"concept_batching": strategy} if strategy else {}
+    split_state = _split_state(entries)
     export.write_json(output / "manifest.json", {
         "classes": concepts, "format": fmt, "model": info, **strategy_field,
+        "split": split_state,
         "settings": {"max_frames": max_frames, "interval": interval, "dedup_threshold": dedup},
         "annotation_origin": "model, not human reviewed", "images": entries})
     # Produced split by source type: the API prices video frames and still
@@ -402,6 +433,7 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
     produced_video = sum(1 for e in entries if e["source"].lower().endswith(video_exts))
     report = {
         **strategy_field,
+        "split": split_state,
         "produced": {"video_frames": produced_video, "images": len(records) - produced_video},
         "images": len(records), "objects": sum(counts.values()), "objects_per_class": counts,
         "images_without_detections": empty,
@@ -413,7 +445,8 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
             "Annotations come from a model and were not reviewed by a person.",
             "No detection does not prove an object is absent.",
             "Each frame is annotated on its own; objects are not tracked across frames.",
-            "data.yaml uses the same images for train and val; split by source before evaluating.",
+            ("Dataset is unsplit; split by source before evaluating." if fmt == "coco" else
+             "data.yaml uses the same images for train and val; split by source before evaluating."),
         ] + ([f"{lossy} instances lost parts or were skipped in polygon export."] if lossy else []),
     }
     preview_started = time.monotonic()
