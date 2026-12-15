@@ -55,7 +55,7 @@ test("CLI release plans follow package changes and recover a partial publish", a
     "cli/README.md": "example",
   });
   assert.equal((await planRelease(example, metadata, missingRelease)).version, "0.4.3");
-  const body = commit("docs(cli): describe major releases\n\nBREAKING CHANGE: example\n\nThis is a body example.", {
+  const body = commit("docs(cli): describe major releases\n\nBREAKING CHANGE: example\n\nNote: this is a body example.", {
     "cli/README.md": "another example",
   });
   assert.equal((await planRelease(body, metadata, missingRelease)).version, "0.4.3");
