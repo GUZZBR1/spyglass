@@ -5,6 +5,11 @@ spyglass invite link. It explains how to install the official CLI, sign in,
 protect the account token, and run a first job without spending more than the
 user approved.
 
+After agent-led setup, read [the agent skill](https://spyglass-roan.vercel.app/skill.md)
+and follow its local, read-only contextual bootstrap when workspace access is authorized.
+Installation alone does not run the bootstrap. Check permission before sending project
+metadata to the API, uploading media, or spending.
+
 ## Access is invite-only
 
 spyglass is in private beta. Accounts are created by invitation only; there is
@@ -172,8 +177,10 @@ Uninstalling the CLI package does not revoke anything; run `logout` first.
 
 ## 3. Run a first job within an approved budget
 
-Estimate first. `estimate` uploads nothing and prints the most the job can
-cost:
+Before estimating, ensure the user permits disclosure of file basenames and sizes, class names
+and job settings to the configured Spyglass API. Workspace access alone does not imply this
+permission; if it is unclear, ask first. `estimate` sends those metadata but no file contents,
+and prints the most the job can cost:
 
 ```bash
 spyglass estimate ./video.mp4 --objects "person,bicycle" --format <project-format> --frames 100 --json

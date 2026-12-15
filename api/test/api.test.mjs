@@ -285,6 +285,11 @@ test("the admin page needs the password and a double click grants once", async (
   await post("/admin/approve", { email, balance_usd: "7" }, cookie);
   const second = await (await post("/admin/approve", { email, balance_usd: "7" }, cookie)).text();
   const invite = second.match(/join#(inv_[a-f0-9]{32})/)[1];
+  // Crawlers and agents opening the link must never redeem it.
+  for (const method of ["GET", "HEAD"]) {
+    assert.equal((await fetch(API + "/join", { method })).status, 200);
+    assert.equal((await fetch(API + "/join.md", { method })).status, 200);
+  }
   const login = await call("/v1/auth/invite", { method: "POST", json: { invite }, headers: { "cf-connecting-ip": `join${run}` } });
   assert.equal(await balanceMicro(login.data.token), 7_000_000);
 });
@@ -313,7 +318,7 @@ test("the join page is one onboard-your-agent pill that copies the prompt", asyn
   assert.match(copied, /spyglass --version/);
   assert.match(copied, /npx @spyglass-ai\/cli/, "prompt covers npm global bin missing from PATH");
   assert.match(copied, /spyglass join "/);
-  assert.match(copied, /--objects auto --discover-frames 5 --frames 50 --max-cost 1.00/);
+  assert.match(copied, /contextual bootstrap/); assert.doesNotMatch(copied, /Ask the user what dataset/);
   assert.match(elements["onboard-label"].textContent, /Copied/);
   assert.equal(elements.fallback, undefined, "fallback stays hidden when copy succeeds");
   assert.equal(elements.bad, undefined, "valid link must not show the incomplete message");
@@ -323,6 +328,75 @@ test("the join page is one onboard-your-agent pill that copies the prompt", asyn
     assert.equal(failed.fallback.hidden, false, "blocked copy reveals the selectable prompt");
     assert.match(failed["fallback-text"].value, /spyglass join "/);
     assert.equal(failed["fallback-text"].selected, true);
+  }
+});
+
+test("an agent with only the invite link gets full setup from the initial HTML, no click or JS", async () => {
+  const response = await fetch(API + "/join");
+  const page = await response.text();
+  // Machine-readable layer: instructions in the initial HTML, discovery links, protection headers.
+  assert.match(page, /<meta name="robots" content="noindex, nofollow, noarchive">/);
+  assert.match(page, /<link rel="alternate" type="text\/markdown" href="\/join\.md"/);
+  assert.match(page, /skill\.md/);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.equal(response.headers.get("referrer-policy"), "no-referrer");
+  assert.match(response.headers.get("x-robots-tag"), /noindex/);
+  assert.match(response.headers.get("link"), /\/join\.md/);
+  const section = page.match(/<section class="agent-instructions"[^>]*>([\s\S]*?)<\/section>/)[1]
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)));
+  for (const needle of ["npm install -g @spyglass-ai/cli", "spyglass --version", "npx @spyglass-ai/cli",
+    'spyglass join "<the full invite URL you were given>"', "spyglass whoami --json", "spyglass doctor --json",
+    "spyglass estimate", "skill.md", "llms.txt", "private beta"])
+    assert.ok(section.includes(needle), `agent instructions mention ${needle}`);
+  // Estimate and annotate examples must repeat identical parameters (SKILL.md rule),
+  // and the cap is a placeholder for the approved budget, never a literal amount.
+  const params = (command) => {
+    const line = section.match(new RegExp(`spyglass ${command} <input> ([^.]+)`))[1];
+    return Object.fromEntries([...line.matchAll(/--([\w-]+) ([^\s,]+)/g)].map((m) => [m[1], m[2]]));
+  };
+  const estimate = params("estimate"), annotate = params("annotate");
+  for (const key of ["objects", "frames"])
+    assert.equal(estimate[key], annotate[key], `estimate and annotate examples share --${key}`);
+  assert.equal(annotate["max-cost"], "<approved-cap-usd>", "cap is the approved-budget placeholder");
+  assert.doesNotMatch(section, /--max-cost [\d.]/, "no literal --max-cost amount to copy");
+  // Invite entry point reconciles with the contextual bootstrap: load the
+  // skill and inspect local context before asking or defaulting to auto.
+  assert.match(section, /Load the operating instructions before asking the user anything/);
+  assert.match(section, /contextual bootstrap/);
+  assert.match(section, /inspect it locally and read-only first/);
+  assert.match(section, /explicit classes when a complete taxonomy exists/);
+  assert.match(section, /agent-guided discovery when an objective/);
+  assert.match(section, /--objects auto only when there is no usable class list/);
+  assert.doesNotMatch(section, /Ask the user what dataset they want/);
+  assert.ok(section.indexOf("contextual bootstrap") < section.indexOf("spyglass estimate"),
+    "bootstrap comes before any estimate example");
+  // Single source of truth: the pill copies exactly this text with the real URL substituted.
+  const script = page.match(/<script>([\s\S]*?)<\/script>/)[1];
+  const code = "inv_" + "b".repeat(32);
+  const elements = {};
+  const el = (id) => elements[id] ??= { id, textContent: "", value: "", hidden: id === "fallback", focus() {}, select() {} };
+  let copied = "";
+  vm.runInNewContext(script, {
+    location: { hash: "#" + code, href: API + "/join#" + code },
+    document: { getElementById: el },
+    navigator: { clipboard: { writeText: async (text) => { copied = text; } } },
+    setTimeout: () => {},
+  });
+  await elements.onboard.onclick();
+  assert.equal(copied, section.replace("<the full invite URL you were given>", API + "/join#" + code),
+    "pill text and agent text are the same onboarding, only the invite URL differs");
+  // Markdown representation, by path and by content negotiation; HEAD works and stays empty.
+  for (const [path, headers] of [["/join.md", {}], ["/join", { accept: "text/markdown" }]]) {
+    const md = await fetch(API + path, { headers });
+    assert.match(md.headers.get("content-type"), /text\/markdown/);
+    assert.equal(md.headers.get("cache-control"), "no-store");
+    const text = await md.text();
+    assert.ok(text.includes(section), `${path} serves the same onboarding text`);
+  }
+  for (const path of ["/join", "/join.md"]) {
+    const head = await fetch(API + path, { method: "HEAD" });
+    assert.equal(head.status, 200);
+    assert.equal(await head.text(), "");
   }
 });
 
@@ -456,6 +530,19 @@ test("active job list finds an old active job behind newer finished ones", async
   assert.equal(recent.some((j) => j.id === old.id), false);
   const active = (await call("/v1/jobs?active=1", { token })).data.jobs;
   assert.deepEqual(active.map((j) => j.id), [old.id]);
+});
+
+test("non-printable Unicode concepts are refused at estimate, matching the engine", async () => {
+  const { token } = await account("printable", 500);
+  for (const name of ["car\u200b", "city\u202fbus", "car\u007f"]) {
+    const res = await call("/v1/estimates", { method: "POST", token,
+      json: { files: [{ name: "a.jpg", size: 3 }], objects: [name], frames: 1 } });
+    assert.equal(res.status, 400, name);
+    assert.equal(res.data.error.code, "bad_objects");
+  }
+  const ok = await call("/v1/estimates", { method: "POST", token,
+    json: { files: [{ name: "a.jpg", size: 3 }], objects: ["city bus"], frames: 1 } });
+  assert.equal(ok.status, 200);
 });
 
 test("discover standalone is a flat US$0.25, settled once on success", async () => {
@@ -908,4 +995,227 @@ test("a progress write that fails never stops a job from completing", async () =
   } finally {
     sql("DROP TRIGGER break_progress");
   }
+});
+
+// Agent-guided flow: discover once, choose classes, annotate from the
+// discovery_id with no files and no second upload.
+const guidedDiscovery = async (token, key, { included = true, concepts } = {}) => {
+  const { data: job, status } = await call("/v1/jobs", { method: "POST", token,
+    json: { kind: "discover", included, files: [{ name: "a.jpg", size: 3 }], max_cost_micro: 250_000 },
+    headers: { "idempotency-key": key } });
+  assert.equal(status, 201, JSON.stringify(job));
+  await upload(token, job.id);
+  await start(token, job.id);
+  const done = await call(`/internal/jobs/${job.id}/done`, { method: "POST", token: lastJob.secret,
+    json: { report: { kind: "discover", sampled_frames: 1, images: 1, failures: [],
+      concepts: concepts ?? [{ name: "bus", categories: { vehicle: 1 }, frames_seen: 1, example_phrases: ["a bus"], aliases: [] }] } } });
+  assert.equal(done.status, 200);
+  return job.id;
+};
+const annotateFrom = (token, key, discoveryId, extra = {}) => call("/v1/jobs", { method: "POST", token,
+  json: { discovery_id: discoveryId, objects: ["bus"], max_cost_micro: 10_000, ...extra },
+  headers: { "idempotency-key": key } });
+
+test("agent-guided: annotate from discovery_id reuses inputs, refunds included fee, one annotate per discovery", async () => {
+  const { token } = await account("guided", 10_000);
+  const before = await balanceMicro(token);
+  const discovery = await guidedDiscovery(token, "guided-disc");
+  assert.equal(await balanceMicro(token), before - 250_000, "fee settled at discovery completion");
+
+  const estimate = await call("/v1/estimates", { method: "POST", token,
+    json: { discovery_id: discovery, objects: ["bus", "car"] } });
+  assert.equal(estimate.status, 200, JSON.stringify(estimate.data));
+  assert.equal(estimate.data.max_cost_micro, 2_000, "one retained image, priced without files");
+  assert.equal(estimate.data.discovery_id, discovery);
+  assert.equal(estimate.data.discovery_included, true);
+  assert.equal(estimate.data.config.asset_job, discovery);
+
+  const { data: annotate, status } = await annotateFrom(token, "guided-ann", discovery);
+  assert.equal(status, 201, JSON.stringify(annotate));
+  assert.equal(annotate.config.included_discovery_job, discovery);
+  assert.equal(annotate.config.asset_job, discovery);
+  assert.equal(annotate.config.discovery_refund_micro, 250_000);
+  // No upload happened: start verifies the discovery's retained inputs.
+  assert.equal((await start(token, annotate.id)).data.state, "queued");
+  const secret = lastJob.secret;
+  assert.equal((await call(`/internal/jobs/${annotate.id}/inputs/a.jpg`, { token: secret })).data, "abc",
+    "runner inputs are served from the discovery asset prefix");
+  const second = await annotateFrom(token, "guided-ann-2", discovery);
+  assert.equal(second.status, 409, "one live annotate per discovery");
+  assert.equal(second.data.error.code, "discovery_link_used");
+  await call(`/internal/jobs/${annotate.id}/outputs/images%2F000000.jpg`, { method: "PUT", token: secret, body: "img" });
+  await call(`/internal/jobs/${annotate.id}/done`, { method: "POST", token: secret, json: { report: { images: 1 } } });
+  assert.equal(await balanceMicro(token), before - 2_000, "included discovery refunded; only the image was paid");
+  assert.equal((await annotateFrom(token, "guided-ann-3", discovery)).status, 409,
+    "a completed annotate keeps the link");
+});
+
+test("agent-guided: standalone discovery is reusable without a refund", async () => {
+  const { token } = await account("guided-standalone", 10_000);
+  const before = await balanceMicro(token);
+  const discovery = await guidedDiscovery(token, "standalone-disc", { included: false });
+  // The classic link with re-uploaded files still requires an included discovery.
+  assert.equal((await create(token, "standalone-classic", { included_discovery_job: discovery })).status, 400);
+  const { data: annotate, status } = await annotateFrom(token, "standalone-ann", discovery);
+  assert.equal(status, 201, JSON.stringify(annotate));
+  assert.equal(annotate.config.discovery_refund_micro, 0, "standalone fee is not refunded");
+  assert.equal((await start(token, annotate.id)).data.state, "queued");
+  await call(`/internal/jobs/${annotate.id}/done`, { method: "POST", token: lastJob.secret, json: { report: { images: 1 } } });
+  assert.equal(await balanceMicro(token), before - 250_000 - 2_000, "standalone fee stands, image paid");
+});
+
+test("agent-guided: other accounts, unknown and expired discoveries are rejected", async () => {
+  const [a, b] = [await account("guided-owner", 10_000), await account("guided-stranger", 10_000)];
+  const discovery = await guidedDiscovery(a.token, "owner-disc");
+  assert.equal((await annotateFrom(b.token, "stranger-ann", discovery)).status, 400,
+    "another account's discovery is not reusable");
+  assert.equal((await call(`/v1/discoveries/${discovery}`, { token: b.token })).status, 404);
+  assert.equal((await annotateFrom(a.token, "unknown-ann", "job_doesnotexist")).status, 400);
+  assert.equal((await annotateFrom(a.token, "files-ann", discovery,
+    { files: [{ name: "a.jpg", size: 3 }] })).status, 400, "discovery_id is sent without files");
+  const old = Math.floor(Date.now() / 1000) - 90_000;
+  sql(`UPDATE jobs SET created_at = ${old} WHERE id = '${discovery}'`);
+  const view = (await call(`/v1/discoveries/${discovery}`, { token: a.token })).data;
+  assert.equal(view.reusable, false, "past 24 hours it is no longer reusable");
+  assert.equal(view.reusable_unavailable_reason, "expired");
+  assert.equal(view.linked_annotate_job_id, null);
+  assert.equal(view.expires_at, old + 86_400);
+  assert.equal((await annotateFrom(a.token, "expired-ann", discovery)).status, 400);
+  assert.equal((await call("/v1/estimates", { method: "POST", token: a.token,
+    json: { discovery_id: discovery, objects: ["bus"] } })).status, 400);
+});
+
+test("discover view carries candidates, warnings, suggested and experimental rankings", async () => {
+  const { token } = await account("guided-view", 10_000);
+  const concept = (name, frames_seen, categories, verified = null, extra = {}) =>
+    ({ name, frames_seen, categories, verified, example_phrases: [`a ${name}`], aliases: [], ...extra });
+  const discovery = await guidedDiscovery(token, "view-disc", { concepts: [
+    concept("background", 5, { scene: 5 }),
+    concept("bus", 3, { vehicle: 3 }, true, { aliases: ["coach"] }),
+    concept("chair", 2, { furniture: 2 }),
+    concept("office chair", 4, { furniture: 4 }),
+    concept("windshield", 4, { part: 4 }),
+    concept("and the driver", 1, { person: 1 }, false),
+    concept("route 66 sign", 1, { sign: 1 }),
+  ] });
+  // The verification step normalises verified to true/null and drops
+  // verified-absent concepts, but historical reports can still carry
+  // verified: false; the view must warn on and exclude those.
+  const stored = (await call(`/v1/jobs/${discovery}`, { token })).data.report;
+  stored.concepts.find((c) => c.name === "and the driver").verified = false;
+  sql(`UPDATE jobs SET report = '${JSON.stringify(stored).replaceAll("'", "''")}' WHERE id = '${discovery}'`);
+  const view = (await call(`/v1/jobs/${discovery}`, { token })).data;
+  assert.equal(view.discovery_id, discovery);
+  assert.equal(view.reusable, true);
+  assert.equal(view.expires_at, view.created_at + 86_400);
+  assert.equal(view.max_classes, 10);
+  const byName = Object.fromEntries(view.candidates.map((c) => [c.name, c]));
+  assert.deepEqual(byName.bus.aliases, ["coach"]);
+  assert.deepEqual(byName.bus.warnings, []);
+  assert.deepEqual(byName.background.warnings, ["meta_or_stuff_term"]);
+  assert.deepEqual(byName.windshield.warnings, ["part_term"]);
+  assert.deepEqual(byName["office chair"].warnings, ["contained_duplicate"]);
+  assert.deepEqual(byName["and the driver"].warnings, ["fragment", "unverified"]);
+  assert.deepEqual(byName["route 66 sign"].warnings, ["contains_digit"]);
+  // Current ranking: frames_seen, verified, category total, name; verified-absent excluded.
+  assert.deepEqual(view.suggested,
+    ["background", "office chair", "windshield", "bus", "chair", "route 66 sign"]);
+  // Experimental suggestion: warnings-first heuristic inspired by, not a
+  // reproduction of, offline ranking B (frames x2 + verified, penalties).
+  assert.match(view.experimental_suggestion_note, /not an exact reproduction/);
+  assert.deepEqual(view.experimental_suggestion,
+    ["bus", "chair", "background", "office chair", "windshield", "route 66 sign"]);
+  const recovered = await call(`/v1/discoveries/${discovery}`, { token });
+  assert.equal(recovered.status, 200);
+  assert.deepEqual(recovered.data.candidates, view.candidates, "discoveries alias recovers the same view");
+  const { data: annotate } = await annotateFrom(token, "view-ann", discovery);
+  assert.equal((await call(`/v1/discoveries/${annotate.id}`, { token })).status, 404,
+    "the alias only serves discover jobs");
+  await cancel(token, annotate.id);
+});
+
+test("retention sweep never deletes discovery inputs under a live linked annotate", async () => {
+  const { token } = await account("retention-race", 10_000);
+  const discovery = await guidedDiscovery(token, "retention-disc");
+  const nowSec = Math.floor(Date.now() / 1000);
+  // Annotate authorised at 23h50, inside the window.
+  sql(`UPDATE jobs SET created_at = ${nowSec - 23 * 3600 - 50 * 60}, updated_at = ${nowSec - 23 * 3600 - 50 * 60} WHERE id = '${discovery}'`);
+  const { data: annotate, status } = await annotateFrom(token, "retention-ann", discovery);
+  assert.equal(status, 201, JSON.stringify(annotate));
+  // Authorisation expiry passes while the annotate is still uploading;
+  // the sweep must keep the physical inputs it will read.
+  const old = nowSec - 90_000;
+  sql(`UPDATE jobs SET created_at = ${old}, updated_at = ${old} WHERE id = '${discovery}'`);
+  assert.equal((await fetch(`${API}/cdn-cgi/local/scheduled`)).status, 200);
+  const view = (await call(`/v1/discoveries/${discovery}`, { token })).data;
+  assert.equal(view.reusable, false);
+  assert.equal(view.reusable_unavailable_reason, "linked_annotate_active");
+  assert.equal(view.linked_annotate_job_id, annotate.id);
+  assert.equal((await call(`/v1/jobs/${discovery}`, { method: "DELETE", token })).status, 409,
+    "manual delete cannot strand the live annotate either");
+  assert.equal((await annotateFrom(token, "retention-ann-2", discovery)).status, 400,
+    "no NEW annotate after authorisation expiry");
+  assert.equal((await start(token, annotate.id)).data.state, "queued", "inputs survived the sweep");
+  const secret = lastJob.secret;
+  assert.equal((await call(`/internal/jobs/${annotate.id}/inputs/a.jpg`, { token: secret })).data, "abc");
+  await call(`/internal/jobs/${annotate.id}/done`, { method: "POST", token: secret, json: { report: { images: 1 } } });
+  // Finished, but retention after finishing has not elapsed: still kept.
+  assert.equal((await fetch(`${API}/cdn-cgi/local/scheduled`)).status, 200);
+  const doneView = (await call(`/v1/discoveries/${discovery}`, { token })).data;
+  assert.equal(doneView.reusable, false);
+  assert.equal(doneView.reusable_unavailable_reason, "linked_annotate_completed");
+  assert.equal(doneView.linked_annotate_job_id, annotate.id);
+  // After the annotate ends plus retention, the sweep may purge.
+  sql(`UPDATE jobs SET updated_at = ${old} WHERE id = '${annotate.id}'`);
+  assert.equal((await fetch(`${API}/cdn-cgi/local/scheduled`)).status, 200);
+  assert.equal((await call(`/v1/jobs/${discovery}`, { token })).status, 404, "purged after finish + retention");
+});
+
+test("reusable reflects the linked annotate, and a cancelled annotate frees it", async () => {
+  const { token } = await account("reusable-state", 10_000);
+  const discovery = await guidedDiscovery(token, "state-disc");
+  let view = (await call(`/v1/discoveries/${discovery}`, { token })).data;
+  assert.equal(view.reusable, true);
+  assert.equal(view.reusable_unavailable_reason, null);
+  assert.equal(view.linked_annotate_job_id, null);
+  const { data: annotate } = await annotateFrom(token, "state-ann", discovery);
+  view = (await call(`/v1/discoveries/${discovery}`, { token })).data;
+  assert.equal(view.reusable, false, "young but already linked");
+  assert.equal(view.reusable_unavailable_reason, "linked_annotate_active");
+  assert.equal(view.linked_annotate_job_id, annotate.id);
+  await cancel(token, annotate.id);
+  view = (await call(`/v1/discoveries/${discovery}`, { token })).data;
+  assert.equal(view.reusable, true, "failed/cancelled frees the link for a retry");
+  assert.equal(view.linked_annotate_job_id, null);
+});
+
+test("estimates separate final cost, upfront, temporarily required balance and refund", async () => {
+  const { token } = await account("budget-fields", 10_000);
+  const included = (await call("/v1/estimates", { method: "POST", token,
+    json: { kind: "discover", included: true, files: [{ name: "a.jpg", size: 3 }] } })).data;
+  assert.equal(included.budget.upfront_micro, 250_000);
+  assert.equal(included.budget.conditional_refund_micro, 250_000);
+  assert.equal(included.budget.final_cost_micro, null, "final depends on annotating or abandoning");
+  assert.equal(included.budget.final_cost_if_annotated_micro, 0);
+  assert.equal(included.budget.final_cost_if_abandoned_micro, 250_000);
+  assert.equal(included.budget.temporarily_required_balance_micro, 250_000);
+  assert.match(included.budget.refund_condition, /cancelled while uploading/);
+  const standalone = (await call("/v1/estimates", { method: "POST", token,
+    json: { kind: "discover", included: false, files: [{ name: "a.jpg", size: 3 }] } })).data;
+  assert.equal(standalone.budget.conditional_refund_micro, 0);
+  assert.equal(standalone.budget.final_cost_micro, 250_000);
+
+  const discovery = await guidedDiscovery(token, "budget-disc");
+  const annotate = (await call("/v1/estimates", { method: "POST", token,
+    json: { discovery_id: discovery, objects: ["bus"] } })).data;
+  assert.equal(annotate.budget.upfront_micro, 2_000, "annotate leg reserved now");
+  assert.equal(annotate.budget.conditional_refund_micro, 250_000);
+  assert.equal(annotate.budget.final_cost_micro, 2_000, "whole-flow final: discovery fee cancels");
+  assert.equal(annotate.budget.temporarily_required_balance_micro, 2_000, "additional balance now");
+  assert.equal(annotate.budget.total_temporarily_required_balance_micro, 252_000,
+    "across both legs, balance temporarily covered upfront + annotate before refund");
+  const classic = (await call("/v1/estimates", { method: "POST", token,
+    json: { files: [{ name: "a.jpg", size: 3 }], objects: ["bus"], included_discovery_job: discovery } })).data;
+  assert.equal(classic.budget.conditional_refund_micro, 250_000, "classic link prices the same refund");
+  assert.equal(classic.budget.final_cost_micro, 2_000);
 });

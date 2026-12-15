@@ -27,26 +27,26 @@ const TEXT: Record<string, { summary: string; description?: string; after?: stri
   },
   estimate: {
     summary: "see the most a job could cost",
-    description: "See the most a job could cost, before spending anything. Nothing is charged and nothing is uploaded.",
+    description: "See the most a job could cost, before spending anything. Nothing is charged and nothing is uploaded. The budget fields separate final cost, upfront amount, temporarily required balance and any conditional discovery refund; with --objects auto they cover both legs before you start. With --discovery-id it prices annotating a completed discovery's media, with no input.",
     after: examples([
       "spyglass estimate ./video.mp4 --objects auto --frames 200",
-      'spyglass estimate ./photos --objects "forklift,person" --format yolo',
+      'spyglass estimate --discovery-id job_x --objects "forklift,person" --format yolo',
     ]),
   },
   discover: {
     summary: "list the objects in your media",
-    description: "List the objects in your images or video, without labeling them. Standalone discovery is a flat $0.25 for up to 20 sampled frames, never above your cap. With annotate --objects auto, discovery is included.",
+    description: "List the objects in your images or video, without labeling them. Discovery is a flat $0.25 upfront for up to 20 sampled frames, never above your cap, and included by default: annotating from the returned discovery_id within 24 hours refunds the fee when the annotate settles and reuses the uploaded media, so the final cost is the annotation alone — but balance must temporarily cover both legs before the refund. An abandoned discovery pays the $0.25. --standalone pays the fee with no refund. Estimate with --objects auto first to see the full-flow numbers.",
     after: examples([
       "spyglass discover ./video.mp4 --max-cost 0.25",
-      "spyglass discover ./photos --frames 5 --max-cost 0.25",
+      'spyglass annotate --discovery-id job_x --objects "bus,car" --max-cost 0.50 --output ./dataset',
     ]),
   },
   annotate: {
     summary: "build the dataset and download it",
-    description: "Build the dataset and download it. You set the dollar cap; you are never charged above it. Video is $0.10 per minute at 1 frame per second, images $2 per 1,000, and you pay only for processed frames. Up to 2,000 frames per job and 4 active jobs.",
+    description: "Build the dataset and download it. You set the dollar cap; you are never charged above it. Video is $0.10 per minute at 1 frame per second, images $2 per 1,000, and you pay only for processed frames. Up to 2,000 frames per job and 4 active jobs. With --discovery-id, the discovery's media is reused: no input, no upload.",
     after: examples([
       "spyglass annotate ./video.mp4 --objects auto --frames 200 --max-cost 1.00 --output ./dataset",
-      'spyglass annotate ./photos --objects "forklift,person" --max-cost 0.50 --output ./dataset',
+      'spyglass annotate --discovery-id job_x --objects "bus,car" --max-cost 0.50 --output ./dataset',
     ]),
   },
   jobs: { summary: "your recent jobs" },

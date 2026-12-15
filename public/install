@@ -58,6 +58,7 @@ echo
 echo "Installed: $("$command_name" --version)"
 echo "Next: $display_name join \"<your invite link>\""
 echo "Or paste your invite link to your coding agent and ask it to set spyglass up."
+echo "Coding agents: read https://spyglass-roan.vercel.app/skill.md and follow its contextual bootstrap after setup."
 
 # The spyglass mark, only when a person sees this. stdout is what matters: with `curl ... | sh`,
 # stdin is the script itself. Same drawing and color rules as cli/src/banner/.

@@ -5,7 +5,7 @@
 
 Processing is done on spyglass servers through the `spyglass` command line tool. Decide objects and format from the project context; ask the user only
 to approve the budget (and the first upload), with the estimate attached. When nothing names the objects,
-`spyglass discover` names them ($0.25 standalone when it finds objects, $0 when it finds nothing) and `annotate --objects auto` discovers then labels, discovery included via a refunded $0.25 hold, unless the annotation is cancelled while still uploading. Video is $0.10/min at 1 FPS, images $2 per 1,000; you pay only for processed frames. Annotations are model output and are not human reviewed. The API base is https://api.spyglass-ai.workers.dev; signing in with an invite link sets it for you.
+`spyglass discover` names them ($0.25 standalone when it finds objects, $0 when it finds nothing, refunded when you annotate from its `discovery_id` within 24 hours, media reused with no re-upload) and `annotate --objects auto` discovers then labels, discovery included via a refunded $0.25 hold, unless the annotation is cancelled while still uploading. Video is $0.10/min at 1 FPS, images $2 per 1,000; you pay only for processed frames. Annotations are model output and are not human reviewed. The API base is https://api.spyglass-ai.workers.dev; signing in with an invite link sets it for you.
 
 Every docs page is also available as Markdown: add `.md` to its URL. The home page as Markdown is https://spyglass-roan.vercel.app/index.md. All the docs in one file: https://spyglass-roan.vercel.app/llms-full.txt
 
@@ -55,6 +55,7 @@ Every docs page is also available as Markdown: add `.md` to its URL. The home pa
 - [Documentation for AI agents](https://spyglass-roan.vercel.app/docs/agents.md): how agents read these docs
 - [FAQ](https://spyglass-roan.vercel.app/docs/faq.md): short answers to common questions
 - [Troubleshooting](https://spyglass-roan.vercel.app/docs/troubleshooting.md): messages, exit codes and fixes
+- [Privacy](https://spyglass-roan.vercel.app/docs/privacy.md): what you send, where it is processed and how long it is kept
 - [Agent skill](https://spyglass-roan.vercel.app/skill.md): how an agent should set up and use spyglass
 - [Home page as markdown](https://spyglass-roan.vercel.app/index.md): what spyglass is and how to get access
 

@@ -1,5 +1,7 @@
 # Documentation for AI agents
 
+We're not building an AI that does everything. We're building the infrastructure that enables any AI to do more.
+
 spyglass documentation is written so that a coding agent can read it without a browser. Every docs page is available as Markdown by adding `.md` to its URL, the home page as Markdown is `/index.md`, and the full documentation is in one file.
 
 ## Files
@@ -35,7 +37,7 @@ Every docs page has a **Copy for your agent** button. It copies the whole page a
 Use one of these in Claude Code, Codex or another agent:
 
 ```text
-Read https://spyglass-roan.vercel.app/llms.txt, then read the Quickstart and the CLI reference. Set up spyglass on this machine. Ask me before you upload any file or spend balance.
+Read https://spyglass-roan.vercel.app/skill.md and set up spyglass on this machine. After setup, inspect this workspace locally as described by the skill. Ask me before you upload any file or spend balance.
 ```
 
 ```text

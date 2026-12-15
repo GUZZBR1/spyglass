@@ -25,9 +25,52 @@ const MAILTO = `mailto:${CONTACT}?subject=${encodeURIComponent("spyglass beta ac
 
 const AGENT_PROMPT = "Read https://spyglass-roan.vercel.app/skill.md and help me set up spyglass.";
 const LD = {
-  "@context": "https://schema.org", "@type": "SoftwareApplication", name: "spyglass", url: "https://spyglass-roan.vercel.app",
-  applicationCategory: "DeveloperApplication", operatingSystem: "Linux, macOS, Windows",
-  description: "Turn any video into a labeled computer vision dataset. spyglass discovers the objects, then labels them. Built for AI agents. Private beta.",
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "Organization", "@id": "https://spyglass-roan.vercel.app/#organization",
+      name: "spyglass", url: "https://spyglass-roan.vercel.app",
+      logo: {
+        "@type": "ImageObject",
+        url: "https://spyglass-roan.vercel.app/logo.png",
+        contentUrl: "https://spyglass-roan.vercel.app/logo.png",
+        width: 512, height: 512,
+      },
+      description: "spyglass turns images and videos into annotated computer vision datasets for AI agents. Private beta, invite only.",
+      sameAs: ["https://github.com/santleme/spyglass", "https://www.npmjs.com/package/@spyglass-ai/cli"],
+    },
+    {
+      "@type": "SoftwareApplication", "@id": "https://spyglass-roan.vercel.app/#software",
+      name: "spyglass", url: "https://spyglass-roan.vercel.app",
+      image: "https://spyglass-roan.vercel.app/opengraph-image",
+      applicationCategory: "DeveloperApplication", operatingSystem: "Linux, macOS, Windows",
+      description: "Turn any video into a labeled computer vision dataset. spyglass discovers the objects, then labels them. Built for AI agents. Private beta.",
+      publisher: { "@id": "https://spyglass-roan.vercel.app/#organization" },
+      offers: [
+        {
+          "@type": "Offer", name: "Video annotation",
+          description: "Private beta, invite only; no public checkout or payments yet. Invited accounts receive free processing balance.",
+          url: "https://spyglass-roan.vercel.app/docs/pricing", price: "0.10", priceCurrency: "USD",
+          availability: "https://schema.org/LimitedAvailability",
+          priceSpecification: { "@type": "UnitPriceSpecification", price: "0.10", priceCurrency: "USD", unitText: "per minute of video at 1 FPS" },
+        },
+        {
+          "@type": "Offer", name: "Image annotation",
+          description: "Private beta, invite only; no public checkout or payments yet. Invited accounts receive free processing balance.",
+          url: "https://spyglass-roan.vercel.app/docs/pricing", price: "2.00", priceCurrency: "USD",
+          availability: "https://schema.org/LimitedAvailability",
+          priceSpecification: { "@type": "UnitPriceSpecification", price: "2.00", priceCurrency: "USD", unitText: "per 1,000 images" },
+        },
+        {
+          "@type": "Offer", name: "Standalone object discovery",
+          description: "Private beta, invite only; no public checkout or payments yet. Included with annotate; standalone discovery is $0 when it finds nothing.",
+          url: "https://spyglass-roan.vercel.app/docs/pricing", price: "0.25", priceCurrency: "USD",
+          availability: "https://schema.org/LimitedAvailability",
+          priceSpecification: { "@type": "UnitPriceSpecification", price: "0.25", priceCurrency: "USD", unitText: "per standalone discovery execution that finds objects" },
+        },
+      ],
+    },
+  ],
 };
 
 const STEPS: { step: Step; title: string; text: string }[] = [
