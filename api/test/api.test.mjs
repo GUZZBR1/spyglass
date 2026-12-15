@@ -298,7 +298,7 @@ test("the join page is one onboard-your-agent pill that copies the prompt", asyn
   assert.match(copied, /spyglass --version/);
   assert.match(copied, /npx @spyglass-ai\/cli/, "prompt covers npm global bin missing from PATH");
   assert.match(copied, /spyglass join "/);
-  assert.match(copied, /--objects auto --discover-frames 5 --frames 50 --max-cost 1.00/);
+  assert.match(copied, /--objects auto --discover-frames 5 --frames 50 --max-cost <approved-cap-usd>/);
   assert.match(elements["onboard-label"].textContent, /Copied/);
   assert.equal(elements.fallback, undefined, "fallback stays hidden when copy succeeds");
   assert.equal(elements.bad, undefined, "valid link must not show the incomplete message");
@@ -328,6 +328,17 @@ test("an agent with only the invite link gets full setup from the initial HTML, 
     'spyglass join "<the full invite URL you were given>"', "spyglass whoami --json", "spyglass doctor --json",
     "spyglass estimate", "skill.md", "llms.txt", "private beta"])
     assert.ok(section.includes(needle), `agent instructions mention ${needle}`);
+  // Estimate and annotate examples must repeat identical parameters (SKILL.md rule),
+  // and the cap is a placeholder for the approved budget, never a literal amount.
+  const params = (command) => {
+    const line = section.match(new RegExp(`spyglass ${command} <input> ([^.]+)`))[1];
+    return Object.fromEntries([...line.matchAll(/--([\w-]+) ([^\s,]+)/g)].map((m) => [m[1], m[2]]));
+  };
+  const estimate = params("estimate"), annotate = params("annotate");
+  for (const key of ["objects", "discover-frames", "frames"])
+    assert.equal(estimate[key], annotate[key], `estimate and annotate examples share --${key}`);
+  assert.equal(annotate["max-cost"], "<approved-cap-usd>", "cap is the approved-budget placeholder");
+  assert.doesNotMatch(section, /--max-cost [\d.]/, "no literal --max-cost amount to copy");
   // Single source of truth: the pill copies exactly this text with the real URL substituted.
   const script = page.match(/<script>([\s\S]*?)<\/script>/)[1];
   const code = "inv_" + "b".repeat(32);

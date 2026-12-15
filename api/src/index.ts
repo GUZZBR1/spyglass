@@ -410,7 +410,7 @@ const ONBOARDING = `You are invited to spyglass (private beta): turn images and 
 2. Join with the invite: spyglass join "{{INVITE_URL}}" — use the exact full invite URL you were given, including the # fragment; the fragment is the secret and never reaches the server when the page is opened. Do not repeat, save, commit or share the invite link. Opening this page does not redeem it; only the join command does.
 3. Verify access: spyglass whoami --json, then spyglass doctor --json and spyglass balance --json.
 4. Read the operating instructions before running jobs: ${SITE}/skill.md (docs index for agents: ${SITE}/llms.txt, full docs: ${SITE}/docs.md).
-5. Ask the user what dataset they want and approve a budget with them, then estimate before spending (uploads nothing): spyglass estimate <input> --objects auto --frames 50 --json. Annotate only within the approved cap, e.g.: spyglass annotate <input> --objects auto --discover-frames 5 --frames 50 --max-cost 1.00.
+5. Ask the user what dataset they want and approve a budget with them, then estimate before spending (uploads nothing): spyglass estimate <input> --objects auto --discover-frames 5 --frames 50 --json. Annotate only within the approved cap, e.g.: spyglass annotate <input> --objects auto --discover-frames 5 --frames 50 --max-cost <approved-cap-usd>, where the cap is exactly the budget the user approved.
 
 Private beta, invitation only: there is no public signup and no payment flow; jobs spend the balance granted with the invite, never more than the --max-cost cap you pass.`;
 const onboardingText = (inviteUrl: string) => ONBOARDING.replace("{{INVITE_URL}}", inviteUrl);
