@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "description": "spyglass turns images and videos into annotated computer vision datasets (boxes and masks) by naming what to find. The API is in private beta and invite only: there is no public sign-up. Obtain an account token through the spyglass CLI (`spyglass join` with an invite link, or `spyglass login`) and send it as a bearer token. The invite and device-login bootstrap endpoints are intentionally not part of this public description.\n\nMoney is integer microdollars end to end (1 USD = 1,000,000 microdollars); fields ending in `_usd` are decimal dollar views of the same amounts. The server is the price authority: read current prices from `GET /v1/balance` or `POST /v1/estimates`, never compute them client-side. Creating a job reserves its maximum cost against the balance; settlement charges only what was produced and never more than the authorized `max_cost_micro`. Failed and cancelled jobs cost 0. Results are deleted 24 hours after a job finishes.\n\nAuthenticated requests are rate limited to 600 per minute per account (result file downloads have a separate, higher budget). A `429` response carries no `Retry-After` header; wait a minute before retrying. Errors always have the shape `{\"error\": {\"code\": \"...\", \"message\": \"...\"}}`.",
+    "description": "spyglass turns images and videos into annotated computer vision datasets (boxes and masks) by naming what to find. The API is in private beta and invite only: there is no public sign-up. Obtain an account token through the spyglass CLI (`spyglass join` with an invite link, or `spyglass login`) and send it as a bearer token. The invite and device-login bootstrap endpoints are intentionally not part of this public description.\n\nMoney is integer microdollars end to end (1 USD = 1,000,000 microdollars); fields ending in `_usd` are decimal dollar views of the same amounts. The server is the price authority: read current prices from `GET /v1/balance` or `POST /v1/estimates`, never compute them client-side. Creating a job reserves its maximum cost against the balance; settlement charges only what was produced and never more than the authorized `max_cost_micro`. Failed and cancelled jobs cost 0. Results are deleted 24 hours after a job finishes.\n\nAuthenticated requests are rate limited to 600 per minute per account (result file downloads have a separate, higher budget). A `429` with code `rate_limited` carries `Retry-After` and `RateLimit-*` headers and `error.retry_after_seconds`; wait that long. A `429` with code `limit_reached` names its cause in `error.reason` and carries no `Retry-After`, because usage caps use rolling windows. Errors always have the shape `{\"error\": {\"code\": \"...\", \"message\": \"...\"}}`.",
     "title": "spyglass API",
     "version": "v1"
   },
@@ -348,7 +348,7 @@
         ]
       },
       "get": {
-        "description": "Poll this while a job runs. States move `uploading` → `queued` → `processing` → `completed`, `failed` or `cancelled`. A job belonging to another account is indistinguishable from a missing one.",
+        "description": "Poll this while a job runs. States move `uploading` \u2192 `queued` \u2192 `processing` \u2192 `completed`, `failed` or `cancelled`. A job belonging to another account is indistinguishable from a missing one.",
         "operationId": "getJob",
         "responses": {
           "200": {
@@ -905,6 +905,29 @@
               "message": {
                 "description": "Human-readable explanation; amounts in it are display text, not data.",
                 "type": "string"
+              },
+              "retry_after_seconds": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "On `rate_limited` only: seconds to wait before retrying; same value as the `Retry-After` header."
+              },
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "active_jobs",
+                  "discovery_quota",
+                  "daily_cap",
+                  "monthly_cap",
+                  "service_budget"
+                ],
+                "description": "On `limit_reached` only: the usage limit that refused the job."
+              },
+              "reasons": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "On `limit_reached` only: every usage limit currently refusing, when more than one applies."
               }
             },
             "required": [
