@@ -256,8 +256,12 @@ class _FakeProcessor:
     def __init__(self):
         self.tokenizer = _FakeTokenizer()
         self.seen = []  # (input_ids, attention_mask) per generate call
+        self.calls = []  # (messages, kwargs) per apply_chat_template call
 
-    def apply_chat_template(self, messages, padding=False, **_kw):
+    def apply_chat_template(self, messages, padding=False, **kw):
+        self.calls.append((messages, {"padding": padding, **kw}))
+        if messages and isinstance(messages[0], dict):
+            messages = [messages]  # legacy single-message shape
         rows = []
         for message in messages:
             image = message[0]["content"][0]["image"]
@@ -373,7 +377,12 @@ def test_caption_batch_flag_and_dtype_by_gpu():
     # Kill switch restores the legacy bf16 path whole, unless overridden.
     assert caption_dtype_name((7, 5), {"SPYGLASS_CAPTION_BATCH": "0"}) == "bfloat16"
     assert caption_dtype_name((7, 5), {"SPYGLASS_CAPTION_DTYPE": "bf16"}) == "bfloat16"
-    assert caption_dtype_name((8, 9), {"SPYGLASS_CAPTION_DTYPE": "fp16"}) == "float16"
+    # Override applies only while batching is on; flag off is a whole
+    # rollback to legacy bf16 whatever else the environment holds.
+    assert caption_dtype_name((8, 9), {**on, "SPYGLASS_CAPTION_DTYPE": "fp16"}) == "float16"
+    assert caption_dtype_name((7, 5), {"SPYGLASS_CAPTION_DTYPE": "fp16"}) == "bfloat16"
+    assert caption_batch_size({"SPYGLASS_CAPTION_BATCH": "100"}) == 8  # capped
+    assert caption_dtype_name((0, 0), on) == "bfloat16"  # no CUDA device
 
 
 def test_discover_job_batched_caption_path(tmp_path):
@@ -474,3 +483,85 @@ def test_sequential_progress_precedes_next_caption(tmp_path):
 
     discover(inputs, tmp_path / "out", caption=caption, extract=lambda _: [],
              on_progress=lambda *event: events.append(event))
+
+
+def test_caption_legacy_path_is_pre_batching_shape():
+    from PIL import Image
+
+    discoverer = _fake_discoverer(batch_size=1)
+    result = discoverer.caption(Image.new("RGB", (70, 40)))
+    assert result["phrases"] == ["object-70"]
+    messages, kwargs = discoverer.processor.calls[-1]
+    # Single message dict list, not a batch of one; no padding argument
+    # beyond the processor default, no explicit pad_token_id, and the
+    # tokenizer padding side is left exactly as loaded.
+    assert isinstance(messages[0], dict)
+    assert kwargs["padding"] is False
+    assert discoverer.model.pad_token_ids == [None]
+    assert discoverer.processor.tokenizer.padding_side == "right"
+
+
+def test_caption_batch_failed_chunk_time_is_accounted(monkeypatch):
+    from types import SimpleNamespace
+
+    from PIL import Image
+
+    from spyglass_engine import discover as discover_module
+
+    elapsed = [0.0]
+    monkeypatch.setattr(discover_module, "time",
+                        SimpleNamespace(monotonic=lambda: elapsed[0]))
+    discoverer = _fake_discoverer(fail_batch=True)
+    real_generate = discoverer.model.generate
+
+    def generate(input_ids, attention_mask, pad_token_id=None, **kw):
+        elapsed[0] += 16.0 if len(input_ids) > 1 else 2.0
+        return real_generate(input_ids, attention_mask,
+                             pad_token_id=pad_token_id, **kw)
+
+    discoverer.model.generate = generate
+    progress = []
+    results = discoverer.caption_batch(
+        [Image.new("RGB", (30, 40)), Image.new("RGB", (120, 40))],
+        on_progress=progress.append)
+    # Each frame: half the failed 16 s chunk + its own 2 s fallback.
+    assert [r["seconds"] for r in results] == [10.0, 10.0]
+    assert sum(r["seconds"] for r in results) == elapsed[0]
+    assert progress == [1, 2]  # streamed per fallback frame
+
+
+def test_discover_batch_callable_failure_records_frames_and_time(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from PIL import Image
+
+    from spyglass_engine import discover as discover_module
+    from spyglass_engine.concepts import Span
+
+    inputs = tmp_path / "in"
+    inputs.mkdir()
+    for name in ("a.jpg", "b.jpg", "c.jpg"):
+        Image.new("RGB", (32, 32)).save(inputs / name)
+    elapsed = [0.0]
+    monkeypatch.setattr(discover_module, "time",
+                        SimpleNamespace(monotonic=lambda: elapsed[0]))
+    calls = []
+
+    def caption_batch(images, on_result=None):
+        calls.append(len(images))
+        elapsed[0] += 9.0
+        if len(calls) == 1:
+            raise RuntimeError("batch exploded")
+        return [{"phrases": ["a cat"], "seconds": 1.0} for _ in images]
+
+    events = []
+    report = discover_module.discover(
+        inputs, tmp_path / "out", caption=lambda _: [],
+        extract=lambda phrases: [Span("cat", "animal")],
+        caption_batch=caption_batch, batch_size=2,
+        on_progress=lambda *event: events.append(event))
+    assert report["caption_failed"] == 2
+    assert report["timings"]["caption_per_frame"] == [4.5, 4.5, 1.0]
+    assert [c["name"] for c in report["concepts"]] == ["cat"]
+    discovering = [e[1] for e in events if e[0] == "discovering"]
+    assert discovering == [0, 1, 2, 3]

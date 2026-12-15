@@ -63,7 +63,7 @@ def caption_batch_size(env=None) -> int:
         size = int(raw)
     except ValueError:
         return 1
-    return size if size > 1 else 1
+    return min(size, CAPTION_BATCH_SIZE) if size > 1 else 1
 
 
 def caption_dtype_name(capability, env=None) -> str:
@@ -75,16 +75,21 @@ def caption_dtype_name(capability, env=None) -> str:
     not forced where bf16 is native without evidence. Explicit override:
     SPYGLASS_CAPTION_DTYPE=fp16|bf16. The batch kill switch
     (SPYGLASS_CAPTION_BATCH=0) also restores bf16 unless the dtype is
-    overridden explicitly, so one flag returns to the old path whole.
+    overridden explicitly only while batching is on; with the batch
+    flag off the legacy bf16 path returns whole, override included.
     """
     env = os.environ if env is None else env
+    if caption_batch_size(env) == 1:
+        # Rollback is one flag: batch off restores the legacy bf16
+        # sequential path whole, whatever else is in the environment.
+        return "bfloat16"
     override = env.get("SPYGLASS_CAPTION_DTYPE", "").strip().lower()
     if override in ("fp16", "float16"):
         return "float16"
     if override in ("bf16", "bfloat16"):
         return "bfloat16"
-    if caption_batch_size(env) == 1:
-        return "bfloat16"
+    if not capability or tuple(capability) == (0, 0):
+        return "bfloat16"  # no CUDA device: do not force fp16 on CPU
     return "float16" if tuple(capability) < (8, 0) else "bfloat16"
 
 
@@ -118,7 +123,8 @@ class Discoverer:
         # pads and generation starts from a pad position, duplicating /
         # corrupting tokens (measured 2026-12-15; uniform-size frames
         # hide it because nothing gets padded).
-        self.processor.tokenizer.padding_side = "left"
+        if self.batch_size > 1:
+            self.processor.tokenizer.padding_side = "left"
 
     @staticmethod
     def _prepare(image):
@@ -132,7 +138,8 @@ class Discoverer:
         return image
 
     def _generate(self, images) -> list[dict]:
-        """One generate() pass over images; phrases per image, in order."""
+        """One batched generate() pass; phrases per image, in order."""
+        started = time.monotonic()
         tokenizer = self.processor.tokenizer
         tokenizer.padding_side = "left"  # defensive: see __init__
         messages = [[{"role": "user", "content": [
@@ -143,14 +150,15 @@ class Discoverer:
             messages, add_generation_prompt=True, tokenize=True,
             return_dict=True, return_tensors="pt", padding=True,
             enable_thinking=False).to(self.model.device)
-        started = time.monotonic()
         try:
             output = self.model.generate(
                 **inputs, max_new_tokens=512, do_sample=False,
                 pad_token_id=tokenizer.pad_token_id)
         finally:
             self._torch.cuda.empty_cache()
-        # Amortized per frame: a chunk's wall time divided by its size.
+        # Amortized per frame: the chunk's whole wall time (processor
+        # included) divided by its size, unrounded so per-frame sums
+        # reconcile with the chunk total.
         seconds = (time.monotonic() - started) / len(images)
         prompt_len = inputs["input_ids"].shape[1]
         results = []
@@ -159,24 +167,62 @@ class Discoverer:
                 output[row, prompt_len:],
                 skip_special_tokens=False).split("<|im_end|>")[0]
             results.append({"phrases": parse_phrases(answer),
-                            "seconds": round(seconds, 1)})
+                            "seconds": seconds})
         return results
 
+    def _caption_legacy(self, image) -> dict:
+        # The pre-batching production path, restored verbatim: single
+        # message (not a batch of one), no padding argument, no explicit
+        # pad_token_id, tokenizer padding_side untouched. With the flag
+        # off, rollback must be this code, not a batched lookalike.
+        image = self._prepare(image)
+        messages = [{"role": "user", "content": [
+            {"type": "image", "image": image},
+            {"type": "text", "text": PROMPT},
+        ]}]
+        inputs = self.processor.apply_chat_template(
+            messages, add_generation_prompt=True, tokenize=True,
+            return_dict=True, return_tensors="pt",
+            enable_thinking=False).to(self.model.device)
+        started = time.monotonic()
+        try:
+            output = self.model.generate(
+                **inputs, max_new_tokens=512, do_sample=False)
+        finally:
+            self._torch.cuda.empty_cache()
+        seconds = time.monotonic() - started
+        answer = self.processor.decode(
+            output[0, inputs["input_ids"].shape[1]:],
+            skip_special_tokens=False).split("<|im_end|>")[0]
+        return {"phrases": parse_phrases(answer), "seconds": round(seconds, 1)}
+
     def caption(self, image) -> dict:
+        if self.batch_size <= 1:
+            return self._caption_legacy(image)
         return self._generate([image])[0]
 
-    def caption_batch(self, images) -> list[dict]:
-        """Caption images in chunks of batch_size, order preserved.
+    def caption_batch(self, images, on_progress=None, on_result=None) -> list[dict]:
+        """Caption images in chunks of at most 8, order preserved.
 
         A chunk that fails (e.g. OOM on heterogeneous sizes) falls back
         to one frame at a time on the same model; a frame that still
         fails is reported as {"phrases": None, "error": ...} so the
         caller records it as a per-frame failure instead of losing the
-        whole job to an optimisation.
+        whole job to an optimisation. Per-frame seconds include the
+        failed chunk's wall time (split across its frames) plus any
+        fallback time, so reported latency never hides failed work.
+        on_progress(completed) fires after each chunk and after each
+        fallback frame; on_result(index, result) fires per frame in
+        order as soon as its caption exists, so callers can extract and
+        report progress during a batch instead of only when the whole
+        batch returns.
         """
+        notify = on_progress or (lambda _completed: None)
+        size = max(1, min(int(self.batch_size), CAPTION_BATCH_SIZE))
         results = []
-        for start in range(0, len(images), self.batch_size):
-            chunk = images[start:start + self.batch_size]
+        for start in range(0, len(images), size):
+            chunk = images[start:start + size]
+            chunk_started = time.monotonic()
             try:
                 batch_results = self._generate(chunk)
             except Exception:
@@ -184,18 +230,30 @@ class Discoverer:
             # The exception and its traceback must be gone before retrying:
             # they can retain the failed batch's GPU tensors.
             if batch_results is not None:
-                results.extend(batch_results)
+                for offset, result in enumerate(batch_results):
+                    results.append(result)
+                    if on_result is not None:
+                        on_result(start + offset, result)
+                notify(len(results))
                 continue
+            failed_share = (time.monotonic() - chunk_started) / len(chunk)
             self._torch.cuda.empty_cache()
             for image in chunk:
+                frame_started = time.monotonic()
                 try:
-                    results.append(self.caption(image))
+                    result = self.caption(image)
+                    result = {**result,
+                              "seconds": failed_share + (time.monotonic() - frame_started)}
                 except Exception as error:
-                    results.append({
+                    result = {
                         "phrases": None,
-                        "seconds": 0,
+                        "seconds": failed_share + (time.monotonic() - frame_started),
                         "error": f"{type(error).__name__}: {error}",
-                    })
+                    }
+                results.append(result)
+                if on_result is not None:
+                    on_result(len(results) - 1, result)
+                notify(len(results))
         return results
 
 
@@ -304,20 +362,10 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES, on
             nonlocal caption_failed, frames_failed, resolved
             if not pending:
                 return
-            if caption_batch is not None:
-                results = caption_batch([item[3] for item in pending])
-                if len(results) != len(pending):
-                    raise ValueError("caption batch returned the wrong number of results")
-            else:
-                index, _, _, image = pending[0]
-                caption_started = time.monotonic()
-                try:
-                    results = [{"phrases": caption(image)}]
-                except Exception as error:
-                    results = [{"phrases": None, "error": f"{type(error).__name__}: {error}"}]
-                finally:
-                    caption_per_frame[index] = time.monotonic() - caption_started
-            for (index, source, timestamp, _image), result in zip(pending, results, strict=True):
+
+            def handle(item, result):
+                nonlocal caption_failed, frames_failed, resolved
+                index, source, timestamp, _image = item
                 if caption_batch is not None:
                     caption_per_frame[index] = result.get("seconds", 0)
                 try:
@@ -336,6 +384,52 @@ def discover(inputs, output, caption, extract, max_frames=MAX_SAMPLED_FRAMES, on
                     frames_failed += 1
                 resolved += 1
                 notify("discovering", resolved, total, frames_failed)
+
+            if caption_batch is not None:
+                batch_started = time.monotonic()
+                handled = [False] * len(pending)
+
+                def on_result(offset, result):
+                    # Extract and report each frame as its caption lands
+                    # (fallback frames included), not after the chunk.
+                    handled[offset] = True
+                    handle(pending[offset], result)
+
+                try:
+                    import inspect
+                    if "on_result" in inspect.signature(caption_batch).parameters:
+                        results = caption_batch([item[3] for item in pending],
+                                                on_result=on_result)
+                    else:
+                        results = caption_batch([item[3] for item in pending])
+                except Exception as error:
+                    # The batch callable itself failed: frames not yet
+                    # handled reached captioning, so record each as a
+                    # per-frame failure with its share of the elapsed
+                    # time instead of losing the job and the latency.
+                    share = (time.monotonic() - batch_started) / len(pending)
+                    for offset, item in enumerate(pending):
+                        if not handled[offset]:
+                            handle(item, {"phrases": None, "seconds": share,
+                                          "error": f"{type(error).__name__}: {error}"})
+                    pending.clear()
+                    return
+                if len(results) != len(pending):
+                    raise ValueError("caption batch returned the wrong number of results")
+                for offset, (item, result) in enumerate(zip(pending, results, strict=True)):
+                    if not handled[offset]:
+                        handle(item, result)
+            else:
+                index, _, _, image = pending[0]
+                caption_started = time.monotonic()
+                try:
+                    result = {"phrases": caption(image)}
+                except Exception as error:
+                    result = {"phrases": None,
+                              "error": f"{type(error).__name__}: {error}"}
+                finally:
+                    caption_per_frame[index] = time.monotonic() - caption_started
+                handle(pending[0], result)
             pending.clear()
 
         for index, (path, source, _source_index, timestamp) in enumerate(selected):
