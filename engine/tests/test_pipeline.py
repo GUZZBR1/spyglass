@@ -678,6 +678,33 @@ def test_preview_contact_sheet_is_delivered(images, tmp_path):
         assert sheet.size[0] == 1440
 
 
+def test_preview_failure_never_blocks_delivery(images, tmp_path, monkeypatch):
+    """A preview exception delivers the full dataset with preview: null
+    and a structured preview_error, instead of failing the whole job."""
+    from spyglass_engine import pipeline
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("x" * 600)
+
+    monkeypatch.setattr(pipeline, "_preview", boom)
+    out = tmp_path / "out"
+    report = annotate([images], ["hand"], out, fake, "coco")
+    assert report["preview"] is None
+    assert report["preview_bytes"] == 0
+    assert report["preview_error"]["type"] == "RuntimeError"
+    assert report["preview_error"]["message"] == "x" * 500
+    assert report["images"] == 2 and report["objects"] == 2
+    on_disk = json.loads((out / "report.json").read_text())
+    assert on_disk["preview"] is None
+    assert on_disk["preview_error"] == report["preview_error"]
+    manifest = json.loads((out / "manifest.json").read_text())
+    assert len(manifest["images"]) == 2
+    coco = COCO(out / "annotations.json")
+    assert len(coco.loadAnns(coco.getAnnIds())) == 2
+    assert len(list((out / "images").glob("*.jpg"))) == 2
+    assert not (out / "preview.jpg").exists()
+
+
 def test_preview_yolo_seg_shows_only_exported_polygons(tmp_path):
     folder = tmp_path / "in"
     folder.mkdir()
