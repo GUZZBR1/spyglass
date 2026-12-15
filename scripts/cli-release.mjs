@@ -50,7 +50,7 @@ function hasBreakingFooter(message) {
   const [, ...paragraphs] = lines.join("\n").trimEnd().split(/\n[ \t]*\n/);
   const breaking = /^BREAKING[ -]CHANGE: [ \t]*\S/m;
   const knownTrailer = /^(?:(?:refs|fixes|closes|co-authored-by|signed-off-by|reviewed-by|acked-by|tested-by|reported-by): |[\w-]+ #)[ \t]*\S/i;
-  const customTrailer = /^(?:[\w]+(?:-[\w]+)+: [ \t]*\S|[\w-]+: [ \t]*#\d+\b)/;
+  const customTrailer = /^(?:[\w]+(?:-[\w]+)+: [ \t]*\S|[\w-]+: [ \t]*#\d+[ \t]*(?:\n|$))/;
   for (const paragraph of paragraphs.reverse()) {
     if (paragraph.search(breaking) === 0) return true;
     if (!knownTrailer.test(paragraph) && !customTrailer.test(paragraph)) break;
