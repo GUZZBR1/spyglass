@@ -200,7 +200,7 @@ async function finish(env: Env, job: Job, state: "completed" | "failed" | "cance
     // accepted, so neither the 24 hours nor retention can take them back.
     // UNIQUE(ref, kind) makes the refund exactly-once even under retries.
     ...(state !== "cancelled" && job.unit === "micro_usd" && config.discovery_refund_micro
-      ? [env.DB.prepare("INSERT OR IGNORE INTO ledger (user_id, kind, amount, units, ref, at, unit) SELECT user_id, 'adjustment', ?, 0, ?, ?, 'micro_usd' FROM jobs WHERE id = ? AND state IN ('completed','failed','cancelled')")
+      ? [env.DB.prepare("INSERT OR IGNORE INTO ledger (user_id, kind, amount, units, ref, at, unit) SELECT user_id, 'adjustment', ?, 0, ?, ?, 'micro_usd' FROM jobs WHERE id = ? AND state IN ('completed','failed')")
           .bind(config.discovery_refund_micro, `discovery-refund:${config.included_discovery_job}`, at, job.id)]
       : []),
   ]);
