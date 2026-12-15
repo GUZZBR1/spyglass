@@ -308,10 +308,19 @@ async function main() {
   const output = resolve(directory);
   if (command === "publish") {
     if (process.env.GITHUB_REPOSITORY !== repository || process.env.GITHUB_REF !== "refs/heads/main" ||
-        process.env.GITHUB_EVENT_NAME !== "workflow_run" || process.env.GITHUB_SHA !== git("rev-parse", "HEAD")) {
+        process.env.GITHUB_SHA !== git("rev-parse", "HEAD")) {
       throw new Error("Publishing requires the protected main release workflow");
     }
     const plan = JSON.parse(readFileSync(join(output, "plan.json"), "utf8"));
+    if (process.env.GITHUB_EVENT_NAME !== "workflow_run") {
+      // Manual/scheduled runs only reconcile an already-published version:
+      // never publish a new one without CI success for this SHA.
+      if (plan.mode !== "recover") {
+        console.log("No pending release to recover; new versions publish after CI.");
+        return;
+      }
+      delete plan.next;
+    }
     await publish(plan, output);
     if (plan.next) await publish(plan.next, output);
     return;
