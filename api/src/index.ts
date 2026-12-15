@@ -615,7 +615,11 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
       if (!linked || linked.state !== "completed" || linked.unit !== "micro_usd" ||
           linkedConfig?.kind !== "discover" || !linkedConfig.included || linked.created_at <= now() - 86400)
         throw new Fail(400, "bad_discovery_link", "included_discovery_job must be your completed included discovery from the last 24 hours.");
-      config.discovery_refund_micro = linked.used ?? 0;
+      // A retry after failure/cancellation reuses the discovery; if its
+      // fee was already refunded, this attempt earns no second credit.
+      const refunded = await env.DB.prepare("SELECT 1 AS x FROM ledger WHERE ref = ? AND kind = 'adjustment'")
+        .bind(`discovery-refund:${config.included_discovery_job}`).first();
+      config.discovery_refund_micro = refunded ? 0 : (linked.used ?? 0);
     }
     if (!Number.isInteger(input.max_cost_micro) || costMicro > input.max_cost_micro!)
       throw new Fail(402, "over_max_cost", `This job can cost ${dollars(costMicro)}, above the authorized maximum.`);
@@ -627,11 +631,11 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     // counts its captured units once settled, its reserved units until then.
     const spentSince = (at: string) => `(SELECT COALESCE(SUM(COALESCE((SELECT c.units FROM ledger c WHERE c.ref = r.ref AND c.kind = 'capture'), r.units)), 0) FROM ledger r WHERE r.kind = 'reservation' AND r.unit = 'micro_usd' AND r.user_id = ?1 AND r.at > ${at})`;
     const spentGlobalSince = (at: string) => `(SELECT COALESCE(SUM(COALESCE((SELECT c.units FROM ledger c WHERE c.ref = r.ref AND c.kind = 'capture'), r.units)), 0) FROM ledger r WHERE r.kind = 'reservation' AND r.unit = 'micro_usd' AND r.at > ${at})`;
-    // A discovery backs one annotate job: a live or completed one holds the
-    // link, and the refund row outlives it. Failed and cancelled jobs free it.
+    // A discovery backs one live or completed annotate job. Failed and
+    // cancelled attempts free the link for a retry; the refund itself is
+    // exactly-once via UNIQUE(ref, kind), so reuse cannot double-credit.
     const linkTaken = (user: string, link: string, refund: string) =>
-      `(EXISTS (SELECT 1 FROM jobs j WHERE j.user_id = ${user} AND json_extract(j.config, '$.included_discovery_job') = ${link} AND j.state IN ('uploading','queued','processing','completed'))
-        OR EXISTS (SELECT 1 FROM ledger WHERE ref = ${refund} AND kind = 'adjustment'))`;
+      `(EXISTS (SELECT 1 FROM jobs j WHERE j.user_id = ${user} AND json_extract(j.config, '$.included_discovery_job') = ${link} AND j.state IN ('uploading','queued','processing','completed')) OR (${refund} IS NULL AND 0))`;
     const linkId = config.included_discovery_job ?? null;
     const refundRef = linkId && `discovery-refund:${linkId}`;
     // One statement decides: balance, global caps, concurrency, the discovery
@@ -781,8 +785,9 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
       // dataset, so it charges nothing in any state. Units still count
       // toward caps once processing started, protecting infrastructure.
       const charged = 0;
-      const cancelUnits = job.state === "processing" ? (JSON.parse(job.config) as Config).frames : 0;
-      if (!(await finish(env, job, "cancelled", charged, { units: cancelUnits, refundDiscovery: job.state === "processing" }))) throw new Fail(409, "not_cancellable", `Job is ${job.state}.`);
+      const dispatched = job.state === "queued" || job.state === "processing";
+      const cancelUnits = dispatched ? (JSON.parse(job.config) as Config).frames : 0;
+      if (!(await finish(env, job, "cancelled", charged, { units: cancelUnits, refundDiscovery: dispatched }))) throw new Fail(409, "not_cancellable", `Job is ${job.state}.`);
       ctx.waitUntil(purge(env, `${jobId}/`));
       return Response.json(view(await ownJob(env, me.id, jobId)));
     }
