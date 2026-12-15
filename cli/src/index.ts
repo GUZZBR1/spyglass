@@ -161,7 +161,7 @@ type Job = { progress?: JobSnapshot["progress"]; id: string; state: string; rese
   reserved_usd: number; used_usd: number | null; error: string | null;
   config?: { objects?: string[]; frames?: number } & Record<string, unknown>;
   report: { images: number; objects: number; failures: unknown[]; kind?: string; sampled_frames?: number; caption_failed?: number; near_duplicates_removed?: number; preview?: string | null; concepts?: Concept[]; classes_without_annotations?: string[]; images_without_detections?: string[];
-    split?: { status: string; evaluation_ready: boolean; recommended_strategy?: string; group_key?: string; source_count?: number; sources?: { source: string; images: number }[] } } | null };
+    split?: { status: string; evaluation_ready: boolean; recommended_strategy?: string; group_key?: string; source_count?: number; sources?: { source_index: number; source: string; images: number }[] } } | null };
 
 const MAX_BYTES = 2 * 1024 ** 3;
 

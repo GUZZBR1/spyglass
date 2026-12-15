@@ -74,11 +74,11 @@ Example values for a YOLO job with `--objects "hand,screwdriver,glove"` on two v
     "status": "unsplit",
     "evaluation_ready": false,
     "recommended_strategy": "group_by_source",
-    "group_key": "source",
+    "group_key": "source_index",
     "source_count": 2,
     "sources": [
-      { "source": "clip.mp4", "images": 2 },
-      { "source": "photo.jpg", "images": 1 }
+      { "source_index": 0, "source": "clip.mp4", "images": 2 },
+      { "source_index": 1, "source": "photo.jpg", "images": 1 }
     ]
   },
   "produced": { "video_frames": 2, "images": 1 },
@@ -120,7 +120,7 @@ Field types:
 
 - `images`, `objects` and `near_duplicates_removed` are integers.
 - `produced` has the integers `video_frames` and `images`.
-- `split` is the same object in `manifest.json` and `report.json`. A delivery is one unsplit set: `status` is `"unsplit"` and `evaluation_ready` is `false` until you split it yourself, grouped by `source` (`recommended_strategy` is `"group_by_source"`). `sources` counts delivered images per source file and sums to `images`; `source_count: 1` means no honest internal validation set can be grouped from this delivery alone. Reports from before this field existed have no `split` object; treat them as unsplit too.
+- `split` is the same object in `manifest.json` and `report.json`. It records the delivered state: `status` is `"unsplit"` and `evaluation_ready` is `false`; splitting files yourself does not automatically update these records. For each image, group by `source_index` within this delivery; `split.sources` maps each index to its source file name and delivered image count. Names can repeat and indices are local to a delivery. `source_count: 1` means this delivery cannot form an internal validation set grouped by source. Multiple files can come from one recording or session, so group those together when known; a higher source count does not establish independence. Reports from before this field existed have no `split` object; treat them as unsplit too.
 - `concept_batching` is an object that only some runs have. Treat it as optional.
 - `objects_per_class` maps each class name to an integer. Every name in `--objects` is a key, so a class with no objects shows `0`.
 - `images_without_detections` is an array of paths relative to the dataset folder, such as `images/000002.jpg`. It is a list, not a count.

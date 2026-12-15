@@ -60,4 +60,4 @@ names:
   1: "screwdriver"
 ```
 
-`train` and `val` point at the same folder: the delivery is one unsplit set, and the `spyglass:` block says so in the file itself. Split the dataset by source before you evaluate a model; `split.sources` in `manifest.json` and `report.json` counts delivered images per source. See [Known limitations](/docs/known-limitations).
+`train` and `val` point at the same folder: the delivery is one unsplit set, and the `spyglass:` block says so in the file itself. Group images by the manifest `source_index` before you evaluate a model; `split.sources` counts delivered images per source. Indices are local to each delivery. Group separate files from the same recording or session together when known; multiple files do not guarantee independent splits. See [Known limitations](/docs/known-limitations).

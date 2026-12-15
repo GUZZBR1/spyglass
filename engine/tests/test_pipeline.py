@@ -784,9 +784,9 @@ def test_unsplit_state_in_manifest_and_report(images, tmp_path, fmt):
         "status": "unsplit",
         "evaluation_ready": False,
         "recommended_strategy": "group_by_source",
-        "group_key": "source",
+        "group_key": "source_index",
         "source_count": 2,
-        "sources": [{"source": "a.png", "images": 1}, {"source": "b.png", "images": 1}],
+        "sources": [{"source_index": 0, "source": "a.png", "images": 1}, {"source_index": 1, "source": "b.png", "images": 1}],
     }
     assert report["split"] == expected
     assert on_disk["split"] == expected
@@ -822,6 +822,52 @@ def test_unsplit_state_single_source(tmp_path, fmt):
     out = tmp_path / "out"
     report = annotate([folder], ["hand"], out, fake, fmt)
     assert report["split"]["source_count"] == 1
-    assert report["split"]["sources"] == [{"source": "only.png", "images": 1}]
+    assert report["split"]["sources"] == [{"source_index": 0, "source": "only.png", "images": 1}]
     assert report["split"]["evaluation_ready"] is False
     assert json.loads((out / "manifest.json").read_text())["split"] == report["split"]
+
+
+@pytest.mark.parametrize("fmt", ["coco", "yolo", "yolo-seg"])
+def test_unsplit_distinguishes_same_named_sources(tmp_path, fmt):
+    root = tmp_path / "input"
+    for folder, color in (("a", "red"), ("b", "blue")):
+        (root / folder).mkdir(parents=True)
+        Image.new("RGB", (100, 80), color).save(root / folder / "same.png")
+    out = tmp_path / "out"
+    report = annotate([root], ["hand"], out, fake, fmt)
+    manifest = json.loads((out / "manifest.json").read_text())
+    split = report["split"]
+    assert split == manifest["split"] == json.loads((out / "report.json").read_text())["split"]
+    assert split["group_key"] == "source_index"
+    assert split["sources"] == [
+        {"source_index": 0, "source": "same.png", "images": 1},
+        {"source_index": 1, "source": "same.png", "images": 1},
+    ]
+    assert split["source_count"] == 2
+    assert [entry["source_index"] for entry in manifest["images"]] == [0, 1]
+
+
+def test_split_state_groups_frames_from_same_source():
+    from spyglass_engine.pipeline import _split_state
+
+    state = _split_state([
+        {"source": "video.mp4", "source_index": 3},
+        {"source": "other.mp4", "source_index": 5},
+        {"source": "video.mp4", "source_index": 3},
+    ])
+    assert state["sources"] == [
+        {"source_index": 3, "source": "video.mp4", "images": 2},
+        {"source_index": 5, "source": "other.mp4", "images": 1},
+    ]
+
+
+def test_repeated_input_keeps_one_source_group(tmp_path):
+    image = tmp_path / "same.png"
+    Image.new("RGB", (100, 80), "red").save(image)
+    out = tmp_path / "out"
+    report = annotate([image, image], ["hand"], out, fake, "coco")
+    entries = json.loads((out / "manifest.json").read_text())["images"]
+    assert [entry["source_index"] for entry in entries] == [0, 0]
+    assert report["split"]["sources"] == [
+        {"source_index": 0, "source": "same.png", "images": 2}
+    ]

@@ -298,14 +298,17 @@ def _split_state(entries):
     first-seen source order, and sum to the delivered image count."""
     counts = {}
     for entry in entries:
-        counts[entry["source"]] = counts.get(entry["source"], 0) + 1
+        index = entry["source_index"]
+        if index not in counts:
+            counts[index] = {"source_index": index, "source": entry["source"], "images": 0}
+        counts[index]["images"] += 1
     return {
         "status": "unsplit",
         "evaluation_ready": False,
         "recommended_strategy": "group_by_source",
-        "group_key": "source",
+        "group_key": "source_index",
         "source_count": len(counts),
-        "sources": [{"source": source, "images": n} for source, n in counts.items()],
+        "sources": list(counts.values()),
     }
 
 

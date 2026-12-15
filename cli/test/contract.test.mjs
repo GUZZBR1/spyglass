@@ -16,7 +16,7 @@ const FIXTURE = new URL("fixtures/contract.json", import.meta.url);
 const job = { id: "job_1", state: "completed", reserved_micro: 2_000, used_micro: 2_000, reserved_usd: 0.002, used_usd: 0.002, error: null, config: { frames: 1 },
   report: { images: 1, objects: 2, failures: [], preview: "preview.jpg",
     split: { status: "unsplit", evaluation_ready: false, recommended_strategy: "group_by_source",
-      group_key: "source", source_count: 1, sources: [{ source: "a.jpg", images: 1 }] } } };
+      group_key: "source_index", source_count: 1, sources: [{ source_index: 0, source: "a.jpg", images: 1 }] } } };
 const concepts = [{ name: "cat", categories: { animal: 1 }, frames_seen: 1, example_phrases: [], verified: null }];
 let server, api, home, found = concepts, withSplit = true, lastKind = "annotate";
 

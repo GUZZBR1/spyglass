@@ -181,9 +181,9 @@ Example values for `spyglass annotate ./clip.mp4 --objects auto --discover-frame
       "status": "unsplit",
       "evaluation_ready": false,
       "recommended_strategy": "group_by_source",
-      "group_key": "source",
+      "group_key": "source_index",
       "source_count": 1,
-      "sources": [{ "source": "clip.mp4", "images": 3 }]
+      "sources": [{ "source_index": 0, "source": "clip.mp4", "images": 3 }]
     },
     "produced": { "video_frames": 3, "images": 0 },
     "images": 3,

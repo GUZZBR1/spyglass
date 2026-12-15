@@ -123,10 +123,13 @@ silently delivering a dataset missing a class.
 A raw Spyglass delivery is unsplit: check `split.evaluation_ready` in
 `report.json` or `manifest.json` before training or evaluating — it is
 `false`, with `split.sources` counting delivered images per source. Split by
-source (the manifest `source` of each frame) before quoting validation
-metrics; `split.source_count: 1` means no honest internal validation set
-exists. Deliveries from before this field existed have no `split` object;
-treat them as unsplit too.
+source before quoting validation metrics. Within one delivery, group frames by
+manifest `source_index` (the file name in `source` may repeat). Different
+files can originate from the same recording or session: group those together
+too when known. A source count above one does not establish independence;
+`split.source_count: 1` cannot form an internal validation set by source.
+Indices are local to each delivery. Earlier deliveries without `split` are
+unsplit too.
 
 After integrating a delivery into an existing dataset — remapped class IDs, merged folders,
 your own train/val split — you may audit the result with

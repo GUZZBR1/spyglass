@@ -350,7 +350,9 @@ def select(paths, max_frames, interval=None, dedup=None):
     videos = [p for p in media if p.suffix.lower() in VIDEO_EXT]
     images = len(media) - len(videos)
     per_video = max(1, (max_frames - images) // len(videos)) if videos else 0
-    for source_index, source in enumerate(media):
+    source_indices = {}
+    for position, source in enumerate(media):
+        source_index = source_indices.setdefault(source.resolve(), position)
         if len(frames) >= max_frames:
             failures.append({"source": source.name, "error": "skipped: max_frames reached"})
             continue
@@ -371,7 +373,7 @@ def select(paths, max_frames, interval=None, dedup=None):
             wanted = min(per_video, max_frames - len(frames), len(shown))
             times = [round(start + t, 3) for t in sample_times(duration, wanted, interval)]
             times = one_sample_per_frame(shown, times, spread=interval is None)
-            targets = [Path(workdir.name) / f"{source_index:05d}_{i:06d}.jpg" for i in range(len(times))]
+            targets = [Path(workdir.name) / f"{position:05d}_{i:06d}.jpg" for i in range(len(times))]
             extracted = extract_frames(source, times, targets, start + duration, fps)
             for seconds, target, ok in zip(times, targets, extracted, strict=True):
                 if not ok:
