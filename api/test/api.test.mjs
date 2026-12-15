@@ -696,7 +696,14 @@ test("a class may carry one agent-chosen detection prompt, priced like a plain n
   const bare = await call("/v1/estimates", { method: "POST", token,
     json: { files, objects: [{ class: "pcb" }, { class: "cable", prompt: "cable" }], frames: 1 } });
   assert.deepEqual(bare.data.config.objects, ["pcb", "cable"]);
+  // Blank entries are filtered, as before {class, prompt} existed.
+  const blanks = await call("/v1/estimates", { method: "POST", token, json: { files, objects: ["hand", "", "  "], frames: 1 } });
+  assert.equal(blanks.status, 200, JSON.stringify(blanks.data));
+  assert.deepEqual(blanks.data.config.objects, ["hand"]);
   for (const objects of [
+    [{ class: "pcb", prompt: "board" }, "board"], // same effective prompt, two classes
+    [{ class: "pcb", prompt: "green board" }, { class: "cable", prompt: "green board" }],
+    ["", "  "], // nothing but blanks
     [{ class: "pcb", prompt: "x" }, { class: "pcb", prompt: "y" }], // duplicate class, different prompts
     ["pcb", { class: "pcb", prompt: "green board" }],
     [{ class: "pcb", prompt: "" }],

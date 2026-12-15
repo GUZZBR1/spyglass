@@ -908,6 +908,35 @@
    },
    "source": "results/2026-12-15-captioner-production-smoke.json",
    "workload": "street-traffic.webm (sha256 dee7de6a), annotate --objects auto --frames 50, discover 20 sampled frames; same video/config as the 940 s reference run"
+  },
+  "class_vs_detection_prompt_holdout": {
+   "code": "PR #113 (feat/class-prompt); experiment harness outside the repo, protocol frozen before seeing the holdout images",
+   "environment": {
+    "gpu": "L4",
+    "model": "SAM 3 (official, bf16), threshold 0.5",
+    "provider": "colab"
+   },
+   "measured": "2026-12-15",
+   "metrics": {
+    "circuit_board_presence_description": "4/12",
+    "circuit_board_presence_name": "12/12",
+    "gripper_finger_presence_description": "5/10 (presence only, no spatial gain)",
+    "gripper_finger_presence_name": "1/10",
+    "hex_bolt_presence_description": "1/10",
+    "hex_bolt_presence_name": "9/10",
+    "pcb_presence_description": "11/12",
+    "pcb_presence_name": "0/12",
+    "robot_arm_presence_description": "0/10",
+    "robot_arm_presence_name": "9/10",
+    "spatial_f1_description": 0.251,
+    "spatial_f1_name": 0.517,
+    "spatial_precision_description": 0.677,
+    "spatial_precision_name": 0.596,
+    "spatial_recall_description": 0.154,
+    "spatial_recall_name": 0.456
+   },
+   "source": "results/2026-12-15-class-prompt-holdout.json",
+   "workload": "36 held-out CC0/CC-BY images (12 robotics, 12 electronics/PCB, 12 industrial), none from the elaboration corpus; same concepts and identical inference budget, class name vs agent-formulated visual-description prompt; spatial references on 6 images, GT revised after seeing predictions (+38 references over 98 initial, pre/post preserved in the report)"
   }
  },
  "updated": "2026-12-15"

@@ -209,13 +209,14 @@ const NON_PRINTABLE = /(?:\p{C}|[^\P{Z} ])/u;
  *  reads this: one prompt is still one inference per class. */
 function normalizeObjects(input: unknown): ObjectSpec[] {
   const bad = () => new Fail(400, "bad_objects",
-    `Give 1 to ${LIMITS.concepts} distinct concepts, each a name or {class, prompt} with a prompt of at most 200 characters.`);
+    `Give 1 to ${LIMITS.concepts} distinct concepts, each a name or {class, prompt} with a prompt of at most 200 characters and 30 model tokens; effective prompts must be distinct.`);
   if (!Array.isArray(input) || !input.length || input.length > LIMITS.concepts) throw bad();
   const objects: ObjectSpec[] = [];
   for (const entry of input) {
     if (typeof entry === "string") {
       const name = entry.trim();
-      if (!name || name.length > 100 || NON_PRINTABLE.test(name)) throw bad();
+      if (!name) continue; // blank entries were filtered before {class, prompt} existed; keep that
+      if (name.length > 100 || NON_PRINTABLE.test(name)) throw bad();
       objects.push(name);
       continue;
     }
@@ -228,8 +229,12 @@ function normalizeObjects(input: unknown): ObjectSpec[] {
     if (typeof prompt !== "string" || !prompt.trim() || prompt.trim().length > 200 || NON_PRINTABLE.test(prompt.trim())) throw bad();
     objects.push(prompt.trim() === name.trim() ? name.trim() : { class: name.trim(), prompt: prompt.trim() });
   }
+  if (!objects.length) throw bad();
   const classes = objects.map((o) => (typeof o === "string" ? o : o.class));
   if (new Set(classes).size !== classes.length) throw bad();
+  // Two classes sharing one effective prompt would label the same boxes twice.
+  const prompts = objects.map((o) => (typeof o === "string" ? o : o.prompt));
+  if (new Set(prompts).size !== prompts.length) throw bad();
   return objects;
 }
 

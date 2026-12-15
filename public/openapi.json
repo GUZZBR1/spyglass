@@ -1842,7 +1842,7 @@
                       "type": "string"
                     },
                     "prompt": {
-                      "description": "Detection prompt, at most 200 characters. Omit to use the class name.",
+                      "description": "Detection prompt, at most 200 characters and 30 model tokens (the text encoder truncates beyond that; longer prompts are rejected before inference). Effective prompts must be distinct across classes. Omit to use the class name.",
                       "maxLength": 200,
                       "type": "string"
                     }
@@ -2116,7 +2116,7 @@
             "type": "string"
           },
           "objects": {
-            "description": "Concepts to label, required for annotate: 1 to 10 distinct classes. Each entry is a class name (at most 100 characters) or {class, prompt} with one caller-chosen detection prompt (at most 200 characters); the class stays the dataset label and the prompt is recorded in the manifest and report. Same price either way.",
+            "description": "Concepts to label, required for annotate: 1 to 10 distinct classes. Each entry is a class name (at most 100 characters) or {class, prompt} with one caller-chosen detection prompt (at most 200 characters and 30 model tokens, distinct across classes); the class stays the dataset label and the prompt is recorded in the manifest and report. Same price either way.",
             "example": [
               "hand",
               {
@@ -2139,7 +2139,7 @@
                       "type": "string"
                     },
                     "prompt": {
-                      "description": "Detection prompt, at most 200 characters. Omit to use the class name.",
+                      "description": "Detection prompt, at most 200 characters and 30 model tokens (the text encoder truncates beyond that; longer prompts are rejected before inference). Effective prompts must be distinct across classes. Omit to use the class name.",
                       "maxLength": 200,
                       "type": "string"
                     }

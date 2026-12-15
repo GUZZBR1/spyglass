@@ -53,6 +53,8 @@ def clean_object_specs(concepts):
             name, prompt = entry.get("class"), entry.get("prompt")
         else:
             name, prompt = entry, None
+            if isinstance(name, str) and not name.strip():
+                continue  # blank entries were filtered before {class, prompt} existed
         if not isinstance(name, str) or not name.strip():
             raise frames.InputError("concepts must be names or {class, prompt} objects")
         name = name.strip()
@@ -67,6 +69,9 @@ def clean_object_specs(concepts):
     classes = [spec["class"] for spec in specs]
     if len(set(classes)) != len(classes) or any(len(c) > 100 or not c.isprintable() for c in classes):
         raise frames.InputError("concepts must be distinct, printable and at most 100 characters")
+    prompts = [spec["prompt"] for spec in specs]
+    if len(set(prompts)) != len(prompts):
+        raise frames.InputError("effective prompts must be distinct: two classes cannot ask the model for the same thing")
     if any(len(spec["prompt"]) > 200 or not spec["prompt"].isprintable() for spec in specs):
         raise frames.InputError("prompts must be printable and at most 200 characters")
     return specs

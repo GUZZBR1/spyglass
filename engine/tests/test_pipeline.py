@@ -92,6 +92,28 @@ def test_class_prompt_separation_keeps_class_and_records_prompt(images, tmp_path
         assert block["model"]["model"] == "SAM 3"
 
 
+def test_blank_concepts_filtered_and_effective_prompts_distinct():
+    from spyglass_engine import frames
+    from spyglass_engine.pipeline import clean_concepts, clean_object_specs
+    assert clean_concepts("hand,".split(",")) == ["hand"]
+    assert clean_concepts("hand,,cup".split(",")) == ["hand", "cup"]
+    assert clean_concepts(["hand", "  "]) == ["hand"]
+    with pytest.raises(frames.InputError):
+        clean_object_specs([{"class": "pcb", "prompt": "board"}, "board"])
+    with pytest.raises(frames.InputError):
+        clean_object_specs(["", " "])
+
+
+def test_prompt_token_guard_rejects_what_the_encoder_would_truncate():
+    from spyglass_engine.model import MAX_PROMPT_TOKENS, check_prompt_tokens
+    class FakeTokenizer:
+        def encode(self, text):
+            return text.split()  # one token per word, enough to pin the boundary
+    check_prompt_tokens(FakeTokenizer(), [" ".join(["word"] * MAX_PROMPT_TOKENS)])
+    with pytest.raises(ValueError, match="model tokens"):
+        check_prompt_tokens(FakeTokenizer(), [" ".join(["word"] * (MAX_PROMPT_TOKENS + 1))])
+
+
 def test_plain_names_deliver_no_detection_block(images, tmp_path):
     # Default path unchanged: no new manifest/report fields without a prompt.
     out = tmp_path / "out"

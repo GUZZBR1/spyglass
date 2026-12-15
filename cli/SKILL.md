@@ -94,6 +94,7 @@ reserve a visual-description prompt for a technical or jargon class the model is
 miss by name. Measured on held-out images: `pcb` went 0/12 by name to 11/12 with a visual
 description, while describing every class indiscriminately cut spatial F1 from 0.517 to
 0.251 (descriptions destroyed classes the name already found, e.g. `robot arm` 9/10 to 0/10).
+Keep each prompt within 30 model tokens (roughly 20-25 words): the text encoder truncates beyond that and spyglass rejects longer prompts before inference rather than silently dropping the qualifiers at the end.
 spyglass never reformulates prompts for you and never retries a zero-detection class on its
 own; if you want a second attempt with a different prompt, that is a new job you choose and
 budget for. The prompt actually used is recorded in the dataset manifest and report.

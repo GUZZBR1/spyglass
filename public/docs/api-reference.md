@@ -69,9 +69,9 @@ Example body:
 
 ```json
 {"files": [{"name": "video.mp4", "size": 52428800}], "objects": ["hand"], "format": "coco", "frames": 200}
-
-Each entry in `objects` is a class name, or `{"class": "pcb", "prompt": "green board with electronic components and copper traces"}`: one optional detection prompt per class (at most 200 characters), chosen by the caller. The class is what the dataset carries; the prompt is only what the model is asked to find, and it is recorded in the manifest and report. Omitting `prompt` uses the class name, exactly as a plain string does, at the same price.
 ```
+
+Each entry in `objects` is a class name, or `{"class": "pcb", "prompt": "green board with electronic components and copper traces"}`: one optional detection prompt per class (at most 200 characters and 30 model tokens — the text encoder truncates beyond that, so longer prompts are rejected before inference), chosen by the caller. Effective prompts must be distinct across classes. The class is what the dataset carries; the prompt is only what the model is asked to find, and it is recorded in the manifest and report. Omitting `prompt` uses the class name, exactly as a plain string does, at the same price.
 
 ### Jobs
 
