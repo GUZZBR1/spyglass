@@ -8,8 +8,11 @@ import test from "node:test";
 // static social asset exists in the repo) and served from this domain;
 // layout.tsx metadata must point at it with the real dimensions, and the
 // Twitter card must be the large-image variant. The JSON-LD logo/image
-// URLs must resolve to assets this repo actually serves: the logo mark
-// (src/app/icon.svg) and the generated card. No invented entity facts:
+// URLs must resolve to assets this repo actually serves: the generated
+// 512x512 logo PNG (src/app/logo.png/route.tsx — a raster with explicit
+// dimensions, because the 32x32-viewBox icon.svg reads as 32x32 to
+// rasterizers, below Google's 112x112 organization-logo minimum) and
+// the generated card. No invented entity facts:
 // contact email stays out because it is env-driven (NEXT_PUBLIC_CONTACT_EMAIL
 // in page.tsx), so hardcoding it here would drift from the published one.
 
@@ -43,13 +46,37 @@ test("the card generator exports the advertised size, type and claim", () => {
 });
 
 test("JSON-LD logo and image point at assets this repo serves", () => {
-  assert.ok(existsSync(path.join(root, "src/app/icon.svg")), "logo mark asset missing");
+  assert.ok(existsSync(path.join(root, "src/app/logo.png/route.tsx")), "logo generator missing");
   assert.ok(existsSync(path.join(root, "src/app/opengraph-image.tsx")), "social card generator missing");
   const page = read("src/app/page.tsx");
-  assert.ok(page.includes('logo: "https://spyglass-roan.vercel.app/icon.svg"'));
+  assert.ok(page.includes('url: "https://spyglass-roan.vercel.app/logo.png"'));
+  assert.ok(page.includes('contentUrl: "https://spyglass-roan.vercel.app/logo.png"'));
+  assert.doesNotMatch(page, /logo[^}]*icon\.svg/, "JSON-LD logo must not point at the 32x32 favicon SVG");
   assert.ok(page.includes('image: "https://spyglass-roan.vercel.app/opengraph-image"'));
   // Verified profiles only; no invented contact or entity details.
   assert.ok(page.includes('"https://github.com/santleme/spyglass"'));
   assert.ok(page.includes('"https://www.npmjs.com/package/@spyglass-ai/cli"'));
   assert.doesNotMatch(page, /"email":/, "JSON-LD must not hardcode the env-driven contact email");
+});
+
+test("the organization logo is a raster at or above Google's 112x112 minimum", () => {
+  const logo = read("src/app/logo.png/route.tsx");
+  const size = logo.match(/const LOGO_SIZE = \{ width: (\d+), height: (\d+) \};/);
+  assert.ok(size, "logo generator must declare explicit dimensions");
+  const [width, height] = [Number(size[1]), Number(size[2])];
+  assert.ok(width >= 112 && height >= 112, `logo ${width}x${height} is below the 112x112 minimum`);
+  // The canvas drawn and the ImageResponse size are the declared size,
+  // and the JSON-LD ImageObject advertises the same dimensions.
+  assert.ok(logo.includes(`width: ${width},`));
+  assert.ok(logo.includes(`height: ${height},`));
+  assert.ok(logo.includes("{ ...LOGO_SIZE }"));
+  const page = read("src/app/page.tsx");
+  assert.ok(page.includes(`width: ${width}, height: ${height},`));
+  // Brand identity, legible on white: indigo ground, lilac mark.
+  assert.ok(logo.includes('backgroundColor: "#3F3DA1"'));
+  assert.ok(logo.includes('backgroundColor: "#AFA6FC"'));
+  // Crawlable: robots.txt allows everything, logo included.
+  const robots = read("public/robots.txt");
+  assert.ok(robots.includes("Allow: /"));
+  assert.doesNotMatch(robots, /Disallow:.*logo/);
 });
