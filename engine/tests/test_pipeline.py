@@ -675,7 +675,134 @@ def test_preview_contact_sheet_is_delivered(images, tmp_path):
     assert report["preview"] == "preview.jpg"
     assert preview.exists() and report["preview_bytes"] == preview.stat().st_size > 0
     with Image.open(preview) as sheet:
-        assert sheet.size[0] == 1440
+        # Two 100x80 thumbs at 375x300 plus the 4px grid gap: the sheet
+        # is as wide as its panels, not a fixed 3-slot 1440.
+        assert sheet.size[0] == 754
+
+
+def _sheet(tmp_path, sizes, colors=None, detections=None, labels=None, concepts=("cat",)):
+    """Render _preview over synthetic exported images; (pixels, size)."""
+    from spyglass_engine import pipeline
+
+    out = tmp_path / "sheet"
+    (out / "images").mkdir(parents=True)
+    records = []
+    for i, (width, height) in enumerate(sizes):
+        color = colors[i] if colors else (200, 100, 50)
+        Image.new("RGB", (width, height), color).save(out / "images" / f"{i:06d}.jpg")
+        records.append((f"images/{i:06d}.jpg", width, height,
+                        detections[i] if detections else []))
+    assert pipeline._preview(out, records, list(concepts), labels=labels) == "preview.jpg"
+    with Image.open(out / "preview.jpg") as sheet:
+        return np.asarray(sheet.convert("RGB")).astype(int), sheet.size
+
+
+def test_preview_wide_source_has_no_letterbox_band(tmp_path):
+    """2558x1062 (the desk/blind case): thumbs are 480x199, so each row
+    is 199 + 18 caption, not a fixed 300 slot with a 101px dark band
+    merging across the row."""
+    pixels, size = _sheet(tmp_path, [(2558, 1062)] * 6,
+                          labels=[("desk.mp4", float(i * 3)) for i in range(6)])
+    # 3 thumbs + gaps wide; two rows of 217 + gap + 26 legend tall.
+    assert size == (1448, 464)
+    # The second row starts right after caption + gap: thumb, not band.
+    assert (pixels[230, 10] > [150, 60, 20]).all()
+    # No run of near-uniform background rows taller than caption + gap
+    # anywhere in the panel area (legend excluded).
+    background = (pixels[:438] < 40).all(axis=2).mean(axis=1) > 0.9
+    runs, run = [], 0
+    for is_background in background:
+        run = run + 1 if is_background else 0
+        runs.append(run)
+    assert max(runs) <= 22
+
+
+@pytest.mark.parametrize("count,expected", [
+    (1, (375, 344)), (2, (754, 344)), (3, (1133, 344)),
+    (4, (754, 666)), (5, (1133, 666)), (6, (1133, 666)),
+])
+def test_preview_grid_is_exact_for_pick_counts(tmp_path, count, expected):
+    """100x80 thumbs are 375x300 (+18 caption): 1/2/3 in one row, 4 as
+    2x2, 5 as 3+2, 6 as 3x2 — never an empty 480x300 slot of
+    background. Height adds the 26px one-class legend."""
+    _pixels, size = _sheet(tmp_path, [(100, 80)] * count)
+    assert size == expected
+
+
+def test_preview_short_last_row_is_centred_not_padded(tmp_path):
+    pixels, _size = _sheet(tmp_path, [(100, 80)] * 5)
+    # Bottom row (y from 322) holds two panels centred: margin, then
+    # thumb at x=189..563 and 568..942, then margin — no empty panel.
+    assert (pixels[340, 10] < 40).all()
+    assert (pixels[340, 200] > [150, 60, 20]).all()
+    assert (pixels[340, 1100] < 40).all()
+
+
+def test_preview_portrait_width_follows_the_thumb(tmp_path):
+    """9:16 thumb is 169x300: the sheet is 169 wide, not a 480 slot
+    that is 64.8% background."""
+    pixels, size = _sheet(tmp_path, [(1080, 1920)],
+                          labels=[("phone.mp4", 4.2)])
+    assert size == (169, 344)
+    assert (pixels[150, 84] > [150, 60, 20]).all()
+
+
+def test_preview_mixed_aspects_centre_in_the_row(tmp_path):
+    """Wide (480x199) beside portrait (169x300): the row is the taller
+    panel, the wide panel centres vertically, and the sheet is exactly
+    the two panels wide."""
+    pixels, size = _sheet(tmp_path, [(2558, 1062), (1080, 1920)])
+    assert size == (653, 344)
+    assert (pixels[10, 10] < 40).all()          # above the centred wide thumb
+    assert (pixels[60, 10] > [150, 60, 20]).all()   # wide thumb, top at y=50
+    assert (pixels[10, 500] > [150, 60, 20]).all()  # portrait fills the row
+
+
+def test_preview_caption_names_source_and_timestamp(tmp_path):
+    from spyglass_engine.pipeline import _preview_label
+
+    assert _preview_label("video.mp4", 12.34) == "video.mp4 @ 12.3s"
+    assert _preview_label("photo.png", None) == "photo.png"
+    pixels, size = _sheet(tmp_path, [(2558, 1062)],
+                          labels=[("video.mp4", 12.3)])
+    # Thumb 199 + caption strip 18 + legend 26.
+    assert size == (480, 243)
+    strip = pixels[199:217, :480]
+    assert (strip > 180).all(axis=2).sum() > 20, "caption text in its strip"
+    # The strip is below the thumb: it covers no detection area.
+    assert (pixels[100, 240] > [150, 60, 20]).all()
+
+
+def test_preview_keeps_image_without_detections_in_picks(tmp_path):
+    """An empty image is a valid negative: picks are over all records,
+    so the magenta no-detection frame (record 4 of 12, a pick) shows."""
+    colors = [(240, 240, 240)] * 12
+    colors[4] = (255, 0, 255)
+    detections = []
+    for i in range(12):
+        if i == 4:
+            detections.append([])
+        else:
+            mask = np.zeros((80, 100), bool)
+            mask[10:30, 20:60] = True
+            detections.append([{"class_id": 0, "score": 0.9,
+                                "box": [20.0, 10.0, 60.0, 30.0], "mask": mask}])
+    pixels, _size = _sheet(tmp_path, [(100, 80)] * 12, colors=colors,
+                           detections=detections)
+    panel = pixels[:300, 758:1133]  # third pick, top row
+    magenta = (panel[:, :, 0] > 200) & (panel[:, :, 1] < 80) & (panel[:, :, 2] > 200)
+    assert magenta.sum() > 1000
+
+
+def test_preview_black_frame_stays_black_with_visible_edge(tmp_path):
+    """Content is not 'fixed': a black frame renders black, bounded by
+    the hairline edge and its caption so it cannot be mistaken for
+    sheet background."""
+    pixels, _size = _sheet(tmp_path, [(100, 80)], colors=[(0, 0, 0)],
+                           labels=[("night.mp4", 1.0)])
+    assert (pixels[150, 187] < 10).all()
+    assert 60 < pixels[150, 0].mean() < 120, "hairline edge"
+    assert (pixels[300:318, :375] > 180).all(axis=2).sum() > 20
 
 
 def test_preview_failure_never_blocks_delivery(images, tmp_path, monkeypatch):
@@ -793,9 +920,12 @@ def test_preview_legend_wraps_long_names_inside_their_column(images, tmp_path):
     report = annotate([images], concepts, tmp_path / "out", fake, "coco")
     assert report["preview"] == "preview.jpg"
     with Image.open(tmp_path / "out" / "preview.jpg") as sheet:
-        assert sheet.size[0] == 1440
-        # One row of frames (300) plus a legend taller than one 18px row.
-        assert sheet.size[1] > 300 + 26
+        # Two 375-wide panels + gap; the legend adapts to the narrower
+        # sheet (3 columns) and still grows instead of overflowing.
+        assert sheet.size[0] == 754
+        # One row of panels (300 thumb + 18 caption) plus a legend
+        # taller than one 18px row.
+        assert sheet.size[1] > 318 + 26
 
 
 @pytest.mark.parametrize("fmt", ["coco", "yolo", "yolo-seg"])
