@@ -607,7 +607,7 @@ annotation(program.command("estimate")).action(async (input, o: Options) => {
     const money = b && b.conditional_refund_micro
       ? ` Final cost up to ${dollarsCeil(b.final_cost_micro ?? data.max_cost_micro)}: ${dollarsCeil(b.upfront_micro)} upfront for this annotate leg, ${dollars(b.conditional_refund_micro)} discovery fee refunded when it settles; across both legs ${dollarsCeil(b.total_temporarily_required_balance_micro ?? b.upfront_micro)} of balance was temporarily required.`
       : b ? ` Final cost up to ${dollarsCeil(b.final_cost_micro ?? data.max_cost_micro)}, all upfront, no refund.` : "";
-    return print(data, `Up to ${dollarsCeil(data.max_cost_micro)}${parts ? ` (${parts})` : ""} reusing discovery ${o.discoveryId}, no upload.${money} Balance: ${balanceFor(data.balance_micro, data.max_cost_micro)}. You pay only for processed frames.`);
+    return print(data, `Up to ${dollarsCeil(data.max_cost_micro)}${parts ? ` (${parts})` : ""} reusing discovery ${o.discoveryId}, no upload.${money} Balance: ${balanceFor(data.balance_micro, data.max_cost_micro)}. You pay only for processed frames; an annotation that finds zero objects in the whole dataset settles at $0.`);
   }
   const files = await collectApproved(input, o.expectFiles);
   if (o.objects.trim() === "auto") {
@@ -633,12 +633,12 @@ annotation(program.command("estimate")).action(async (input, o: Options) => {
         budget,
         balance_micro: discover.balance_micro, balance_usd: discover.balance_usd,
         affordable: discover.balance_micro >= total, breakdown: annotate.breakdown, approved_files: approvedFiles(files) },
-      `Final cost up to ${dollarsCeil(annotate.max_cost_micro)} (discovery included). Upfront ${dollarsCeil(total)} is temporarily required from balance: ${dollarsCeil(discover.max_cost_micro)} discovery, refunded when the linked annotate settles, plus ${dollarsCeil(annotate.max_cost_micro)} annotation. Balance: ${balanceFor(discover.balance_micro, total)}. You pay only for processed frames.`);
+      `Final cost up to ${dollarsCeil(annotate.max_cost_micro)} (discovery included). Upfront ${dollarsCeil(total)} is temporarily required from balance: ${dollarsCeil(discover.max_cost_micro)} discovery, refunded when the linked annotate settles, plus ${dollarsCeil(annotate.max_cost_micro)} annotation. Balance: ${balanceFor(discover.balance_micro, total)}. You pay only for processed frames; an annotation that finds zero objects in the whole dataset settles at $0.`);
   }
   const data = await estimate(settings(files, o));
   const parts = [data.breakdown.video_frames ? `${data.breakdown.video_frames} video frames` : "",
     data.breakdown.images ? `${data.breakdown.images} images` : ""].filter(Boolean).join(" + ");
-  print({ ...data, approved_files: approvedFiles(files) }, `Up to ${dollarsCeil(data.max_cost_micro)}${parts ? ` (${parts})` : ""}. Balance: ${balanceFor(data.balance_micro, data.max_cost_micro)}. You pay only for processed frames.`);
+  print({ ...data, approved_files: approvedFiles(files) }, `Up to ${dollarsCeil(data.max_cost_micro)}${parts ? ` (${parts})` : ""}. Balance: ${balanceFor(data.balance_micro, data.max_cost_micro)}. You pay only for processed frames; an annotation that finds zero objects in the whole dataset settles at $0.`);
 });
 
 

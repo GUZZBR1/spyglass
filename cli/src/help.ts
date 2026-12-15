@@ -43,7 +43,7 @@ const TEXT: Record<string, { summary: string; description?: string; after?: stri
   },
   annotate: {
     summary: "build the dataset and download it",
-    description: "Build the dataset and download it. You set the dollar cap; you are never charged above it. Video is $0.10 per minute at 1 frame per second, images $2 per 1,000, and you pay only for processed frames. Up to 2,000 frames per job and 4 active jobs. With --discovery-id, the discovery's media is reused: no input, no upload.",
+    description: "Build the dataset and download it. You set the dollar cap; you are never charged above it. Video is $0.10 per minute at 1 frame per second, images $2 per 1,000, and you pay only for processed frames; an annotation that finds zero objects in the whole dataset settles at $0. Up to 2,000 frames per job and 4 active jobs. With --discovery-id, the discovery's media is reused: no input, no upload.",
     after: examples([
       "spyglass annotate ./video.mp4 --objects auto --frames 200 --max-cost 1.00 --output ./dataset",
       'spyglass annotate --discovery-id job_x --objects "bus,car" --max-cost 0.50 --output ./dataset',
