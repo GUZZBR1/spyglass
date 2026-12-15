@@ -84,6 +84,7 @@ test("CLI release plans follow package changes and recover a partial publish", a
   for (const trailer of [
     "BREAKING CHANGE:  update the client\nThe old option is no longer accepted.",
     "Refs #84\nBREAKING-CHANGE: update the client",
+    "BREAKING CHANGE: remove the old flag\n\nCo-authored-by: Ana <ana@example.com>",
   ]) {
     git("checkout", "--quiet", "--detach", feature);
     const footer = commit(`fix(cli): rename an option\n\n${trailer}`, {

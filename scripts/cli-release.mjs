@@ -45,13 +45,15 @@ function hasBreakingFooter(message) {
     fence = marker[1];
     return "[Markdown example]";
   });
-  // The footer occupies the last paragraph. Its values may span multiple
-  // lines without indentation. A reference trailer can use the " #" separator.
-  const paragraphs = lines.join("\n").trimEnd().split(/\n[ \t]*\n/);
-  if (paragraphs.length < 2) return false;
-  const footer = paragraphs.at(-1);
+  // Trailers can be in separate final paragraphs, for example when GitHub
+  // appends a co-author. Inline continuation lines need no indentation.
+  const [, ...paragraphs] = lines.join("\n").trimEnd().split(/\n[ \t]*\n/);
   const trailer = /^(?:BREAKING[ -]CHANGE|[\w-]+)(?:: | #)[ \t]*\S/;
-  return trailer.test(footer) && /^BREAKING[ -]CHANGE: [ \t]*\S/m.test(footer);
+  for (const paragraph of paragraphs.reverse()) {
+    if (!trailer.test(paragraph)) break;
+    if (/^BREAKING[ -]CHANGE: [ \t]*\S/m.test(paragraph)) return true;
+  }
+  return false;
 }
 
 export function releaseChanges(base, head) {
