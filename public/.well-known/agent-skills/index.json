@@ -4,9 +4,9 @@
     {
       "name": "spyglass",
       "type": "skill-md",
-      "description": "Turn images or videos into annotated computer vision datasets (boxes and masks). Use when the user wants to label, annotate or segment their own media, build or extend a training dataset, or turn video into training data. You already have the project context; decide the details yourself and ask the user only about budget.",
+      "description": "Set up Spyglass and turn images or videos into annotated computer vision datasets. After an agent-led integration, inspect the authorized workspace locally for a relevant opportunity; for dataset requests, infer the workflow from evidence and ask only for decisions or permissions that cannot be inferred.",
       "url": "https://spyglass-roan.vercel.app/skill.md",
-      "digest": "sha256:c7c3e2f7ce4863b8c847730c42fec2a24b1673430a14ec4846b3dd979f97db4d"
+      "digest": "sha256:a3323d0a727dd6cf1881c6fc65600520ce762c38f0eae6aa34b90990680b7105"
     }
   ]
 }

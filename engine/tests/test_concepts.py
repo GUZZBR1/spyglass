@@ -298,6 +298,21 @@ def test_aggregate_frame_indices_include_synonym_frames_and_bus_survives():
     assert not any(name.endswith(" bu") for name in by_name)
 
 
+def test_both_aggregation_paths_share_the_same_synonyms():
+    """Every synonym consolidates identically via caption phrases and via
+    extracted spans: one shared map, no drift between the two paths."""
+    from spyglass_engine.concepts import _SYNONYMS
+
+    assert len(_SYNONYMS) == 13
+    for alias, canonical in _SYNONYMS.items():
+        via_phrases = aggregate_discoveries([[f"a {alias}"]])
+        via_spans = aggregate_span_discoveries([[alias]])
+        assert [c.name for c in via_phrases] == [canonical], alias
+        assert [c.name for c in via_spans] == [canonical], alias
+        assert via_phrases[0].aliases == [alias]
+        assert via_spans[0].aliases == [alias]
+
+
 def test_caption_bus_subtypes_keep_separate_frame_evidence():
     concepts = aggregate_discoveries(
         [["a bus on the street"], ["a city bus on the street", "a bus"],

@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { stripVTControlCharacters } from "node:util";
 import { CLI, mockApi, sandbox } from "../scripts/demo-progress.mjs";
 import { fraction, newState, onJob } from "../dist/progress/model.js";
+import { createProgress } from "../dist/progress/engine.js";
 import { barGlyphs, compactLine, plainRenderer } from "../dist/progress/renderers.js";
 import { selectMode } from "../dist/progress/select.js";
 import { BAR_ROWS, draw, earned, newBoard, pieces, settled, SKY_ROWS, step } from "../dist/progress/tetris.js";
@@ -217,6 +218,28 @@ test("against an API without frame counts: states only, no percentage until done
   assert.equal(plain.code, 0, plain.stderr);
   assert.match(plain.stderr, /Queued, waiting for a GPU\n\[spyglass\] Processing\n\[spyglass\] Labeled frames\n/);
   assert.doesNotMatch(plain.stderr, /%|\d+\/\d+ frames/);
+});
+
+test("silent mode still shows the interrupt notice, as text or JSON", () => {
+  // --progress none silences progress, but the interrupted notice carries an
+  // action and a cost (the job was NOT cancelled and keeps running), so it
+  // must survive the silence in both human and machine output.
+  const lines = ["Stopped waiting. Job job_1 was not cancelled.",
+    "Run the same command again to resume it, or check it: spyglass status job_1"];
+  let human = "";
+  createProgress("none", { write: (s) => { human += s; } }, {}, false)
+    .event("interrupted", { job: "job_1", cancelled: false }, lines);
+  assert.match(human, /Stopped waiting\. Job job_1 was not cancelled\./);
+  assert.match(human, /spyglass status job_1/);
+  let machine = "";
+  createProgress("none", { write: (s) => { machine += s; } }, {}, true)
+    .event("interrupted", { job: "job_1", cancelled: false }, lines);
+  assert.deepEqual(JSON.parse(machine), { event: "interrupted", job: "job_1", cancelled: false });
+  // Ordinary progress stays silent in none mode.
+  let quiet = "";
+  createProgress("none", { write: (s) => { quiet += s; } }, {}, false)
+    .event("job_state", { job: "job_1", state: "queued" }, ["job_1: queued"]);
+  assert.equal(quiet, "");
 });
 
 test("Ctrl+C while waiting detaches: it says so and cancels nothing", { skip: process.platform === "win32" }, async () => {

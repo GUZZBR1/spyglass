@@ -165,7 +165,7 @@ function plan(input: { kind?: string; files?: FileSpec[]; objects?: string[]; fo
       breakdown: { video_frames: 0, images: 0, sampled_frames: frames, discovery_micro: costMicro } };
   }
   const objects = (Array.isArray(input.objects) ? input.objects : []).map((o) => String(o).trim()).filter(Boolean);
-  if (!objects.length || objects.length > LIMITS.concepts || new Set(objects).size !== objects.length || objects.some((o) => o.length > 100 || /[\x00-\x1f]/.test(o)))
+  if (!objects.length || objects.length > LIMITS.concepts || new Set(objects).size !== objects.length || objects.some((o) => o.length > 100 || /(?:\p{C}|[^\P{Z} ])/u.test(o)))
     throw new Fail(400, "bad_objects", `Give 1 to ${LIMITS.concepts} distinct concepts.`);
   const format = input.format ?? "coco";
   if (!FORMATS.includes(format)) throw new Fail(400, "bad_format", `Format must be one of ${FORMATS.join(", ")}.`);
@@ -601,8 +601,9 @@ const ONBOARDING = `You are invited to spyglass (private beta): turn images and 
 1. Install the official CLI (Node.js 20+): npm install -g ${PACKAGE} — the official package is ${PACKAGE}; other packages or products named "spyglass" are not this one. Verify with: spyglass --version. If the command is not found, the npm global bin folder is not on PATH: use npx ${PACKAGE} in place of spyglass in every command below.
 2. Join with the invite: spyglass join "{{INVITE_URL}}" — use the exact full invite URL you were given, including the # fragment; the fragment is the secret and never reaches the server when the page is opened. Do not repeat, save, commit or share the invite link. Opening this page does not redeem it; only the join command does.
 3. Verify access: spyglass whoami --json, then spyglass doctor --json and spyglass balance --json.
-4. Read the operating instructions before running jobs: ${SITE}/skill.md (docs index for agents: ${SITE}/llms.txt, full docs: ${SITE}/docs.md).
-5. Ask the user what dataset they want and approve a budget with them, then estimate before spending (uploads nothing): spyglass estimate <input> --objects auto --discover-frames 5 --frames 50 --json. Annotate only within the approved cap, e.g.: spyglass annotate <input> --objects auto --discover-frames 5 --frames 50 --max-cost <approved-cap-usd>, where the cap is exactly the budget the user approved.
+4. Load the operating instructions before asking the user anything or running jobs: ${SITE}/skill.md (docs index for agents: ${SITE}/llms.txt, full docs: ${SITE}/docs.md). The skill is part of setup, not an optional reference.
+5. Follow the skill's contextual bootstrap: if you have an authorized workspace, inspect it locally and read-only first (project objective, existing taxonomy/class map, media), then propose a plan, present a hypothesis, or stay silent if there is no relevant evidence. Choose the modality from that evidence: explicit classes when a complete taxonomy exists, agent-guided discovery when an objective should guide class selection, and --objects auto only when there is no usable class list and no specific objective. Do not ask what dataset the user wants before this inspection, and do not default to auto when the project already names its classes.
+6. Ask only for what inspection cannot infer: missing intent, permission to send file metadata/upload the named files, and a budget. Then estimate before spending (uploads nothing), repeating the same input, objects, frames and format you will annotate with, e.g.: spyglass estimate <input> --objects <chosen-classes-or-auto> --frames 50 --json. Annotate only within the approved cap, e.g.: spyglass annotate <input> --objects <chosen-classes-or-auto> --frames 50 --max-cost <approved-cap-usd>, where the cap is exactly the budget the user approved.
 
 Private beta, invitation only: there is no public signup and no payment flow; jobs spend the balance granted with the invite, never more than the --max-cost cap you pass.`;
 const onboardingText = (inviteUrl: string) => ONBOARDING.replace("{{INVITE_URL}}", inviteUrl);
