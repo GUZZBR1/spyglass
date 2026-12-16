@@ -256,12 +256,13 @@ def _manifest_images(output, manifest, classes, issues, beyond):
         if potentially_incomplete is not True and potentially_incomplete is not False:
             issues.error("invalid_manifest", f"{name}: potentially_incomplete must be a boolean")
             potentially_incomplete = False
-        if potentially_incomplete and (objects or not dropped):
+        if potentially_incomplete and not dropped:
             issues.error("invalid_manifest",
-                         f"{name}: potentially_incomplete requires zero objects and dropped detections")
-        if not objects and dropped and not potentially_incomplete:
+                         f"{name}: potentially_incomplete requires dropped detections")
+        if dropped and not potentially_incomplete:
             issues.error("invalid_manifest",
-                         f"{name}: emptied by sanitization but not flagged potentially_incomplete")
+                         f"{name}: lost detections to sanitization but not flagged "
+                         "potentially_incomplete")
         images.append({"name": name, "path": path, "width": width, "height": height,
                        "objects": len(objects), "dropped": dropped,
                        "potentially_incomplete": potentially_incomplete,
@@ -463,12 +464,14 @@ def _check_yolo(output, fmt, classes, images, issues, beyond):
 def _warnings(images, classes, per_class, beyond, issues):
     total = sum(per_class.values())
     empty = [image["name"] for image in images if image["objects"] == 0]
-    emptied = [image["name"] for image in images if image.get("potentially_incomplete")]
+    incomplete = [image["name"] for image in images if image.get("potentially_incomplete")]
+    emptied = [name for name in incomplete if name in set(empty)]
     genuine_empty = [name for name in empty if name not in set(emptied)]
-    if emptied:
+    if incomplete:
         issues.warning("potentially_incomplete_images",
-                       f"{len(emptied)} images lost every detection to sanitization and are "
-                       "potentially incomplete, not trusted negatives")
+                       f"{len(incomplete)} images lost detections to sanitization and are "
+                       f"potentially incomplete ({len(emptied)} lost every detection and are "
+                       "not trusted negatives)")
     if total == 0 and emptied:
         issues.warning("zero_objects_after_sanitization",
                        "dataset contains no detections because every detection was dropped as "
@@ -600,7 +603,15 @@ def validate_dataset(output):
             issues.error("report_mismatch",
                          f"sanitization dropped_total {sanitization.get('dropped_total')!r} "
                          f"!= per-image drops {dropped_total}")
-        emptied = [image["name"] for image in images if image.get("potentially_incomplete")]
+        incomplete = [image["name"] for image in images if image.get("potentially_incomplete")]
+        if sanitization.get("images_potentially_incomplete") != incomplete:
+            issues.error("report_mismatch",
+                         "sanitization images_potentially_incomplete does not match the manifest flags")
+        if report.get("images_potentially_incomplete") != incomplete:
+            issues.error("report_mismatch",
+                         "report images_potentially_incomplete does not match the manifest flags")
+        emptied = [image["name"] for image in images
+                   if image.get("potentially_incomplete") and image["objects"] == 0]
         if sanitization.get("images_emptied_by_sanitization") != emptied:
             issues.error("report_mismatch",
                          "sanitization images_emptied_by_sanitization does not match the manifest flags")

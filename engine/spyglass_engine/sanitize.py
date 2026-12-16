@@ -7,9 +7,9 @@ coordinate, mask or score is ever corrected here. Corruption of the
 written artifact itself is a different family and stays the strict
 read-only validator's job (validate.py), which still blocks delivery.
 
-An image that had detections and lost every one of them is not a
-genuine negative: the caller flags it as potentially incomplete so a
-consumer never trains on it as a trusted empty example.
+Any image that lost detections here is potentially incomplete — all of
+them (never a genuine negative) or only some (the survivors may not be
+the whole picture) — and the caller flags it as such.
 """
 
 import math
@@ -64,12 +64,11 @@ def _drop_reason(detection, classes, width, height, fmt, polygon_fn):
     if not nonempty:
         return "empty_mask"
     if fmt == "yolo-seg" and polygon_fn is not None:
-        # Contour validity on the box crop, not the full frame: same
-        # verdict, a fraction of the pixels. Coordinates only feed the
-        # area/distinctness checks below, never the export.
-        cx0, cy0 = max(0, int(x0)), max(0, int(y0))
-        cx1, cy1 = min(width, int(x1) + 1), min(height, int(y1) + 1)
-        points, _dropped_parts = polygon_fn(detection["mask"][cy0:cy1, cx0:cx1])
+        # The exact polygon the exporter will write, from the full mask.
+        # A box-crop shortcut diverges when the mask extends past the box
+        # (a valid fragment outside, an invalid one inside, or the
+        # reverse), so correctness wins over the saved pixels.
+        points, _dropped_parts = polygon_fn(detection["mask"])
         if points is None or len(points) < 6:
             return "invalid_polygon"
         pairs = list(zip(points[0::2], points[1::2], strict=True))
@@ -92,6 +91,7 @@ class Sanitizer:
         self.by_class = Counter()
         self._records = Counter()  # (image, class_id, reason) -> count
         self.emptied_images = []
+        self.incomplete_images = []
 
     def sanitize(self, detections, image_name, width, height, fmt, polygon_fn=None):
         """Surviving detections, untouched; invalid ones recorded as drops."""
@@ -111,10 +111,13 @@ class Sanitizer:
             self.by_class[class_name] += 1
             self._records[(image_name, class_id if _is_int(class_id) else None,
                            class_name, reason)] += 1
-        if dropped_here and not kept and detections:
-            # Had detections, lost them all: potentially incomplete, never
-            # a trusted negative.
-            self.emptied_images.append(image_name)
+        if dropped_here:
+            # Lost some or all detections: potentially incomplete either
+            # way. Emptied is the subset that must never pass as a
+            # trusted negative.
+            self.incomplete_images.append(image_name)
+            if not kept and detections:
+                self.emptied_images.append(image_name)
         return kept, dropped_here
 
     def report_block(self, duration_seconds):
@@ -131,6 +134,7 @@ class Sanitizer:
                                  in sorted(self.by_class.items(), key=lambda kv: str(kv[0]))},
             "drops": records[:_MAX_DROP_RECORDS],
             "drops_truncated": len(records) > _MAX_DROP_RECORDS,
+            "images_potentially_incomplete": list(self.incomplete_images),
             "images_emptied_by_sanitization": list(self.emptied_images),
             "duration_seconds": round(duration_seconds, 3),
         }

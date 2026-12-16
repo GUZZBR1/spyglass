@@ -8,13 +8,15 @@ the same 5 detections per frame (full-frame boolean masks) before the
 written dataset is validated, mirroring the pipeline order.
 
 Usage: python benchmarks/dataset_validation_bench.py [frames]
-Writes datasets under /tmp/spyglass-validation-bench and prints one JSON
+Writes datasets under a fresh temp dir and prints one JSON
 line per format. Record results in benchmarks/results/ + latest.json.
 """
 import json
+import os
 import shutil
 import statistics
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -22,14 +24,15 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "engine"))
-from spyglass_engine import export  # noqa: E402
-from spyglass_engine.sanitize import Sanitizer  # noqa: E402
-from spyglass_engine.validate import validate_dataset  # noqa: E402
+from spyglass_engine import export
+from spyglass_engine.sanitize import Sanitizer
+from spyglass_engine.validate import validate_dataset
 
 FRAMES = int(sys.argv[1]) if len(sys.argv) > 1 else 2000
 OBJECTS, W, H = 5, 1280, 720
 CLASSES = ["hand", "screwdriver", "glove"]
-ROOT = Path("/tmp/spyglass-validation-bench")
+ROOT = Path(os.environ.get("SPYGLASS_BENCH_ROOT")
+            or tempfile.mkdtemp(prefix="spyglass-validation-bench-"))
 
 
 def base_files(fmt):
@@ -63,7 +66,7 @@ def base_files(fmt):
              "source_count": 1, "sources": [{"source_index": 0, "source": "bench.mp4", "images": FRAMES}]}
     sanitization = {"dropped_total": 0, "dropped_by_reason": {}, "dropped_by_class": {},
                     "drops": [], "drops_truncated": False,
-                    "images_emptied_by_sanitization": [], "duration_seconds": 0.0}
+                    "images_potentially_incomplete": [], "images_emptied_by_sanitization": [], "duration_seconds": 0.0}
     export.write_json(out / "manifest.json",
                       {"classes": CLASSES, "format": fmt, "model": {}, "split": split,
                        "settings": {}, "annotation_origin": "model, not human reviewed",
@@ -72,7 +75,7 @@ def base_files(fmt):
                       {"split": split, "produced": {"video_frames": FRAMES, "images": 0},
                        "images": FRAMES, "objects": FRAMES * OBJECTS, "objects_per_class": counts,
                        "images_without_detections": [], "preview": None,
-                       "sanitization": sanitization, "images_emptied_by_sanitization": []})
+                       "sanitization": sanitization, "images_potentially_incomplete": [], "images_emptied_by_sanitization": []})
     return out
 
 

@@ -539,10 +539,10 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
                                  for d in detections]}
             if dropped_here:
                 entry["dropped_detections"] = dropped_here
-                if not detections:
-                    # Emptied by sanitization: potentially incomplete,
-                    # never a trusted negative.
-                    entry["potentially_incomplete"] = True
+                # Any drop, partial or total: the survivors may not be
+                # the whole picture, and an emptied image is never a
+                # trusted negative.
+                entry["potentially_incomplete"] = True
             entries.append(entry)
             if not detections:
                 empty.append(f"images/{name}.jpg")
@@ -622,6 +622,7 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
         "images": len(records), "objects": sum(counts.values()), "objects_per_class": counts,
         "images_without_detections": empty,
         "sanitization": sanitization,
+        "images_potentially_incomplete": sanitization["images_potentially_incomplete"],
         "images_emptied_by_sanitization": sanitization["images_emptied_by_sanitization"],
         "classes_without_annotations": [c for c, n in counts.items() if n == 0],
         "failures": failures, "near_duplicates_removed": duplicates,
@@ -639,9 +640,15 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
         + ([f"{lossy} instances lost parts or were skipped in polygon export."] if lossy else [])
         + ([f"{sanitization['dropped_total']} structurally invalid annotations were dropped "
             "before export; see sanitization in this report."] if sanitization["dropped_total"] else [])
-        + ([f"{len(sanitization['images_emptied_by_sanitization'])} images lost every detection to "
-            "sanitization and are potentially incomplete, not trusted negatives."]
-           if sanitization["images_emptied_by_sanitization"] else []),
+        + ([f"{len(sanitization['images_potentially_incomplete'])} images lost detections to "
+            "sanitization and are potentially incomplete"
+            + (f"; {len(sanitization['images_emptied_by_sanitization'])} of them lost every "
+               "detection and are not trusted negatives"
+               if sanitization["images_emptied_by_sanitization"] else "")
+            + ". Conventional COCO/YOLO training tools do not read manifest.json, so this "
+              "flag informs the consuming agent; it does not by itself stop training on "
+              "incomplete annotations."]
+           if sanitization["images_potentially_incomplete"] else []),
     }
     preview_started = time.monotonic()
     # The preview is visual evidence, not the dataset: a failure here must

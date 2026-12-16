@@ -303,9 +303,11 @@ fails the job uncharged instead of delivering). That proves the artifact is well
 that the labels are semantically right (`validation.semantic_quality: "not_validated"`), and
 `validation.warnings` (empty images, imbalance, duplicates) never block delivery. Structurally
 invalid annotations are dropped before export and recorded in `sanitization` (reason, class,
-image); images in `images_emptied_by_sanitization` lost every detection that way and are
-potentially incomplete — never present them, or a `zero_objects_after_sanitization` dataset, as
-trusted negatives. If `sampling.interval_honoured` is `false`, the frame
+image); any image in `images_potentially_incomplete` lost detections that way (some or all)
+and may be missing annotations, and images in `images_emptied_by_sanitization` lost every
+detection — never present those, or a `zero_objects_after_sanitization` dataset, as trusted
+negatives. Conventional COCO/YOLO training tools do not read `manifest.json`, so these flags
+inform you; they do not by themselves stop training on incomplete annotations. If `sampling.interval_honoured` is `false`, the frame
 budget could not cover the requested `--interval`: tell the user the requested and effective
 spacing (`sampling.requested_interval_seconds` vs `sampling.effective_interval_seconds`) and
 the reason, instead of presenting the dataset as sampled at the interval they asked for. For

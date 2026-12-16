@@ -10,7 +10,7 @@ import pytest
 from PIL import Image
 
 from spyglass_engine.pipeline import annotate
-from spyglass_engine.validate import DatasetValidationError, validate_dataset
+from spyglass_engine.validate import validate_dataset
 
 
 def _detection(class_id=0, box=(20.0, 10.0, 60.0, 30.0)):
@@ -349,3 +349,77 @@ def test_rle_run_decoding_matches_pycocotools():
             runs = _rle_runs(encoded["counts"].decode("ascii"))
             assert sum(runs) == shape[0] * shape[1]
             assert sum(runs[1::2]) == int(mask.sum())
+
+
+def test_partially_emptied_image_is_potentially_incomplete(images, tmp_path):
+    # 10 detected, 3 dropped: survivors remain, but the image may be
+    # missing annotations and must say so — without becoming a negative.
+    def predict(image, concepts):
+        return [_detection() for _ in range(7)] + \
+            [_detection(box=(20.0, 10.0, 20.0, 30.0)) for _ in range(3)]
+
+    out = tmp_path / "out"
+    report = annotate([images], ["hand"], out, predict, "coco")
+    assert report["validation"]["status"] == "passed"
+    assert report["objects"] == 14
+    assert report["images_without_detections"] == []
+    assert report["images_potentially_incomplete"] == [
+        "images/000000.jpg", "images/000001.jpg"]
+    assert report["images_emptied_by_sanitization"] == []
+    manifest = json.loads((out / "manifest.json").read_text())
+    for entry in manifest["images"]:
+        assert entry["potentially_incomplete"] is True
+        assert entry["dropped_detections"] == 3
+        assert len(entry["objects"]) == 7
+    assert "potentially_incomplete_images" in \
+        {w["code"] for w in report["validation"]["warnings"]}
+    assert any("potentially incomplete" in line for line in report["limitations"])
+    assert validate_dataset(out)["status"] == "passed"
+
+
+def test_no_drops_no_incomplete_flag(images, tmp_path):
+    out, report = build(images, tmp_path)
+    assert report["images_potentially_incomplete"] == []
+    manifest = json.loads((out / "manifest.json").read_text())
+    assert all("potentially_incomplete" not in e for e in manifest["images"])
+    assert all("dropped_detections" not in e for e in manifest["images"])
+
+
+def test_yolo_seg_polygon_verdict_matches_exporter_on_adversarial_masks(images, tmp_path):
+    # The sanitizer must judge the exact polygon the exporter writes,
+    # from the full mask. A box-crop shortcut diverges on these shapes:
+    # valid fragment outside the box with an invalid interior, valid
+    # interior with fragments outside, mask touching the box border,
+    # box smaller than the mask.
+    def mask_with(*rects):
+        mask = np.zeros((80, 100), bool)
+        for y0, y1, x0, x1 in rects:
+            mask[y0:y1, x0:x1] = True
+        return mask
+
+    cases = [
+        # single pixel inside the box, big valid blob outside: exporter
+        # writes the blob polygon, so the detection survives.
+        (mask_with((15, 16, 25, 26), (50, 70, 60, 90)), True),
+        # valid interior, zero-area line fragment outside: survives.
+        (mask_with((15, 25, 25, 35), (60, 61, 0, 100)), True),
+        # fragmented: largest contour outside the box, smaller inside.
+        (mask_with((15, 20, 25, 30), (50, 75, 55, 95)), True),
+        # mask exactly filling the box, touching every border.
+        (mask_with((10, 30, 20, 60)), True),
+        # box smaller than the mask, mask valid everywhere.
+        (mask_with((5, 40, 10, 70)), True),
+        # only a single pixel anywhere: no valid polygon, dropped.
+        (mask_with((15, 16, 25, 26)), False),
+        # only a zero-area line: dropped.
+        (mask_with((15, 16, 20, 60)), False),
+    ]
+    for index, (mask, survives) in enumerate(cases):
+        detection = {**_detection(box=(20.0, 10.0, 60.0, 30.0)), "mask": mask}
+        out = tmp_path / f"out-{index}"
+        report = annotate([images], ["hand"], out,
+                          lambda image, concepts, d=detection: [d], "yolo-seg")
+        assert report["validation"]["status"] == "passed", index
+        assert (report["objects"] == 2) is survives, index
+        label = (out / "labels" / "000000.txt").read_text()
+        assert bool(label.strip()) is survives, index
