@@ -32,13 +32,15 @@ const SURFACES = [
   "README.md",
 ];
 
-test("auth.md exists and names the official package and install routes", () => {
+test("auth.md exists and names the official package and install route", () => {
   assert.ok(existsSync(path.join(root, "public", "auth.md")), "public/auth.md is missing");
   const auth = read("public/auth.md");
+  // npm is the only documented install route; pipe-to-shell installers are
+  // not offered in the main instructions (2026-12-16 onboarding audit).
+  assert.doesNotMatch(auth, /curl[^\n]*\|\s*(sh|bash)|irm[^\n]*\|\s*iex/);
   for (const expected of [
     "@spyglass-ai/cli",
     "npm install -g @spyglass-ai/cli",
-    "https://spyglass-roan.vercel.app/install",
     "Node.js 20",
     "spyglass --version",
   ]) {

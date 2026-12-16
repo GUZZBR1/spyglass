@@ -37,7 +37,7 @@ Every docs page has a **Copy for your agent** button. It copies the whole page a
 Use one of these in Claude Code, Codex or another agent:
 
 ```text
-Read https://spyglass-roan.vercel.app/skill.md and set up spyglass on this machine. After setup, inspect this workspace locally as described by the skill. Ask me before you upload any file or spend balance.
+I'd like to use Spyglass. The agent skill is at https://spyglass-roan.vercel.app/skill.md — please set up the official CLI (@spyglass-ai/cli on npm) and connect my invite. Ask me before you upload any file or spend balance.
 ```
 
 ```text

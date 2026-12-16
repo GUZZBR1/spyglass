@@ -5,10 +5,10 @@ spyglass invite link. It explains how to install the official CLI, sign in,
 protect the account token, and run a first job without spending more than the
 user approved.
 
-After agent-led setup, read [the agent skill](https://spyglass-roan.vercel.app/skill.md)
-and follow its local, read-only contextual bootstrap when workspace access is authorized.
-Installation alone does not run the bootstrap. Check permission before sending project
-metadata to the API, uploading media, or spending.
+Setup ends once the CLI is installed and signed in. When the user asks for a dataset, read
+[the agent skill](https://spyglass-roan.vercel.app/skill.md): it describes reading the
+authorized workspace locally and read-only at that point. Check permission before sending
+project metadata to the API, uploading media, or spending.
 
 ## Access is invite-only
 
@@ -37,19 +37,6 @@ The official npm package is `@spyglass-ai/cli`. It installs one command,
 npm install -g @spyglass-ai/cli
 ```
 
-Or use the installer served by the site (macOS and Linux):
-
-```bash
-curl -fsSL https://spyglass-roan.vercel.app/install | sh
-```
-
-On Windows, in PowerShell:
-
-```powershell
-irm https://spyglass-roan.vercel.app/install.ps1 | iex
-```
-
-The installer checks the Node.js version and installs the same npm package.
 Verify the result:
 
 ```bash
