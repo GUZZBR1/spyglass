@@ -161,6 +161,12 @@ class ContainerFirstUse:
         with self._lock:
             self._attempted = True
 
+    @property
+    def attempted(self):
+        """Whether any model call has started in this container."""
+        with self._lock:
+            return self._attempted
+
 
 class _FirstUseClaim:
     def __init__(self, owner):

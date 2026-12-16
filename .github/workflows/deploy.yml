@@ -173,6 +173,11 @@ jobs:
           # 2026-12-15 production smoke; pinned here so the deployed
           # configuration is explicit. Rollback = set to "0".
           SPYGLASS_CAPTION_BATCH: "1"
+          # Triton cache seeded from the weights volume (first caption
+          # batch measured 145.3 s cold vs 21.9 s with a populated
+          # cache, 2026-12-15). Rollback = set to "0" and redeploy;
+          # discover falls back to the per-container cache.
+          SPYGLASS_TRITON_CACHE: "1"
       - name: Record deployment result
         if: always() && steps.record.outputs.id
         env:
