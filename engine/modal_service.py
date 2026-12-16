@@ -3,6 +3,13 @@
 Secrets: huggingface-secret (HF_TOKEN) and spyglass-runner (RUNNER_SECRET).
 """
 
+import time as _time
+
+# Earliest instant this container process can claim, stamped before the
+# Modal SDK and app imports: dispatch_to_process_seconds is measured
+# against it, so it must not wait for anything heavy.
+PROCESS_STARTED_AT_MS = int(_time.time() * 1000)
+
 import modal
 
 from modal_app import GPU, image, weights
@@ -20,12 +27,16 @@ class Runner:
 
         from spyglass_engine.model import Sam3
 
+        enter_started_at_ms = int(time.time() * 1000)
         started = time.monotonic()
         self.model = Sam3()
         load_seconds = time.monotonic() - started
         from spyglass_engine.timings import ContainerFirstUse
 
-        self.first_use = ContainerFirstUse(load_seconds)
+        self.first_use = ContainerFirstUse(
+            load_seconds, process_started_at_ms=PROCESS_STARTED_AT_MS,
+            enter_started_at_ms=enter_started_at_ms,
+            enter_finished_at_ms=int(time.time() * 1000))
         weights.commit()
 
     @modal.method()

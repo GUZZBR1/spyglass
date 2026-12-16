@@ -7,7 +7,8 @@ produced it. Each field is measured by exactly one clock:
   and wall_seconds in the CLI's final JSON (the command's wall time);
 - API (Cloudflare Worker): queue_seconds, verification_seconds, and
   wall_seconds in the stored job report (created -> finished);
-- runner/Modal container (monotonic): model_load_seconds, warmup_seconds,
+- runner/Modal container (monotonic): process_to_enter_seconds,
+  model_load_seconds, warmup_seconds,
   first_inference_seconds, first_caption_batch_seconds,
   input_download_seconds, frame_extraction_seconds, caption_seconds,
   annotation_seconds, export_seconds, output_upload_seconds.
@@ -23,6 +24,23 @@ not_isolated_from_first_call until a measurement separates the two. wall_seconds
 clock reading, not a sum. Durations from different clocks are each honest
 on their own; subtracting one clock's reading from another's is not.
 
+Queue decomposition: queue_seconds is split, as far as the clocks allow,
+into queued_to_dispatch_seconds (API clock), dispatch_to_process_seconds
+(API dispatch instant -> runner process-start instant; this one crosses
+NTP-synced clocks, Cloudflare vs Modal, and the API nulls it with reason
+clock_skew when the subtraction goes negative, warm_container when the
+container process predates the job), process_to_enter_seconds (runner
+clock, process start -> @modal.enter start: interpreter and imports),
+model_load_seconds (the enter body), and enter_to_first_contact_seconds
+(cross-clock, enter finished -> runner's first API contact). The runner
+reports the raw container instants (container_process_started_at_ms,
+container_enter_started_at_ms, container_enter_finished_at_ms, epoch ms
+on its own clock) beside the durations; only the API derives the
+cross-clock fields, because only it knows the dispatch instant. Pure
+Modal capacity wait vs container start stay combined inside
+dispatch_to_process_seconds: Modal exposes that split only as aggregate
+metrics, never per job, so it is declared, not estimated.
+
 A field that was not measured is null, never 0, and ``unavailable`` inside
 the timings object says why per field (not_applicable, warm_container,
 measured_by_client, ...). A measured 0 is possible only when a stage ran
@@ -32,6 +50,10 @@ and took under the rounding resolution.
 FIELDS = (
     "client_upload_seconds",
     "queue_seconds",
+    "queued_to_dispatch_seconds",
+    "dispatch_to_process_seconds",
+    "process_to_enter_seconds",
+    "enter_to_first_contact_seconds",
     "model_load_seconds",
     "warmup_seconds",
     "first_inference_seconds",
@@ -53,6 +75,10 @@ FIELDS = (
 _DEFAULT_UNAVAILABLE = {
     "client_upload_seconds": "measured_by_client",
     "queue_seconds": "measured_by_api",
+    "queued_to_dispatch_seconds": "measured_by_api",
+    "dispatch_to_process_seconds": "measured_by_api",
+    "process_to_enter_seconds": "not_reported_by_runner",
+    "enter_to_first_contact_seconds": "measured_by_api",
     "model_load_seconds": "not_reported_by_runner",
     "warmup_seconds": "not_isolated_from_first_call",
     "first_inference_seconds": "not_measured",
@@ -104,10 +130,20 @@ class ContainerFirstUse:
     a model call, the container has inferred and no later job can claim.
     """
 
-    def __init__(self, load_seconds):
+    def __init__(self, load_seconds, process_started_at_ms=None,
+                 enter_started_at_ms=None, enter_finished_at_ms=None):
         import threading
 
         self.load_seconds = load_seconds
+        # Raw container instants (epoch ms, runner clock) for the queue
+        # decomposition. They describe the container, not the claiming
+        # job, so every job this container serves may carry them; the API
+        # decides warm_container/clock_skew from them per job.
+        self.container_stamps = {
+            "container_process_started_at_ms": process_started_at_ms,
+            "container_enter_started_at_ms": enter_started_at_ms,
+            "container_enter_finished_at_ms": enter_finished_at_ms,
+        }
         self._lock = threading.Lock()
         self._claimed = False
         self._attempted = False

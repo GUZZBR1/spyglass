@@ -22,3 +22,4 @@ const ledgerColumns = JSON.parse(d1("--command", "PRAGMA table_info(ledger)", "-
 if (!ledgerColumns[0]?.results?.some((column) => column.name === "unit")) d1("--file", "migrations/0005_ledger_unit.sql");
 if (!jobColumns[0]?.results?.some((column) => column.name === "progress")) d1("--file", "migrations/0006_job_progress.sql");
 if (!jobColumns[0]?.results?.some((column) => column.name === "queued_at_ms")) d1("--file", "migrations/0007_job_timings.sql");
+if (!jobColumns[0]?.results?.some((column) => column.name === "dispatched_at_ms")) d1("--file", "migrations/0008_job_dispatch.sql");

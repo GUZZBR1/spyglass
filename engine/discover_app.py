@@ -10,6 +10,12 @@ Smoke test (costs about a cent):
 """
 
 import os
+import time as _time
+
+# Earliest instant this container process can claim, stamped before the
+# Modal SDK and image definition: dispatch_to_process_seconds is
+# measured against it, so it must not wait for anything heavy.
+PROCESS_STARTED_AT_MS = int(_time.time() * 1000)
 
 import modal
 
@@ -42,13 +48,17 @@ class Discover:
 
         from spyglass_engine.discover import Discoverer, SpanExtractor
 
+        enter_started_at_ms = int(time.time() * 1000)
         started = time.monotonic()
         self.discoverer = Discoverer()
         self.extractor = SpanExtractor()
         load_seconds = time.monotonic() - started
         from spyglass_engine.timings import ContainerFirstUse
 
-        self.first_use = ContainerFirstUse(load_seconds)
+        self.first_use = ContainerFirstUse(
+            load_seconds, process_started_at_ms=PROCESS_STARTED_AT_MS,
+            enter_started_at_ms=enter_started_at_ms,
+            enter_finished_at_ms=int(time.time() * 1000))
         weights.commit()
 
     @modal.method()
