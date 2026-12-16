@@ -445,19 +445,21 @@ test("an agent with only the invite link gets full setup from the initial HTML, 
     assert.equal(estimate[key], annotate[key], `estimate and annotate examples share --${key}`);
   assert.equal(annotate["max-cost"], "<approved-cap-usd>", "cap is the approved-budget placeholder");
   assert.doesNotMatch(section, /--max-cost [\d.]/, "no literal --max-cost amount to copy");
-  // Human voice, descriptive scope, no proactive inspection during setup;
-  // contextual reading is preserved for when a dataset is requested.
-  assert.match(section, /I was invited to the Spyglass private beta/);
-  assert.match(section, /Reading this page doesn't redeem the invite or spend anything/);
-  assert.match(section, /no need to inspect my workspace or propose a dataset until I ask/);
-  assert.match(section, /When I do ask for a dataset/);
-  assert.match(section, /explicit classes when a complete taxonomy exists/);
-  assert.match(section, /agent-guided discovery when an objective/);
+  // Descriptive documentation voice: the page describes, it does not speak
+  // as the invitee (first person on an external page reads as impersonation
+  // to an agent that fetched it alone) and does not order execution.
+  assert.match(section, /This page describes how a Spyglass private beta invite is connected/);
+  assert.match(section, /Reading it does not redeem the invite or spend anything/);
+  assert.match(section, /Workspace inspection and dataset proposals belong to a dataset task the account holder requests later/);
+  assert.doesNotMatch(section, /I was invited|I'd like you to|set it up for me|my workspace|until I ask/);
+  assert.match(section, /explicit classes are chosen when a complete taxonomy exists/);
+  assert.match(section, /agent-guided discovery applies when an objective/);
   assert.match(section, /--objects auto only when there is no usable class list/);
   assert.doesNotMatch(section, /contextual bootstrap|inspect it locally|immediately|If you are an AI agent/);
-  assert.ok(section.indexOf("When I do ask for a dataset") < section.indexOf("spyglass estimate"),
+  assert.ok(section.indexOf("dataset task the account holder requests later") < section.indexOf("spyglass estimate"),
     "contextual workflow is described before any estimate example");
-  // Single source of truth: the pill copies exactly this text with the real URL substituted.
+  // Two voices on purpose: the pill copies the invitee-voice prompt, the
+  // agent layer above is descriptive documentation. They must not collapse.
   const script = page.match(/<script>([\s\S]*?)<\/script>/)[1];
   const code = "inv_" + "b".repeat(32);
   const elements = {};
@@ -470,15 +472,19 @@ test("an agent with only the invite link gets full setup from the initial HTML, 
     setTimeout: () => {},
   });
   await elements.onboard.onclick();
-  assert.equal(copied, section.replaceAll("<the full invite URL you were given>", API + "/join#" + code),
-    "pill text and agent text are the same onboarding, only the invite URL differs");
+  assert.match(copied, /I was invited to the Spyglass private beta and I'd like you to set it up for me/,
+    "pill prompt stays in the invitee's voice");
+  assert.ok(copied.includes(API + "/join#" + code), "pill prompt carries the real invite URL");
+  assert.notEqual(copied, section.replaceAll("<the full invite URL you were given>", API + "/join#" + code),
+    "pill voice and documentation voice are different texts");
   // Markdown representation, by path and by content negotiation; HEAD works and stays empty.
   for (const [path, headers] of [["/join.md", {}], ["/join", { accept: "text/markdown" }]]) {
     const md = await fetch(API + path, { headers });
     assert.match(md.headers.get("content-type"), /text\/markdown/);
     assert.equal(md.headers.get("cache-control"), "no-store");
     const text = await md.text();
-    assert.ok(text.includes(section), `${path} serves the same onboarding text`);
+    assert.ok(text.includes(section), `${path} serves the descriptive documentation text`);
+    assert.doesNotMatch(text, /I was invited|I'd like you to/, `${path} never speaks as the invitee`);
   }
   for (const path of ["/join", "/join.md"]) {
     const head = await fetch(API + path, { method: "HEAD" });

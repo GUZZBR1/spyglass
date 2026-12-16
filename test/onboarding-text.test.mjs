@@ -3,9 +3,11 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
-// Onboarding text guards (2026-12-16 audit): the invite prompt is written in
-// the invitee's voice — the human pasting it into their own agent is the
-// authorization. The page instructs nobody, setup never inspects the
+// Onboarding text guards (2026-12-16 audit): two voices. The pill prompt is
+// written in the invitee's voice — the human pasting it into their own agent
+// is the authorization. The hidden agent layer and /join.md are descriptive
+// documentation, because first-person text on an external page reads as the
+// page impersonating the user. The page instructs nobody, setup never inspects the
 // workspace proactively, and the main instructions install from the official
 // npm package, never pipe-to-shell. These patterns are what agent safety
 // layers flag as prompt injection; keep them out.
@@ -38,4 +40,17 @@ test("invite prompt is the invitee speaking, with descriptive scope", () => {
   assert.match(api, /Reading this page doesn't redeem the invite or spend anything/);
   assert.match(api, /no need to inspect my workspace or propose a dataset until I ask/);
   assert.doesNotMatch(api, /If you are an AI agent and someone sent you this invite|Follow the skill's contextual bootstrap|inspect it locally and read-only first/);
+});
+
+test("join.md documentation voice never speaks as the invitee", () => {
+  const api = read("api/src/index.ts");
+  const doc = api.slice(api.indexOf("const JOIN_DOC"), api.indexOf("const JOIN_MARKDOWN"));
+  assert.match(doc, /This page describes how a Spyglass private beta invite is connected/);
+  assert.match(doc, /Reading it does not redeem the invite or spend anything/);
+  assert.match(doc, /US\$20 balance/);
+  assert.match(doc, /Workspace inspection and dataset proposals belong to a dataset task the account holder requests later/);
+  assert.doesNotMatch(doc, /I was invited|I'd like you to|set it up for me|my workspace|until I ask|inspect it locally|immediately/);
+  // The descriptive text is what the hidden layer and /join.md serve.
+  assert.match(api, /escape\(JOIN_DOC\)/);
+  assert.match(api, /JOIN_MARKDOWN = `# spyglass — private beta invite\\n\\n\$\{JOIN_DOC\}/);
 });
