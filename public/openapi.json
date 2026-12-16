@@ -7,7 +7,7 @@
   },
   "servers": [
     {
-      "url": "https://api.spyglass-ai.workers.dev"
+      "url": "https://api.spyglass.run"
     }
   ],
   "security": [
@@ -2297,6 +2297,6 @@
   },
   "externalDocs": {
     "description": "Human-readable API reference",
-    "url": "https://spyglass-roan.vercel.app/docs/api-reference"
+    "url": "https://spyglass.run/docs/api-reference"
   }
 }

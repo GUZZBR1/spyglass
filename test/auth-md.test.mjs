@@ -20,7 +20,7 @@ import test from "node:test";
 const root = path.join(import.meta.dirname, "..");
 const read = (relative) => readFileSync(path.join(root, relative), "utf8");
 
-const AUTH_URL = "https://spyglass-roan.vercel.app/auth.md";
+const AUTH_URL = "https://spyglass.run/auth.md";
 
 // Every public surface that states access, auth, or pricing facts.
 const SURFACES = [
@@ -60,7 +60,7 @@ test("auth.md is invite-only, with join as the way in", () => {
   for (const expected of [
     'spyglass join "<invite link>"',
     "#inv_",
-    "https://api.spyglass-ai.workers.dev",
+    "https://api.spyglass.run",
     "spyglass login",
     "SPYGLASS_API",
     "--api",
@@ -101,10 +101,10 @@ test("auth.md walks estimate, budget approval, then annotate with a ceiling", ()
   assert.ok(estimate >= 0 && annotate > estimate, "estimate must come before annotate");
   assert.match(auth, /--max-cost <approved-max-usd>/);
   for (const expected of [
-    "https://spyglass-roan.vercel.app/skill.md",
-    "https://spyglass-roan.vercel.app/docs/authentication.md",
-    "https://spyglass-roan.vercel.app/docs/api-reference.md",
-    "https://spyglass-roan.vercel.app/docs/pricing.md",
+    "https://spyglass.run/skill.md",
+    "https://spyglass.run/docs/authentication.md",
+    "https://spyglass.run/docs/api-reference.md",
+    "https://spyglass.run/docs/pricing.md",
   ]) {
     assert.ok(auth.includes(expected), `auth.md does not link ${expected}`);
   }
@@ -238,7 +238,7 @@ test("env var names on the surfaces are exactly the ones the CLI reads", () => {
   // the prose mentions elsewhere still satisfy a presence check.
   const auth = read("public/auth.md");
   assert.ok(
-    auth.includes('export SPYGLASS_API="https://api.spyglass-ai.workers.dev"'),
+    auth.includes('export SPYGLASS_API="https://api.spyglass.run"'),
     "auth.md CI example must export SPYGLASS_API verbatim",
   );
   assert.ok(
@@ -311,7 +311,7 @@ test("auth.md is served as markdown and listed in the sitemap", () => {
     "next.config.ts must force text/markdown for /auth.md",
   );
   assert.ok(
-    read("public/sitemap.xml").includes("<loc>https://spyglass-roan.vercel.app/auth.md</loc>"),
+    read("public/sitemap.xml").includes("<loc>https://spyglass.run/auth.md</loc>"),
     "sitemap.xml must list /auth.md",
   );
 });

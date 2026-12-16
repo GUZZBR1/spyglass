@@ -51,7 +51,7 @@ const ALLOWLIST = new Set([
 
 test("the description is OpenAPI 3.1 for the real API, honestly scoped", () => {
   assert.match(spec.openapi, /^3\.1\./);
-  assert.deepEqual(spec.servers, [{ url: "https://api.spyglass-ai.workers.dev" }]);
+  assert.deepEqual(spec.servers, [{ url: "https://api.spyglass.run" }]);
   assert.match(spec.info.description, /private beta/i);
   assert.match(spec.info.description, /invite only/i);
   assert.match(spec.info.description, /microdollars/i);
@@ -159,12 +159,12 @@ test("the API catalog is a valid RFC 9727 linkset without a status link", () => 
   assert.deepEqual(Object.keys(catalog), ["linkset"]);
   assert.equal(catalog.linkset.length, 1);
   const [entry] = catalog.linkset;
-  assert.equal(entry.anchor, "https://api.spyglass-ai.workers.dev/v1");
+  assert.equal(entry.anchor, "https://api.spyglass.run/v1");
   assert.deepEqual(entry["service-desc"], [
-    { href: "https://spyglass-roan.vercel.app/openapi.json", type: "application/json" },
+    { href: "https://spyglass.run/openapi.json", type: "application/json" },
   ]);
   assert.deepEqual(entry["service-doc"], [
-    { href: "https://spyglass-roan.vercel.app/docs/api-reference", type: "text/html" },
+    { href: "https://spyglass.run/docs/api-reference", type: "text/html" },
   ]);
   // There is no public status endpoint; inventing one would point at a 401.
   assert.ok(!("status" in entry));

@@ -10,7 +10,7 @@ const body = Inter({ variable: "--font-inter", subsets: ["latin"] });
 const mono = IBM_Plex_Mono({ variable: "--font-plex", subsets: ["latin"], weight: "400" });
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://spyglass-roan.vercel.app"),
+  metadataBase: new URL("https://spyglass.run"),
   title: "spyglass",
   description: "Turn images and video into labeled datasets by naming what to find. Boxes and masks in COCO and YOLO, from the command line. Private beta.",
   alternates: { canonical: "/", types: { "text/markdown": "/index.md" } },

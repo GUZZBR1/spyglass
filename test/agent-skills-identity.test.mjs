@@ -27,7 +27,7 @@ test("agent-skills index follows the v0.2.0 discovery format", () => {
   assert.equal(skill.name, "spyglass");
   assert.match(skill.name, /^[a-z0-9-]{1,64}$/);
   assert.equal(skill.type, "skill-md");
-  assert.equal(skill.url, "https://spyglass-roan.vercel.app/skill.md");
+  assert.equal(skill.url, "https://spyglass.run/skill.md");
   assert.ok(skill.description.length <= 1024);
 });
 
@@ -46,8 +46,8 @@ test("the two skill copies are byte-identical and factually synced", () => {
   const skill = read("public/skill.md");
   // Official package, API base and auth reference are named unambiguously.
   assert.match(skill, /official CLI package[^`]*`npm install -g @spyglass-ai\/cli`/);
-  assert.ok(skill.includes("https://api.spyglass-ai.workers.dev"));
-  assert.ok(skill.includes("https://spyglass-roan.vercel.app/docs/authentication.md"));
+  assert.ok(skill.includes("https://api.spyglass.run"));
+  assert.ok(skill.includes("https://spyglass.run/docs/authentication.md"));
   // Empty standalone discovery is free; cancelling always charges $0.
   assert.match(skill, /flat \$0\.25 when it finds objects, \$0 when it finds\s+nothing/);
   assert.match(skill, /spyglass cancel <job>` \(cancelling charges \$0 in any state\)/);
@@ -82,7 +82,7 @@ test("home JSON-LD is an honest Organization + SoftwareApplication graph", () =>
 
   assert.equal(org["@type"], "Organization");
   assert.equal(org.name, "spyglass");
-  assert.equal(org.url, "https://spyglass-roan.vercel.app");
+  assert.equal(org.url, "https://spyglass.run");
   assert.deepEqual(org.sameAs, [
     "https://github.com/santleme/spyglass",
     "https://www.npmjs.com/package/@spyglass-ai/cli",
@@ -92,8 +92,8 @@ test("home JSON-LD is an honest Organization + SoftwareApplication graph", () =>
   // deliberately, with a verified value, or this fails.
   assert.deepEqual(org.logo, {
     "@type": "ImageObject",
-    url: "https://spyglass-roan.vercel.app/logo.png",
-    contentUrl: "https://spyglass-roan.vercel.app/logo.png",
+    url: "https://spyglass.run/logo.png",
+    contentUrl: "https://spyglass.run/logo.png",
     width: 512,
     height: 512,
   });
@@ -109,11 +109,11 @@ test("home JSON-LD is an honest Organization + SoftwareApplication graph", () =>
 
   assert.equal(app["@type"], "SoftwareApplication");
   assert.equal(app.name, "spyglass");
-  assert.equal(app.url, "https://spyglass-roan.vercel.app");
+  assert.equal(app.url, "https://spyglass.run");
   assert.equal(app.applicationCategory, "DeveloperApplication");
   assert.equal(app.operatingSystem, "Linux, macOS, Windows");
   assert.match(app.description, /Private beta/);
-  assert.equal(app.image, "https://spyglass-roan.vercel.app/opengraph-image");
+  assert.equal(app.image, "https://spyglass.run/opengraph-image");
   assert.deepEqual(app.publisher, { "@id": org["@id"] });
 
   const offers = Object.fromEntries(app.offers.map((offer) => [offer.name, offer]));
@@ -132,7 +132,7 @@ test("home JSON-LD is an honest Organization + SoftwareApplication graph", () =>
     assert.equal(offer["@type"], "Offer", name);
     assert.equal(offer.price, price, name);
     assert.equal(offer.priceCurrency, "USD", name);
-    assert.equal(offer.url, "https://spyglass-roan.vercel.app/docs/pricing", name);
+    assert.equal(offer.url, "https://spyglass.run/docs/pricing", name);
     assert.equal(offer.availability, "https://schema.org/LimitedAvailability", name);
     assert.match(offer.description, /Private beta, invite only; no public checkout or payments yet/, name);
     assert.equal(offer.priceSpecification["@type"], "UnitPriceSpecification", name);
@@ -148,7 +148,7 @@ test("both installers point coding agents at the skill", () => {
   for (const installer of ["public/install", "public/install.ps1"])
     assert.ok(
       read(installer).includes(
-        "Coding agents: the agent skill is at https://spyglass-roan.vercel.app/skill.md",
+        "Coding agents: the agent skill is at https://spyglass.run/skill.md",
       ),
       `${installer} is missing the skill pointer`,
     );

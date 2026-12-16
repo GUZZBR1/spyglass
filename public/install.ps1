@@ -1,5 +1,5 @@
 # Install the spyglass CLI. Requires Node.js 20 or newer.
-# Usage: irm https://spyglass-roan.vercel.app/install.ps1 | iex
+# Usage: irm https://spyglass.run/install.ps1 | iex
 
 # `iex` runs this text in the caller's session. The child scope keeps our
 # preferences out of it, and errors use `throw` because `exit` would close it.
@@ -55,5 +55,5 @@
   Write-Host "Installed: $(& $path --version)"
   Write-Host "Next: $command join `"<your invite link>`""
   Write-Host "Or paste your invite link to your coding agent and ask it to set spyglass up."
-  Write-Host "Coding agents: the agent skill is at https://spyglass-roan.vercel.app/skill.md"
+  Write-Host "Coding agents: the agent skill is at https://spyglass.run/skill.md"
 }

@@ -5,7 +5,7 @@ The HTTP API runs the same jobs as the CLI. Use it when you call spyglass from c
 ## Base URL and authentication
 
 ```text
-https://api.spyglass-ai.workers.dev
+https://api.spyglass.run
 ```
 
 Send the token in the `Authorization` header:

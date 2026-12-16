@@ -1,7 +1,7 @@
 # spyglass welcomes people, search engines and AI agents.
-# For agents: https://spyglass-roan.vercel.app/llms.txt and https://spyglass-roan.vercel.app/skill.md
+# For agents: https://spyglass.run/llms.txt and https://spyglass.run/skill.md
 User-agent: *
 Allow: /
 
-Sitemap: https://spyglass-roan.vercel.app/sitemap.xml
-Agentmap: https://spyglass-roan.vercel.app/.well-known/ard.json
+Sitemap: https://spyglass.run/sitemap.xml
+Agentmap: https://spyglass.run/.well-known/ard.json

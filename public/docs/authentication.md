@@ -2,7 +2,7 @@
 
 spyglass accounts are created by invitation. Sign in with an invite link, or with a browser login.
 
-Agents starting from an invite link should read [auth.md](https://spyglass-roan.vercel.app/auth.md) first: it summarizes the whole sign-in process — installing the CLI, `join`, token handling, and the first job — in one file.
+Agents starting from an invite link should read [auth.md](https://spyglass.run/auth.md) first: it summarizes the whole sign-in process — installing the CLI, `join`, token handling, and the first job — in one file.
 
 ## Sign in with an invite link
 
@@ -45,7 +45,7 @@ spyglass logout
 Set two environment variables. No browser is needed.
 
 ```bash
-export SPYGLASS_API="https://api.spyglass-ai.workers.dev"
+export SPYGLASS_API="https://api.spyglass.run"
 export SPYGLASS_TOKEN="<token>"
 spyglass balance
 ```

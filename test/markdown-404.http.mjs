@@ -140,7 +140,7 @@ test("unknown paths answer Markdown 404 only when Markdown is asked for", { time
       const body = await response.json();
       assert.equal(body.error.code, "not_found", pathname);
       assert.ok(
-        body.error.message.includes("https://api.spyglass-ai.workers.dev"),
+        body.error.message.includes("https://api.spyglass.run"),
         `${pathname} message must carry the absolute API URL`,
       );
     }

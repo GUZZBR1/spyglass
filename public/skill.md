@@ -6,8 +6,8 @@ description: Set up Spyglass and turn images or videos into annotated computer v
 # spyglass
 
 Install the official CLI package (Node.js 20+): `npm install -g @spyglass-ai/cli`.
-Docs: https://spyglass-roan.vercel.app/docs.md · Auth: https://spyglass-roan.vercel.app/docs/authentication.md
-API base: https://api.spyglass-ai.workers.dev
+Docs: https://spyglass.run/docs.md · Auth: https://spyglass.run/docs/authentication.md
+API base: https://api.spyglass.run
 
 Use the calling agent's judgment and the available evidence. Do not ask for details you can
 reliably infer, but do not guess when an ambiguity affects the user's intent or dataset integrity.
@@ -141,7 +141,7 @@ do not fabricate an estimate. This metadata permission does not authorize upload
 spending. If the user already authorized this disclosure, do not ask again.
 
 `spyglass whoami --json`. Exit 3 means not logged in: ask the user for their invite link and run
-`spyglass join "<link>"`. The invite link is a secret: do not repeat it in the conversation, do not save it in a project file, do not commit it. Without an invite, stop and point to the site's access request at https://spyglass-roan.vercel.app/. Do not invent one.
+`spyglass join "<link>"`. The invite link is a secret: do not repeat it in the conversation, do not save it in a project file, do not commit it. Without an invite, stop and point to the site's access request at https://spyglass.run/. Do not invent one.
 
 `spyglass estimate <input> --objects "a,b" --format <project-format> --frames <frame-cap> --json` uploads nothing and
 returns the most dollars the job can cost (video $0.10/min at 1 FPS, images $2 per 1,000;

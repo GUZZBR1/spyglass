@@ -115,11 +115,11 @@ describe("in a terminal", { skip: process.platform !== "linux" && "needs util-li
         const help = cli(["--help"], env, columns).out;
         const banner = help.slice(0, help.indexOf("\nTurn a video"));
         const out = install(env, columns);
-        assert.ok(out.endsWith(`Coding agents: the agent skill is at https://spyglass-roan.vercel.app/skill.md\n\n${banner}`), JSON.stringify({ env, columns, out, banner }));
+        assert.ok(out.endsWith(`Coding agents: the agent skill is at https://spyglass.run/skill.md\n\n${banner}`), JSON.stringify({ env, columns, out, banner }));
       }
     const piped = spawnSync("sh", [INSTALL], { env: environment({ PATH, COLORTERM: "truecolor" }), encoding: "utf8" });
     assert.equal(piped.status, 0);
-    assert.match(piped.stdout, /Coding agents: the agent skill is at https:\/\/spyglass-roan\.vercel\.app\/skill\.md/);
+    assert.match(piped.stdout, /Coding agents: the agent skill is at https:\/\/spyglass\.run\/skill\.md/);
     assert.doesNotMatch(piped.stdout + piped.stderr, /[█▄▀]|\x1b/);
   });
 });

@@ -998,7 +998,7 @@ async function adminPage(env: Env, notice = "") {
 }
 
 const PACKAGE = "@spyglass-ai/cli";
-const SITE = "https://spyglass-roan.vercel.app";
+const SITE = "https://spyglass.run";
 
 // Two voices, deliberately. The pill copies ONBOARDING, written in the
 // invitee's voice — the human pasting it into their own agent is the
@@ -1113,7 +1113,7 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
   const ip = request.headers.get("cf-connecting-ip") ?? "local";
   let match: RegExpMatchArray | null;
 
-  if (path === "/" && method === "GET") return Response.json({ service: "spyglass API", version: "v1", docs: "https://spyglass-roan.vercel.app/docs.md", skill: "https://spyglass-roan.vercel.app/skill.md" });
+  if (path === "/" && method === "GET") return Response.json({ service: "spyglass API", version: "v1", docs: "https://spyglass.run/docs.md", skill: "https://spyglass.run/skill.md" });
   if (path === "/robots.txt") return new Response("User-agent: *\nDisallow: /\n");
 
   // Device login: the CLI gets a code, the person approves it in the browser with their invite code.

@@ -28,7 +28,7 @@
     "@types/node": "26.6.12",
     "typescript": "7.0.2"
   },
-  "homepage": "https://spyglass-roan.vercel.app",
+  "homepage": "https://spyglass.run",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/santleme/spyglass.git",

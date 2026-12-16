@@ -8,23 +8,23 @@ spyglass documentation is written so that a coding agent can read it without a b
 
 | URL | Contents |
 |---|---|
-| [/llms.txt](https://spyglass-roan.vercel.app/llms.txt) | An index of the documentation, with a link to each page as Markdown. |
-| [/llms-full.txt](https://spyglass-roan.vercel.app/llms-full.txt) | Every page, in one Markdown file. |
-| [/docs.md](https://spyglass-roan.vercel.app/docs.md) | Every docs page, in one Markdown file. |
-| [/index.md](https://spyglass-roan.vercel.app/index.md) | The landing page as Markdown: what spyglass is and how to get access. |
-| [/auth.md](https://spyglass-roan.vercel.app/auth.md) | Authentication for agents: the invite-only beta, installing the CLI, signing in with an invite link, and protecting the account token. |
-| [/skill.md](https://spyglass-roan.vercel.app/skill.md) | The agent skill: how to set up the CLI and run a job safely. |
-| [/.well-known/ard.json](https://spyglass-roan.vercel.app/.well-known/ard.json) | The ARD discovery manifest: the host and the agent skill entry. |
-| [/.well-known/ai-catalog.json](https://spyglass-roan.vercel.app/.well-known/ai-catalog.json) | The same discovery manifest in the AI Catalog format. |
-| [/robots.txt](https://spyglass-roan.vercel.app/robots.txt) | Crawler rules, with pointers to the sitemap and the ARD manifest. |
-| [/sitemap.xml](https://spyglass-roan.vercel.app/sitemap.xml) | The public URLs: the home page, every docs page, and the agent files. |
+| [/llms.txt](https://spyglass.run/llms.txt) | An index of the documentation, with a link to each page as Markdown. |
+| [/llms-full.txt](https://spyglass.run/llms-full.txt) | Every page, in one Markdown file. |
+| [/docs.md](https://spyglass.run/docs.md) | Every docs page, in one Markdown file. |
+| [/index.md](https://spyglass.run/index.md) | The landing page as Markdown: what spyglass is and how to get access. |
+| [/auth.md](https://spyglass.run/auth.md) | Authentication for agents: the invite-only beta, installing the CLI, signing in with an invite link, and protecting the account token. |
+| [/skill.md](https://spyglass.run/skill.md) | The agent skill: how to set up the CLI and run a job safely. |
+| [/.well-known/ard.json](https://spyglass.run/.well-known/ard.json) | The ARD discovery manifest: the host and the agent skill entry. |
+| [/.well-known/ai-catalog.json](https://spyglass.run/.well-known/ai-catalog.json) | The same discovery manifest in the AI Catalog format. |
+| [/robots.txt](https://spyglass.run/robots.txt) | Crawler rules, with pointers to the sitemap and the ARD manifest. |
+| [/sitemap.xml](https://spyglass.run/sitemap.xml) | The public URLs: the home page, every docs page, and the agent files. |
 | — | Install the CLI from the official npm package: `npm install -g @spyglass-ai/cli`. |
 | `/docs/<page>.md` | One page as Markdown. For example, `/docs/cli-reference.md`. |
 
 Any docs page also answers a request with `Accept: text/markdown`, for example:
 
 ```bash
-curl -s -H "accept: text/markdown" https://spyglass-roan.vercel.app/docs/cli-reference
+curl -s -H "accept: text/markdown" https://spyglass.run/docs/cli-reference
 ```
 
 ## Copy a page
@@ -36,11 +36,11 @@ Every docs page has a **Copy for your agent** button. It copies the whole page a
 Use one of these in Claude Code, Codex or another agent:
 
 ```text
-I'd like to use Spyglass. The agent skill is at https://spyglass-roan.vercel.app/skill.md — please set up the official CLI (@spyglass-ai/cli on npm) and connect my invite: <paste your invite link here>. Ask me before you upload any file or spend balance.
+I'd like to use Spyglass. The agent skill is at https://spyglass.run/skill.md — please set up the official CLI (@spyglass-ai/cli on npm) and connect my invite: <paste your invite link here>. Ask me before you upload any file or spend balance.
 ```
 
 ```text
-Read https://spyglass-roan.vercel.app/docs/cli-reference.md. Estimate the cost of labeling ./clips with the objects "person" and "bicycle". Do not run annotate.
+Read https://spyglass.run/docs/cli-reference.md. Estimate the cost of labeling ./clips with the objects "person" and "bicycle". Do not run annotate.
 ```
 
 ## Following a job
