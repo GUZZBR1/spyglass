@@ -66,3 +66,16 @@ test("every D1 migration is applied by the deploy workflow", () => {
     assert.ok(workflow.includes(`migrations/${name}`), `${name} is never applied by deploy.yml`);
   }
 });
+
+test("the Triton cache kill switch is wired into the deploy workflow", () => {
+  // SPYGLASS_TRITON_CACHE only rolls back production if the deploy
+  // actually injects it into the discover app image; a flag that
+  // exists in code but not in deploy.yml is not an operational switch.
+  const workflow = readFileSync(new URL("../.github/workflows/deploy.yml", import.meta.url), "utf8");
+  assert.match(workflow, /SPYGLASS_TRITON_CACHE: "1"/);
+  const discover = readFileSync(new URL("../engine/discover_app.py", import.meta.url), "utf8");
+  assert.ok(discover.includes("SPYGLASS_TRITON_CACHE"));
+  const runner = readFileSync(new URL("../engine/modal_service.py", import.meta.url), "utf8");
+  assert.ok(!runner.includes("triton_cache"),
+    "cache is discover-only until the runner is separately measured");
+});
