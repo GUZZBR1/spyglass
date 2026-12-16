@@ -82,6 +82,7 @@ export function createField(layout: Layout, random: () => number) {
   let settleClock = 0;
   let unsettled = false;
   let wait = 0;
+  let stalled = 0;
   let focus = 0;
   let focusClock = 0;
   let nextId = 1;
@@ -100,8 +101,13 @@ export function createField(layout: Layout, random: () => number) {
   };
   const sink = runsOf(cols, () => [-2, -1, -1, 0, 0, 1][below(6)], 2, 5);
   const lap = runsOf(cols, () => (random() < 0.7 ? 0 : 1), 3, 6);
-  const inL = runsOf(rows, () => -[0, 0, 1, 2, 3][below(5)], 3, 6);
-  const inR = runsOf(rows, () => -[0, 0, 1, 2, 3, 4][below(6)], 3, 6);
+  // The side raggedness may not close its gutter: at least three columns stay open beside the
+  // chart (or the whole gutter, where the page leaves less), so pieces can always get down
+  // alongside it and in underneath. Uncapped, the protrusion sealed narrow gutters outright.
+  const capL = Math.max(0, left + 1 - 3);
+  const capR = Math.max(0, cols - right + 1 - 3);
+  const inL = runsOf(rows, () => -Math.min(capL, [0, 0, 1, 2, 3][below(5)]), 3, 6);
+  const inR = runsOf(rows, () => -Math.min(capR, [0, 0, 1, 2, 3, 4][below(6)]), 3, 6);
 
   const chart = (x: number, y: number) =>
     x >= 0 && x < cols && y >= 0 && y < rows && x >= left + 1 + inL[y] && x < right - 1 - inR[y] && y >= top + sink[x] && y < bottom - 1 + lap[x];
@@ -138,7 +144,13 @@ export function createField(layout: Layout, random: () => number) {
     return bursts;
   };
 
-  /** Unbroken horizontal runs long enough to count. A narrow gutter asks for less. */
+  /**
+   * Unbroken horizontal runs long enough to count. The length asked for is the width actually
+   * open in that row, not the gutter's nominal width: the ragged edge narrows most gutter rows,
+   * and asking for the full width made those rows impossible to clear. A run in a segment that
+   * reaches the field's edge clears when it fills the segment (capped at RUN); a run hemmed in
+   * by the chart on both sides, over a dip in the roof, still asks for RUN.
+   */
   const runs = () => {
     const found: number[] = [];
     for (let y = 0; y < rows; y++) {
@@ -146,20 +158,29 @@ export function createField(layout: Layout, random: () => number) {
         if (!owner[y * cols + x]) continue;
         let end = x;
         while (end < cols && owner[y * cols + end]) end++;
-        const gutter = end <= left + 1 ? left + 1 : x >= right - 1 ? cols - right + 1 : 0;
-        if (end - x >= (gutter ? Math.max(4, Math.min(RUN, gutter)) : RUN)) for (let i = x; i < end; i++) found.push(y * cols + i);
+        let lo = x;
+        while (lo > 0 && !chart(lo - 1, y)) lo--;
+        let hi = end;
+        while (hi < cols && !chart(hi, y)) hi++;
+        const need = lo === 0 || hi === cols ? Math.min(RUN, hi - lo) : RUN;
+        if (end - x >= need) for (let i = x; i < end; i++) found.push(y * cols + i);
         x = end;
       }
     }
     return found;
   };
 
-  /** A pile that has grown too tall, or a field too full, breaks up around one spot. */
-  const overgrowth = () => {
+  /**
+   * A pile that has grown too tall, or a field too full, breaks up around one spot. `force`
+   * breaks up regardless of the cell count: the roof can fill to the spawn ceiling before the
+   * count reaches maxCells, and then nothing can land to trigger this — the field froze for good.
+   */
+  const overgrowth = (force = false) => {
     let spot = owner.findIndex((id, index) => id !== 0 && Math.floor(index / cols) < top - layers);
     if (spot < 0) {
-      if (count() <= layout.maxCells) return [];
+      if (!force && count() <= layout.maxCells) return [];
       const occupied = [...owner.keys()].filter((index) => owner[index]);
+      if (!occupied.length) return [];
       spot = occupied[below(occupied.length)];
     }
     const sx = spot % cols;
@@ -230,14 +251,14 @@ export function createField(layout: Layout, random: () => number) {
       const score = judge(shape, turns, x);
       if (score !== null && clear(shape, turns, x, -3, 0)) tries.push({ shape, turns, x, score });
     }
-    if (!tries.length) return;
+    if (!tries.length) return false;
     // Not every move is a good one.
     const choice = random() < 0.3 ? tries[0] : tries.reduce((a, b) => (b.score > a.score ? b : a));
     const turns = random() < 0.45 ? 1 : 0;
     const slide = random() < 0.35 ? (random() < 0.5 ? -1 : 1) : 0;
     // The pose it appears in differs from the one judged above, so it must be free of the others too.
     const start = (choice.turns + 4 - turns) % 4;
-    if (!fits(choice.shape, start, choice.x - slide, -3) || !clear(choice.shape, start, choice.x - slide, -3, 0)) return;
+    if (!fits(choice.shape, start, choice.x - slide, -3) || !clear(choice.shape, start, choice.x - slide, -3, 0)) return false;
     falling.push({
       id: nextId++,
       shape: choice.shape,
@@ -254,6 +275,7 @@ export function createField(layout: Layout, random: () => number) {
       skid: random() < 0.4 ? 2 + below(7) : 0,
       skidDir: random() < 0.5 ? -1 : 1,
     });
+    return true;
   };
 
   const land = (piece: Falling) => {
@@ -313,7 +335,17 @@ export function createField(layout: Layout, random: () => number) {
     }
     wait -= dt;
     if (wait <= 0) {
-      if (falling.length < layout.maxFalling + (count() < 70 ? 2 : 0)) spawn();
+      if (falling.length < layout.maxFalling + (count() < 70 ? 2 : 0)) {
+        // Nothing falling, clearing or settling and still no piece can spawn: the pile has
+        // sealed the field below maxCells, so no landing will ever trigger overgrowth.
+        // Break a patch up anyway; each breakup shrinks the pile until a spawn fits again.
+        if (!spawn() && !falling.length && !clearing.length && !unsettled) {
+          if (++stalled >= 3) {
+            bursts.push(...burst(overgrowth(true)));
+            stalled = 0;
+          }
+        } else stalled = 0;
+      }
       // Pieces come faster while there is little on screen, so the margin builds up in view.
       wait = between(0.4, 1.3) * (count() < 70 ? 0.5 : 1);
     }
