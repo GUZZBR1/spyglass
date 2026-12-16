@@ -10,6 +10,12 @@ Smoke test (costs about a cent):
 """
 
 import os
+import time as _time
+
+# Earliest instant this container process can claim, stamped before the
+# Modal SDK and image definition: dispatch_to_process_seconds is
+# measured against it, so it must not wait for anything heavy.
+PROCESS_STARTED_AT_MS = int(_time.time() * 1000)
 
 import modal
 
@@ -24,7 +30,10 @@ image = (
     # rollback to the legacy bf16 sequential path.
     .env({"HF_HOME": "/weights",
           "SPYGLASS_CAPTION_BATCH": os.environ.get("SPYGLASS_CAPTION_BATCH", ""),
-          "SPYGLASS_CAPTION_DTYPE": os.environ.get("SPYGLASS_CAPTION_DTYPE", "")})
+          "SPYGLASS_CAPTION_DTYPE": os.environ.get("SPYGLASS_CAPTION_DTYPE", ""),
+          # Triton cache on the weights volume; =0 at deploy time is
+          # the rollback to the per-container cache (see triton_cache).
+          "SPYGLASS_TRITON_CACHE": os.environ.get("SPYGLASS_TRITON_CACHE", "")})
     .add_local_python_source("spyglass_engine")
 )
 weights = modal.Volume.from_name("spyglass-weights", create_if_missing=True)
@@ -40,19 +49,44 @@ class Discover:
     def load(self):
         import time
 
+        from spyglass_engine.triton_cache import CacheCommitter, configure
+
+        # Before any model call compiles kernels: the first generate
+        # on a cold container measured 136.9-147.3 s in production,
+        # ~120 s of it Triton compilation a populated cache removes.
+        self.triton_cache = configure("discover", "T4")
         from spyglass_engine.discover import Discoverer, SpanExtractor
 
+        enter_started_at_ms = int(time.time() * 1000)
         started = time.monotonic()
         self.discoverer = Discoverer()
         self.extractor = SpanExtractor()
         load_seconds = time.monotonic() - started
         from spyglass_engine.timings import ContainerFirstUse
 
-        self.first_use = ContainerFirstUse(load_seconds)
+        self.first_use = ContainerFirstUse(
+            load_seconds, process_started_at_ms=PROCESS_STARTED_AT_MS,
+            enter_started_at_ms=enter_started_at_ms,
+            enter_finished_at_ms=int(time.time() * 1000))
+        self.cache_committer = CacheCommitter(
+            weights, self.first_use, self.triton_cache)
         weights.commit()
 
     @modal.method()
     def run(self, job):
+        # Only the first job to reach captioning in this container carries
+        # the model load and its first-caption-batch duration; a job
+        # failing before captioning does not consume that attribution, and
+        # a job on a warm container declares both null (warm_container),
+        # never 0.
+        try:
+            self._run_discover(job)
+        finally:
+            # Once per container, after reporting: persist the kernels
+            # this job compiled. Never fails the job (see triton_cache).
+            self.cache_committer.maybe_commit()
+
+    def _run_discover(self, job):
         from importlib.metadata import version
 
         from spyglass_engine.runner import run_discover_job
@@ -63,11 +97,6 @@ class Discover:
             except Exception:
                 return None
 
-        # Only the first job to reach captioning in this container carries
-        # the model load and its first-caption-batch duration; a job
-        # failing before captioning does not consume that attribution, and
-        # a job on a warm container declares both null (warm_container),
-        # never 0.
         run_discover_job(
             job,
             first_use=self.first_use,
@@ -96,7 +125,11 @@ class Discover:
         from spyglass_engine.concepts import aggregate_span_discoveries
 
         image = Image.open(io.BytesIO(image_bytes)).convert("RGB")
-        result = self.discoverer.caption(image)
+        self.first_use.mark_attempted()
+        try:
+            result = self.discoverer.caption(image)
+        finally:
+            self.cache_committer.maybe_commit()
         result["concepts"] = [
             {"name": c.name, "categories": c.categories,
              "example_phrases": c.example_phrases}

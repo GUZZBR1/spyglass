@@ -196,7 +196,9 @@ type Job = { progress?: JobSnapshot["progress"]; id: string; state: string; rese
  *  stages from different clocks may overlap and are never summed into a
  *  total. A stage this command did not perform is null with a reason in
  *  `unavailable`, never 0. */
-const TIMING_FIELDS = ["client_upload_seconds", "queue_seconds", "model_load_seconds",
+const TIMING_FIELDS = ["client_upload_seconds", "queue_seconds", "queued_to_dispatch_seconds",
+  "dispatch_to_process_seconds", "process_to_enter_seconds", "enter_to_first_contact_seconds",
+  "model_load_seconds",
   "warmup_seconds", "first_inference_seconds", "first_caption_batch_seconds",
   "input_download_seconds", "frame_extraction_seconds", "caption_seconds",
   "verification_seconds", "annotation_seconds", "export_seconds", "output_upload_seconds",
