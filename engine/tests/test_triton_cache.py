@@ -151,3 +151,39 @@ def test_first_use_attempted_tracks_model_calls():
     assert first_use.attempted is False  # claim alone compiles nothing
     claim.mark_attempted()
     assert first_use.attempted is True
+
+
+def test_bootstrap_creates_missing_cache_root_on_mounted_volume(tmp_path):
+    # First run after deploy: /weights exists, triton-cache/ does not.
+    env = {}
+    session = configure("discover", "T4", env=env,
+                        root=str(tmp_path / "triton-cache"),
+                        local_root=str(tmp_path / "local"),
+                        torch_version="2.10.0", triton_version="3.6.0",
+                        log=lambda _line: None)
+    assert session is not None and session.seeded_files == 0
+    assert (tmp_path / "triton-cache").is_dir()
+    assert env["TRITON_CACHE_DIR"] == session.local_dir
+
+
+def test_absent_volume_parent_still_falls_back(tmp_path):
+    env, logs = {}, []
+    session = configure("discover", "T4", env=env,
+                        root=str(tmp_path / "nope" / "triton-cache"),
+                        local_root=str(tmp_path / "local"),
+                        torch_version="2.10.0", triton_version="3.6.0",
+                        log=logs.append)
+    assert session is None
+    assert "TRITON_CACHE_DIR" not in env
+
+
+def test_corrupt_persisted_entry_seeds_without_blocking(tmp_path):
+    # A truncated/garbage entry must not block startup: seeding copies
+    # it, Triton recompiles or errors at use, publish adds missing
+    # files around it. Behaviour at generate time is exercised in the
+    # isolated Modal validation.
+    volume_dir = tmp_path / "volume" / "discover-T4-torch2.10.0-triton3.6.0"
+    (volume_dir / "key1").mkdir(parents=True)
+    (volume_dir / "key1" / "kernel.cubin").write_bytes(b"\x00garbage")
+    session = _configure(tmp_path)
+    assert session is not None and session.seeded_files == 1

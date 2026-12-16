@@ -23,13 +23,18 @@ enter and compiles there, exactly like today; after the first job
 that actually inferred, it publishes back only files the volume does
 not already have, staged under a per-container directory, then
 commits. No two containers ever write the same volume file during
-generation, and publication never overwrites an existing entry, so
-the worst case of a publication race is a duplicate compile next
-time, not corruption. Residual risk, declared: two containers
-publishing the same previously-missing file concurrently can still
-race on that one path at publish time (last-write-wins, identical
-content-addressed bytes); the isolated Modal validation must exercise
-two concurrent writers and a later reader before this is trusted.
+generation. Publication creates each target with O_CREAT|O_EXCL and
+streams the staged bytes in, so a racing publisher that loses gets
+FileExistsError and keeps the winner's entry: no exists()-then-replace
+window in which an existing entry can be overwritten, on any
+filesystem that honours O_EXCL creation (POSIX local and, per Modal's
+documentation, Volume filesystems; the isolated validation exercises
+two concurrent writers and a later reader to confirm on the real
+Volume). A publisher killed mid-stream can leave a truncated entry;
+that is the declared residual, and it is why seeding validates
+nothing but Triton itself recompiles or errors on a bad entry —
+the validation also seeds a deliberately corrupted entry to observe
+that behaviour before this is trusted.
 
 The cache is an optimisation, never a dependency: any failure to
 seed, publish or commit logs and falls back to today's per-container
@@ -107,7 +112,14 @@ def configure(app, gpu, env=None, root=CACHE_ROOT, local_root=LOCAL_ROOT,
         return None
     try:
         if not os.path.isdir(root):
-            raise OSError(f"cache volume root unavailable: {root}")
+            # Bootstrap: the volume is mounted but triton-cache/ was
+            # never created (exactly the first run after deploy).
+            # Create it and seed empty. Only a missing parent means
+            # the volume itself is absent, which falls back.
+            parent = os.path.dirname(os.path.abspath(root))
+            if not os.path.isdir(parent):
+                raise OSError(f"cache volume root unavailable: {root}")
+            os.makedirs(root, exist_ok=True)
         volume_dir = cache_dir(
             app, gpu,
             _installed_version("torch") if torch_version is None else torch_version,
@@ -185,12 +197,21 @@ class CacheCommitter:
                 staged = os.path.join(staging, rel)
                 os.makedirs(os.path.dirname(staged), exist_ok=True)
                 shutil.copy2(path, staged)
+            published = 0
             for rel in missing:
                 target = os.path.join(self._session.volume_dir, rel)
-                if os.path.exists(target):
-                    continue  # another container published it; never overwrite
                 os.makedirs(os.path.dirname(target), exist_ok=True)
-                os.replace(os.path.join(staging, rel), target)
+                try:
+                    # O_EXCL: creation itself is the test, so a racing
+                    # publisher cannot be overwritten in an
+                    # exists()-then-replace window.
+                    fd = os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                except FileExistsError:
+                    continue  # another container published it first
+                with os.fdopen(fd, "wb") as out, \
+                        open(os.path.join(staging, rel), "rb") as staged_file:
+                    shutil.copyfileobj(staged_file, out)
+                published += 1
+            return published
         finally:
             shutil.rmtree(staging, ignore_errors=True)
-        return len(missing)
