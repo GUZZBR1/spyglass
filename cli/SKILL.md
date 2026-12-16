@@ -306,7 +306,11 @@ invalid annotations are dropped before export and recorded in `sanitization` (re
 image); any image in `images_potentially_incomplete` lost detections that way (some or all)
 and may be missing annotations, and images in `images_emptied_by_sanitization` lost every
 detection — never present those, or a `zero_objects_after_sanitization` dataset, as trusted
-negatives. Conventional COCO/YOLO training tools do not read `manifest.json`, so these flags
+negatives. For `yolo-seg`, read `polygon_conversion` (identical in `report.json` and
+`manifest.json`): one polygon per instance is lossy (`"lossless": false`) — disconnected parts
+are joined with narrow seams, holes are filled, sub-polygon parts are dropped, and the block
+records pixels added/removed, holes filled and components dropped. Never call a YOLO-seg
+delivery lossless; COCO RLE keeps the exact mask. Conventional COCO/YOLO training tools do not read `manifest.json`, so these flags
 inform you; they do not by themselves stop training on incomplete annotations. If `sampling.interval_honoured` is `false`, the frame
 budget could not cover the requested `--interval`: tell the user the requested and effective
 spacing (`sampling.requested_interval_seconds` vs `sampling.effective_interval_seconds`) and

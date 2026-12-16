@@ -67,15 +67,21 @@ def base_files(fmt):
     sanitization = {"dropped_total": 0, "dropped_by_reason": {}, "dropped_by_class": {},
                     "drops": [], "drops_truncated": False,
                     "images_potentially_incomplete": [], "images_emptied_by_sanitization": [], "duration_seconds": 0.0}
+    conversion = {}
+    if fmt == "yolo-seg":
+        block = export.empty_polygon_conversion()
+        block["instances"] = FRAMES * OBJECTS
+        conversion = {"polygon_conversion": block}
     export.write_json(out / "manifest.json",
                       {"classes": CLASSES, "format": fmt, "model": {}, "split": split,
                        "settings": {}, "annotation_origin": "model, not human reviewed",
-                       "sanitization": sanitization, "images": entries})
+                       "sanitization": sanitization, **conversion, "images": entries})
     export.write_json(out / "report.json",
                       {"split": split, "produced": {"video_frames": FRAMES, "images": 0},
                        "images": FRAMES, "objects": FRAMES * OBJECTS, "objects_per_class": counts,
                        "images_without_detections": [], "preview": None,
-                       "sanitization": sanitization, "images_potentially_incomplete": [], "images_emptied_by_sanitization": []})
+                       "sanitization": sanitization, **conversion,
+                       "images_potentially_incomplete": [], "images_emptied_by_sanitization": []})
     return out
 
 

@@ -274,14 +274,20 @@ def _preview(output, records, concepts, fmt='coco', count=6, labels=None):
         scale = min(thumb_w / width, thumb_h / height)
         frame = frame.resize((max(1, round(width * scale)), max(1, round(height * scale))))
         # Draw only what was exported: COCO keeps the full mask, YOLO-seg
-        # keeps the largest contour polygon (dropped detections vanish),
-        # YOLO detection exports boxes only.
+        # keeps the exact seam-merged polygon written to the label file
+        # (dropped detections vanish), YOLO detection exports boxes only.
         from . import export as _export
 
         visible = []
         for d in detections:
             if fmt == "yolo-seg":
-                points, _dropped = _export.polygon(d["mask"])
+                # The serialised polygon itself, cached by the
+                # sanitizer; recompute only for records built
+                # outside the pipeline.
+                points = d.get("_polygon_points")
+                if points is None:
+                    points, _conversion = _export.polygon(
+                        d["mask"], accounting=False)
                 if points is None:
                     continue
                 visible.append((d, points))
@@ -476,7 +482,8 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
         (output / "images").mkdir(parents=True, exist_ok=True)
         if fmt != "coco":
             (output / "labels").mkdir(exist_ok=True)
-        records, entries, empty, lossy = [], [], [], 0
+        records, entries, empty = [], [], []
+        polygon_conversion = export.empty_polygon_conversion() if fmt == "yolo-seg" else None
         from .sanitize import Sanitizer
 
         sanitizer = Sanitizer(concepts)
@@ -524,13 +531,23 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
             sanitize_started = time.monotonic()
             detections, dropped_here = sanitizer.sanitize(
                 detections, f"images/{name}.jpg", width, height, fmt,
+                # Full accounting here, once: survivors carry the
+                # judged polygon+accounting into yolo_lines, and
+                # invalid_polygon drops carry theirs into the block
+                # below, so no magnitude is computed twice or lost.
                 polygon_fn=export.polygon if fmt == "yolo-seg" else None)
             sanitize_seconds += time.monotonic() - sanitize_started
+            if polygon_conversion is not None:
+                for conversion in sanitizer.polygon_drops:
+                    export.accumulate_polygon_conversion(
+                        polygon_conversion, conversion, written=False)
+                sanitizer.polygon_drops.clear()
             image.save(output / "images" / f"{name}.jpg", quality=95)
             if fmt != "coco":
                 # From here on only what has a label line: manifest, report and preview must agree with it.
-                lines, detections, dropped = export.yolo_lines(detections, width, height, fmt == "yolo-seg")
-                lossy += dropped
+                lines, detections, conversion = export.yolo_lines(detections, width, height, fmt == "yolo-seg")
+                if conversion is not None:
+                    export.merge_polygon_conversion(polygon_conversion, conversion)
                 (output / "labels" / f"{name}.txt").write_text("".join(line + "\n" for line in lines))
             records.append((f"images/{name}.jpg", width, height, detections))
             entry = {"image": f"images/{name}.jpg", "source": source, "source_index": source_index,
@@ -591,6 +608,7 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
     export.write_json(output / "manifest.json", {
         "classes": concepts, "format": fmt, "model": info, **strategy_field, **detection,
         "sanitization": sanitization,
+        **({"polygon_conversion": polygon_conversion} if polygon_conversion is not None else {}),
         "split": split_state,
         "settings": {"max_frames": max_frames, "interval": interval, "dedup_threshold": dedup},
         **sampling_field,
@@ -622,6 +640,7 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
         "images": len(records), "objects": sum(counts.values()), "objects_per_class": counts,
         "images_without_detections": empty,
         "sanitization": sanitization,
+        **({"polygon_conversion": polygon_conversion} if polygon_conversion is not None else {}),
         "images_potentially_incomplete": sanitization["images_potentially_incomplete"],
         "images_emptied_by_sanitization": sanitization["images_emptied_by_sanitization"],
         "classes_without_annotations": [c for c, n in counts.items() if n == 0],
@@ -637,7 +656,14 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
         ] + ([f"Requested interval {sampling['requested_interval_seconds']}s was not honoured: "
               f"effective spacing {sampling['effective_interval_seconds']}s ({sampling['reason']})."]
              if sampling and sampling["interval_honoured"] is False else [])
-        + ([f"{lossy} instances lost parts or were skipped in polygon export."] if lossy else [])
+        + ([f"YOLO-seg polygon conversion is lossy: "
+            f"{polygon_conversion['merged_instances']} instances joined from disconnected parts, "
+            f"{polygon_conversion['added_pixels']} pixels added, "
+            f"{polygon_conversion['removed_pixels']} pixels removed, "
+            f"{polygon_conversion['hole_pixels_filled']} hole pixels filled, "
+            f"{polygon_conversion['unrepresentable_components']} unrepresentable components dropped; "
+            "see polygon_conversion in this report. COCO RLE keeps the exact mask."]
+           if polygon_conversion is not None and polygon_conversion["lossy_instances"] else [])
         + ([f"{sanitization['dropped_total']} structurally invalid annotations were dropped "
             "before export; see sanitization in this report."] if sanitization["dropped_total"] else [])
         + ([f"{len(sanitization['images_potentially_incomplete'])} images lost detections to "

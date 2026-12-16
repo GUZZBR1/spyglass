@@ -24,14 +24,7 @@ Use `yolo-seg` when you train a segmentation model. Use `yolo` for a detection m
 
 ## Polygon limits in `yolo-seg`
 
-A YOLO-seg label is one polygon per object. spyglass keeps only the largest outline of each mask. A mask with holes or several separate parts loses the smaller parts. The number of affected instances is written to `report.json`:
-
-```text
-"limitations": [
-  ...
-  "12 instances lost parts or were skipped in polygon export."
-]
-```
+A YOLO-seg label is one polygon per object, so converting a mask to a polygon is lossy. Disconnected parts of one instance (for example an object split by something in front of it) are joined into the single polygon with narrow seams, whatever their size; the seams add pixels that are not part of the object. Holes in a mask cannot be represented and are filled. Parts too small to be a polygon at all (a single pixel, a 1px line) are dropped. The exact magnitude is recorded in the `polygon_conversion` block, identical in `report.json` and `manifest.json`: instances joined from parts, pixels added, pixels removed, hole pixels filled and unrepresentable components dropped. It declares `"lossless": false` — COCO RLE is the format that keeps the exact mask.
 
 ## Check the masks
 

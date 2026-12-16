@@ -1,0 +1,84 @@
+{
+  "yolo_seg_polygon_conversion": {
+    "code": "feat/yolo-seg-seam-merge stacked on feat/dataset-self-validation (PR #116); engine/spyglass_engine/export.py seam merge, raw contours, no simplification, no new dependency",
+    "environment": {
+      "cpu": "Julia VM, shared vCPU, Python 3.12, opencv headless",
+      "provider": "local VM (no Modal/GPU spend)"
+    },
+    "measured": "2026-12-16",
+    "workload": "2,000 synthetic 1280x720 frames, 5 objects/frame, 20 deterministic templates mixing dense fragmented (5 large parts), holed, small and simple masks; complete conversion per frame = sanitizer polygon judgement + label serialisation + magnitude accounting, median of 3 rounds, same ruler every variant",
+    "metrics": {
+      "current_largest_contour": {
+        "complete_conversion_median_seconds": 86.85,
+        "runs_seconds": [
+          87.175,
+          86.728,
+          86.85
+        ],
+        "ms_per_frame": 43.425,
+        "label_bytes": 68601800,
+        "added_pixels": 118187300,
+        "removed_pixels": 252790800
+      },
+      "seam_raw_shipped": {
+        "complete_conversion_median_seconds": 73.574,
+        "runs_seconds": [
+          68.473,
+          73.574,
+          74.615
+        ],
+        "ms_per_frame": 36.787,
+        "label_bytes": 110390600,
+        "added_pixels": 119266200,
+        "removed_pixels": 0
+      },
+      "seam_approx0.5_benchmark_only": {
+        "complete_conversion_median_seconds": 92.684,
+        "runs_seconds": [
+          93.525,
+          92.684,
+          92.533
+        ],
+        "ms_per_frame": 46.342,
+        "label_bytes": 51267800,
+        "added_pixels": 119746300,
+        "removed_pixels": 284500
+      },
+      "nearest_pair_median_ms_per_case": {
+        "cases_vertices": [
+          [
+            500,
+            400
+          ],
+          [
+            2000,
+            1500
+          ],
+          [
+            6000,
+            4000
+          ]
+        ],
+        "brute_chunked": [
+          7.34,
+          111.48,
+          761.56
+        ],
+        "bfmatcher_shipped": [
+          0.6,
+          6.34,
+          78.54
+        ],
+        "flann_approx": [
+          23.42,
+          10.36,
+          33.16
+        ],
+        "flann_distance_mismatches_vs_exact": 2,
+        "bfmatcher_distance_mismatches_vs_exact": 0
+      }
+    },
+    "notes": "Seam conversion is faster than the previous largest-contour exporter on this dense workload (boundingRect crop + exact BFMatcher nearest pair vs full-frame findContours), at +61% label bytes here (+21% on the real-mask corpus in the 2026-12-15 study). approxPolyDP epsilon=0.5 is preserved as a benchmark variant only, not enabled: it shrinks labels but is slower in complete conversion and removes pixels. FLANN rejected: approximate, mismatched the exact nearest-pair distance in 2 of 3 cases. Added pixels are dominated by the synthetic holed template filled in every variant. Reproduce: python benchmarks/yolo_seg_polygon_bench.py 2000",
+    "source": "results/2026-12-16-yolo-seg-polygon-conversion.json"
+  }
+}

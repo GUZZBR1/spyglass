@@ -7,7 +7,7 @@ import { Typed, TYPE_MS } from "@/components/typed";
 const FORMATS = [
   { id: "coco", name: "COCO", note: "One annotations file with boxes and masks. The default.", tree: ["images/", "annotations.json"] },
   { id: "yolo", name: "YOLO", note: "Detection labels, one text file per image.", tree: ["images/", "labels/", "data.yaml"] },
-  { id: "yolo-seg", name: "YOLO-seg", note: "Segmentation labels. Keeps the largest outline of each instance.", tree: ["images/", "labels/", "data.yaml"] },
+  { id: "yolo-seg", name: "YOLO-seg", note: "Segmentation labels. One polygon per instance; disconnected parts are joined, holes filled (lossy, measured in the report).", tree: ["images/", "labels/", "data.yaml"] },
 ];
 const ALWAYS = ["manifest.json", "report.json"];
 
