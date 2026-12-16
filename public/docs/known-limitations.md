@@ -24,9 +24,9 @@ spyglass does not label every frame of a video. It samples frames evenly, or at 
 
 Every delivery is one unsplit set: YOLO and YOLO-seg `data.yaml` uses the same images for `train` and `val`, and `split.evaluation_ready` is `false` in `manifest.json` and `report.json` (COCO included). Frames from one video look alike, so a random split leaks information between the two sets. Group by `source_index` within each delivery before you evaluate; `split.sources` counts delivered images per source, and a single source cannot form an internal validation set by source. Separate files may come from the same recording or session: group them together when known. Multiple source files do not by themselves establish independence.
 
-## Polygons lose parts in `yolo-seg`
+## Polygons are lossy in `yolo-seg`
 
-Each object keeps only its largest outline. Smaller parts and holes are lost. The number of affected objects is in `report.json`.
+One polygon per object cannot represent every mask exactly. Disconnected parts are joined with narrow seams that add pixels; holes are filled; parts too small to be a polygon are dropped. The magnitude — pixels added and removed, holes filled, components dropped — is in the `polygon_conversion` block of `report.json` and `manifest.json`. COCO RLE keeps the exact mask.
 
 ## Inputs
 

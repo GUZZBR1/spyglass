@@ -893,8 +893,8 @@ def test_preview_yolo_seg_shows_only_exported_polygons(tmp_path):
 
     def two_regions(image, concepts):
         mask = np.zeros((80, 100), bool)
-        mask[10:30, 10:40] = True   # largest contour: exported
-        mask[50:58, 70:78] = True   # second region: dropped by YOLO-seg
+        mask[10:30, 10:40] = True   # main region
+        mask[50:58, 70:78] = True   # disconnected region: seam-joined
         tiny = np.zeros((80, 100), bool)
         tiny[60, 10] = True         # no valid contour: not exported at all
         return [{"class_id": 0, "score": 0.9, "box": [10.0, 10.0, 78.0, 58.0], "mask": mask},
@@ -902,20 +902,28 @@ def test_preview_yolo_seg_shows_only_exported_polygons(tmp_path):
 
     report = annotate([folder], ["screw"], tmp_path / "out", two_regions, "yolo-seg")
     labels = (tmp_path / "out" / "labels" / "000000.txt").read_text().strip().splitlines()
-    assert len(labels) == 1, "only the largest contour was exported"
+    assert len(labels) == 1, "one instance, one label line"
+    coords = [float(v) for v in labels[0].split()[1:]]
+    xs, ys = coords[0::2], coords[1::2]
+    assert max(xs) > 0.7 and max(ys) > 0.65, "polygon spans both regions"
     manifest = json.loads((tmp_path / "out" / "manifest.json").read_text())
     assert [o["score"] for o in manifest["images"][0]["objects"]] == [0.9]
     assert report["objects"] == 1 and report["objects_per_class"] == {"screw": 1}
     assert report["images_without_detections"] == []
     with Image.open(tmp_path / "out" / "preview.jpg") as sheet:
         pixels = np.asarray(sheet.convert("RGB")).astype(int)
-    # Frame scaled 3.75x: dropped region centre ~(277, 202) stays white;
-    # exported region centre ~(93, 75) is tinted.
-    assert (pixels[202, 277] > 240).all(), "dropped region must not be coloured"
-    assert not (pixels[75, 93] > 240).all(), "exported region is coloured"
-    # Box derives from the exported polygon (ends x=39,y=29 -> 146,108
-    # scaled), not the model box (78,58): below/right of it stays white.
-    assert (pixels[150, 200] > 240).all(), "no box extending over the dropped region"
+    # Frame scaled 3.75x: both region centres are tinted -- the preview
+    # draws the same seam-joined polygon the label file carries.
+    assert not (pixels[202, 277] > 240).all(), "joined region is coloured"
+    assert not (pixels[75, 93] > 240).all(), "main region is coloured"
+    # The conversion accounting is identical in report and manifest.
+    conversion = report["polygon_conversion"]
+    assert conversion == manifest["polygon_conversion"]
+    assert conversion["lossless"] is False
+    assert conversion["merged_instances"] == 1
+    assert conversion["parts_joined"] == 1
+    assert conversion["added_pixels"] > 0  # the seam itself
+    assert conversion["removed_pixels"] == 0
 
 
 def test_yolo_seg_image_with_no_usable_polygon_is_empty_everywhere(images, tmp_path):

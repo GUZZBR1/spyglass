@@ -40,7 +40,7 @@ One text file per image. One line per object, with the outline of its mask:
 <class_id> <x1> <y1> <x2> <y2> <x3> <y3> ...
 ```
 
-The points are normalized to 0 to 1. Each object keeps only its largest outline. See [Image segmentation](/docs/image-segmentation).
+The points are normalized to 0 to 1. Disconnected parts of one object are joined into its single polygon with narrow seams; holes are filled. The conversion is lossy and its magnitude is recorded in `polygon_conversion` in `report.json` and `manifest.json`. See [Image segmentation](/docs/image-segmentation).
 
 ## `data.yaml`
 

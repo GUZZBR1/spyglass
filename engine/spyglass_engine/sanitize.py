@@ -68,7 +68,7 @@ def _drop_reason(detection, classes, width, height, fmt, polygon_fn):
         # A box-crop shortcut diverges when the mask extends past the box
         # (a valid fragment outside, an invalid one inside, or the
         # reverse), so correctness wins over the saved pixels.
-        points, _dropped_parts = polygon_fn(detection["mask"])
+        points, _conversion = polygon_fn(detection["mask"])
         if points is None or len(points) < 6:
             return "invalid_polygon"
         pairs = list(zip(points[0::2], points[1::2], strict=True))

@@ -623,6 +623,37 @@ def validate_dataset(output):
             issues.error("report_mismatch", "sanitization dropped_by_reason does not sum to dropped_total")
     if manifest.get("split") != report.get("split"):
         issues.error("report_mismatch", "manifest and report split states differ")
+    # Polygon-conversion correspondence (yolo-seg only): manifest and
+    # report must carry the identical magnitude block, it must declare
+    # itself lossy, and its instance count must match the delivery.
+    conversion = report.get("polygon_conversion")
+    if manifest.get("polygon_conversion") != conversion:
+        issues.error("report_mismatch",
+                     "manifest and report polygon_conversion blocks differ")
+    if fmt == "yolo-seg":
+        if not isinstance(conversion, dict):
+            issues.error("report_mismatch",
+                         "yolo-seg delivery without a polygon_conversion block")
+        else:
+            if conversion.get("lossless") is not False:
+                issues.error("report_mismatch",
+                             "polygon_conversion must declare lossless: false")
+            if conversion.get("instances") != manifest_total:
+                issues.error("report_mismatch",
+                             f"polygon_conversion instances {conversion.get('instances')!r} "
+                             f"!= delivered objects {manifest_total}")
+            for key in ("skipped_instances", "merged_instances", "parts_joined",
+                        "hole_instances", "holes", "hole_pixels_filled",
+                        "unrepresentable_components", "unrepresentable_pixels",
+                        "added_pixels", "removed_pixels", "lossy_instances"):
+                value = conversion.get(key)
+                if not (_is_int(value) and value >= 0):
+                    issues.error("report_mismatch",
+                                 f"polygon_conversion {key} {value!r} is not a "
+                                 "non-negative integer")
+    elif conversion is not None:
+        issues.error("report_mismatch",
+                     f"polygon_conversion block on a {fmt} delivery")
 
     split = manifest.get("split") if isinstance(manifest.get("split"), dict) else {}
     evaluation_ready = split.get("evaluation_ready")

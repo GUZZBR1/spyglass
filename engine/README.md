@@ -42,7 +42,7 @@ before selling.
 ## Known limits
 
 - Instances are annotated per frame; no tracking.
-- YOLO segmentation keeps the largest outline of each instance; holes and detached parts are lost (counted in report.json).
+- YOLO segmentation joins disconnected parts of each instance into one polygon with narrow seams (lossy: seam pixels added, holes filled, sub-polygon parts dropped; magnitude in the `polygon_conversion` block of report.json and manifest.json). COCO RLE is lossless.
 - `--dedup` is a plain grey-level difference. It can drop a frame where only something small changed.
 - On CPU the official code's hard-coded CUDA placements are redirected (see `model.py`); use it for checks, not production.
 

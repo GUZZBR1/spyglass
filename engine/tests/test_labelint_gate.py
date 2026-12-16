@@ -295,3 +295,41 @@ def test_fixture_rejects_rectangular_segmentation(labelint, tmp_path):
     assert result["blocking"] == []
     with pytest.raises(ValueError, match="expected L-shaped fixture polygon"):
         gate.verify_fixture(dataset, "yolo-seg", result)
+
+
+def test_seam_joined_polygon_passes_the_gate(labelint, tmp_path):
+    """A disconnected instance exported as one seam-joined polygon is
+    not flagged by the external validator (pinned version only; this
+    proves compatibility with labelint 0.15.0, not with every tool)."""
+    import numpy as np
+    from PIL import Image
+
+    from spyglass_engine.pipeline import annotate
+
+    folder = tmp_path / "in"
+    folder.mkdir()
+    for index, base in enumerate([(200, 30, 30), (30, 200, 30)]):
+        Image.new("RGB", (200, 120), base).save(folder / f"{index}.png")
+
+    def predict(image, concepts):
+        mask = np.zeros((120, 200), bool)
+        mask[20:70, 20:60] = True
+        mask[30:80, 100:140] = True  # disconnected part, seam-joined
+        holed = np.zeros((120, 200), bool)
+        holed[15:105, 150:195] = True
+        holed[45:75, 165:180] = False
+        return [
+            {"class_id": 0, "score": 0.9, "box": [20.0, 20.0, 140.0, 80.0],
+             "mask": mask},
+            {"class_id": 1, "score": 0.85, "box": [150.0, 15.0, 195.0, 105.0],
+             "mask": holed},
+        ]
+
+    out = tmp_path / "out"
+    report = annotate([folder], ["obj", "ring"], out, predict, "yolo-seg")
+    assert report["polygon_conversion"]["merged_instances"] == 2
+    assert report["polygon_conversion"]["hole_instances"] == 2
+    result = gate.gate_dataset(out, "yolo-seg")
+    print("\n".join(gate.describe(result)))
+    assert result["blocking"] == []
+    assert [i["rule"] for i in result["excused"]] == ["split-leakage"]
