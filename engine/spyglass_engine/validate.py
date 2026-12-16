@@ -635,6 +635,14 @@ def validate_dataset(output):
             issues.error("report_mismatch",
                          "yolo-seg delivery without a polygon_conversion block")
         else:
+            if conversion.get("schema_version") != 1:
+                issues.error("unsupported_schema_version",
+                             f"polygon_conversion schema_version "
+                             f"{conversion.get('schema_version')!r} != 1")
+            if conversion.get("format") != "yolo-seg":
+                issues.error("report_mismatch",
+                             f"polygon_conversion format "
+                             f"{conversion.get('format')!r} != 'yolo-seg'")
             if conversion.get("lossless") is not False:
                 issues.error("report_mismatch",
                              "polygon_conversion must declare lossless: false")

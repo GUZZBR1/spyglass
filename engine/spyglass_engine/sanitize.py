@@ -41,44 +41,51 @@ def _mask_nonempty(mask, width, height):
 
 
 def _drop_reason(detection, classes, width, height, fmt, polygon_fn):
-    """Why this detection cannot be exported as-is, or None when it can."""
+    """(reason, points, conversion): why this detection cannot be
+    exported as-is (None when it can), plus the judged polygon and
+    its conversion accounting when polygon_fn computed them. The
+    accounting travels with the verdict so a mask dropped as
+    invalid_polygon still lands in the conversion magnitudes, and a
+    survivor's exact polygon is reused by the exporter instead of
+    being recomputed."""
     if not isinstance(detection, dict):
-        return "invalid_detection"
+        return "invalid_detection", None, None
     class_id = detection.get("class_id")
     if not _is_int(class_id) or not 0 <= class_id < len(classes):
-        return "invalid_class_id"
+        return "invalid_class_id", None, None
     score = detection.get("score")
     if not _is_number(score) or not 0 <= score <= 1:
-        return "invalid_score"
+        return "invalid_score", None, None
     box = detection.get("box")
     if not (isinstance(box, list) and len(box) == 4 and all(_is_number(v) for v in box)):
-        return "invalid_box"
+        return "invalid_box", None, None
     x0, y0, x1, y1 = box
     if x1 <= x0 or y1 <= y0:
-        return "degenerate_box"
+        return "degenerate_box", None, None
     if x1 <= 0 or y1 <= 0 or x0 >= width or y0 >= height:
-        return "box_outside_image"
+        return "box_outside_image", None, None
     nonempty = _mask_nonempty(detection.get("mask"), width, height)
     if nonempty is None:
-        return "invalid_mask"
+        return "invalid_mask", None, None
     if not nonempty:
-        return "empty_mask"
+        return "empty_mask", None, None
     if fmt == "yolo-seg" and polygon_fn is not None:
         # The exact polygon the exporter will write, from the full mask.
         # A box-crop shortcut diverges when the mask extends past the box
         # (a valid fragment outside, an invalid one inside, or the
         # reverse), so correctness wins over the saved pixels.
-        points, _conversion = polygon_fn(detection["mask"])
+        points, conversion = polygon_fn(detection["mask"])
         if points is None or len(points) < 6:
-            return "invalid_polygon"
+            return "invalid_polygon", points, conversion
         pairs = list(zip(points[0::2], points[1::2], strict=True))
         if len(set(pairs)) < 3:
-            return "invalid_polygon"
+            return "invalid_polygon", points, conversion
         area2 = abs(sum(a * d - c * b for (a, b), (c, d)
                         in zip(pairs, pairs[1:] + pairs[:1], strict=True)))
         if area2 == 0:
-            return "invalid_polygon"
-    return None
+            return "invalid_polygon", points, conversion
+        return None, points, conversion
+    return None, None, None
 
 
 class Sanitizer:
@@ -92,16 +99,26 @@ class Sanitizer:
         self._records = Counter()  # (image, class_id, reason) -> count
         self.emptied_images = []
         self.incomplete_images = []
+        # Conversion accounting of masks dropped as invalid_polygon,
+        # in drop order; the caller folds these into the
+        # polygon_conversion block so their magnitude is not lost.
+        self.polygon_drops = []
 
     def sanitize(self, detections, image_name, width, height, fmt, polygon_fn=None):
         """Surviving detections, untouched; invalid ones recorded as drops."""
         kept = []
         dropped_here = 0
         for detection in detections or []:
-            reason = _drop_reason(detection, self.classes, width, height, fmt, polygon_fn)
+            reason, points, conversion = _drop_reason(
+                detection, self.classes, width, height, fmt, polygon_fn)
             if reason is None:
+                if points is not None:
+                    detection["_polygon_points"] = points
+                    detection["_polygon_conversion"] = conversion
                 kept.append(detection)
                 continue
+            if reason == "invalid_polygon" and conversion is not None:
+                self.polygon_drops.append(conversion)
             dropped_here += 1
             self.dropped_total += 1
             self.by_reason[reason] += 1

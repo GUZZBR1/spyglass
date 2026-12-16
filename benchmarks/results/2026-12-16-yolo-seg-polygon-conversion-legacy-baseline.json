@@ -1,0 +1,102 @@
+{
+  "yolo_seg_polygon_conversion": {
+    "code": "feat/yolo-seg-seam-merge stacked on feat/dataset-self-validation (PR #116, main merged in); review fixes: explicit-counter aggregation, sanitizer-drop magnitude accounting, exact int64 x-sweep nearest pair (BFMatcher float32 rejected)",
+    "environment": {
+      "cpu": "Julia VM, shared vCPU, Python 3.12, opencv headless",
+      "provider": "local VM (no Modal/GPU spend)"
+    },
+    "measured": "2026-12-16",
+    "workload": "2,000 synthetic 1280x720 frames, 5 objects/frame, 20 deterministic templates mixing dense fragmented (5 large parts), holed, small and simple masks; median of 3 rounds. legacy_naked = pre-seam production path verbatim (largest contour, serialise, lossy count, no sanitizer, no magnitude accounting). Instrumented arms pay sanitizer judgement + serialisation + rasterised added/removed accounting; seam reuses the sanitizer-judged polygon/accounting as production now does.",
+    "metrics": {
+      "legacy_naked_production": {
+        "complete_conversion_median_seconds": 34.88,
+        "runs_seconds": [
+          34.328,
+          34.923,
+          34.88
+        ],
+        "ms_per_frame": 17.44,
+        "label_bytes": 68601800,
+        "added_pixels": null,
+        "removed_pixels": null
+      },
+      "current_largest_contour_instrumented": {
+        "complete_conversion_median_seconds": 83.647,
+        "runs_seconds": [
+          83.647,
+          82.251,
+          84.241
+        ],
+        "ms_per_frame": 41.824,
+        "label_bytes": 68601800,
+        "added_pixels": 118187300,
+        "removed_pixels": 252790800
+      },
+      "seam_raw_shipped": {
+        "complete_conversion_median_seconds": 61.091,
+        "runs_seconds": [
+          62.179,
+          60.487,
+          61.091
+        ],
+        "ms_per_frame": 30.545,
+        "label_bytes": 110390600,
+        "added_pixels": 119270300,
+        "removed_pixels": 0
+      },
+      "seam_approx0.5_benchmark_only": {
+        "complete_conversion_median_seconds": 104.047,
+        "runs_seconds": [
+          104.047,
+          103.663,
+          108.475
+        ],
+        "ms_per_frame": 52.023,
+        "label_bytes": 51267800,
+        "added_pixels": 119741100,
+        "removed_pixels": 284500
+      },
+      "nearest_pair_median_ms_per_case": {
+        "cases_vertices": [
+          [
+            500,
+            400
+          ],
+          [
+            2000,
+            1500
+          ],
+          [
+            6000,
+            4000
+          ]
+        ],
+        "brute_chunked": [
+          7.82,
+          166.71,
+          1284.51
+        ],
+        "sweep_exact_shipped": [
+          7.78,
+          4.69,
+          7.37
+        ],
+        "bfmatcher_float32": [
+          11.54,
+          5.39,
+          91.72
+        ],
+        "flann_approx": [
+          4.99,
+          11.05,
+          29.15
+        ],
+        "sweep_distance_mismatches_vs_exact": 0,
+        "bfmatcher_distance_mismatches_vs_exact": 0,
+        "flann_distance_mismatches_vs_exact": 2
+      }
+    },
+    "notes": "Honest reading: seam conversion (61.1s) is 75% slower than the naked legacy exporter (34.9s) on this dense synthetic workload -- the earlier 'faster than current' claim compared against an instrumented arm paying accounting production never paid. The 26.2s/2,000 frames (13.1 ms/frame) buys seam-joining every representable part plus exact magnitude accounting and sanitizer judgement; against the instrumented largest-contour arm (83.6s) seam is 27% faster and removes 0 pixels vs 252.8M. Label bytes +61% vs legacy here (+21% real-mask corpus, 2026-12-15 study). approxPolyDP epsilon=0.5 remains benchmark-only. Nearest pair: shipped exact x-sweep 7.4ms on the largest case vs BFMatcher float32 91.7ms and brute 1284.5ms; BFMatcher rejected on exactness (float32 rounds squared distances 100000000/100000001 together), FLANN approximate (2/3 mismatches). Added pixels dominated by synthetic holed template filled in every instrumented variant. Supersedes the performance reading of results/2026-12-16-yolo-seg-polygon-conversion.json (kept immutable). Reproduce: python benchmarks/yolo_seg_polygon_bench.py 2000",
+    "source": "results/2026-12-16-yolo-seg-polygon-conversion-legacy-baseline.json"
+  }
+}

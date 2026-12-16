@@ -923,7 +923,12 @@ def test_preview_yolo_seg_shows_only_exported_polygons(tmp_path):
     assert conversion["merged_instances"] == 1
     assert conversion["parts_joined"] == 1
     assert conversion["added_pixels"] > 0  # the seam itself
-    assert conversion["removed_pixels"] == 0
+    # The 1px mask the sanitizer dropped as invalid_polygon is still
+    # accounted: skipped, one unrepresentable component, its single
+    # pixel removed.
+    assert conversion["skipped_instances"] == 1
+    assert conversion["unrepresentable_components"] == 1
+    assert conversion["removed_pixels"] == 1
 
 
 def test_yolo_seg_image_with_no_usable_polygon_is_empty_everywhere(images, tmp_path):

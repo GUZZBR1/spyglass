@@ -12,25 +12,58 @@ FORMATS = ("coco", "yolo", "yolo-seg")
 def _nearest_pair(accumulated, segment):
     """Indices (i, j) of the closest vertex pair between two polygons.
 
-    Exact search, no approximation: cv2.BFMatcher is a brute-force
-    matcher (already a dependency through OpenCV), measured 10-20x
-    faster than a chunked NumPy brute force on contour-sized inputs
-    and returning the int64-optimal pair in randomized equivalence
-    tests. Coordinates are pixel integers, exact in float32; the
-    squared-distance ordering was verified against an int64 brute
-    force for coordinates up to 16384. Small inputs take the NumPy
-    path, where matcher setup would dominate.
+    Exact int64 search, no floating point anywhere: a subsampled
+    brute force gives a real pair, hence an upper bound S0 on the
+    optimal squared distance. The optimal pair therefore satisfies
+    |dx| <= sqrt(S0), so sorting one polygon by x and scanning, for
+    each vertex of the other, only the x-window of radius
+    floor(sqrt(S0)) cannot miss it; every candidate in the window is
+    scored in int64. (cv2.BFMatcher was measured and rejected for
+    this: its float32 distances round distinct squared distances
+    together -- 100000000 and 100000001 both report 10000.0 -- so it
+    cannot guarantee the optimal pair.) When the windows would cover
+    most pairs anyway, a chunked int64 brute force is cheaper; it is
+    exact for the same reason. Small inputs brute-force directly.
     """
     if len(accumulated) * len(segment) <= 4096:
         distances = ((accumulated[:, None, :] - segment[None, :, :]) ** 2).sum(-1)
         i, j = np.unravel_index(np.argmin(distances), distances.shape)
         return int(i), int(j)
-    matcher = cv2.BFMatcher(cv2.NORM_L2)
-    matches = matcher.knnMatch(segment.astype(np.float32),
-                               accumulated.astype(np.float32), k=1)
-    best = min((match[0] for match in matches if match),
-               key=lambda match: match.distance)
-    return int(best.trainIdx), int(best.queryIdx)
+    step_a = max(1, len(accumulated) // 256)
+    step_b = max(1, len(segment) // 256)
+    seed = ((accumulated[::step_a, None, :] - segment[None, ::step_b, :]) ** 2).sum(-1)
+    si, sj = np.unravel_index(np.argmin(seed), seed.shape)
+    best_i, best_j = int(si) * step_a, int(sj) * step_b
+    best = int(seed[si, sj])
+    radius = int(best ** 0.5)
+    while (radius + 1) * (radius + 1) <= best:
+        radius += 1
+    while radius * radius > best:
+        radius -= 1
+    order = np.argsort(accumulated[:, 0])
+    sorted_x = accumulated[order, 0]
+    lo = np.searchsorted(sorted_x, segment[:, 0] - radius)
+    hi = np.searchsorted(sorted_x, segment[:, 0] + radius, side="right")
+    if int((hi - lo).sum()) > 8_000_000:
+        chunk = max(1, 2_000_000 // len(segment))
+        for start in range(0, len(accumulated), chunk):
+            distances = ((accumulated[start:start + chunk, None, :]
+                          - segment[None, :, :]) ** 2).sum(-1)
+            i, j = np.unravel_index(np.argmin(distances), distances.shape)
+            if int(distances[i, j]) < best:
+                best = int(distances[i, j])
+                best_i, best_j = start + int(i), int(j)
+        return best_i, best_j
+    for j in range(len(segment)):
+        if hi[j] <= lo[j]:
+            continue
+        candidates = accumulated[order[lo[j]:hi[j]]]
+        distances = ((candidates - segment[j]) ** 2).sum(-1)
+        k = int(np.argmin(distances))
+        if int(distances[k]) < best:
+            best = int(distances[k])
+            best_i, best_j = int(order[lo[j] + k]), j
+    return best_i, best_j
 
 
 def _merge_segments(segments):
@@ -103,6 +136,7 @@ def polygon(mask, accounting=True):
     """
     mask = mask.astype(np.uint8)
     conversion = {"parts": 0, "merged": False, "holes": 0, "hole_pixels": 0,
+                  "mask_pixels": 0,
                   "unrepresentable_components": 0,
                   "unrepresentable_pixels": 0,
                   "added_pixels": 0, "removed_pixels": 0, "lossy": False}
@@ -112,6 +146,8 @@ def polygon(mask, accounting=True):
     if not width:
         return None, conversion
     crop = mask[y0:y0 + height, x0:x0 + width]
+    if accounting:
+        conversion["mask_pixels"] = int(crop.sum())
     # RETR_TREE hierarchy: parentless contours are the parts. An
     # island inside a hole is NOT a segment -- the filled outer
     # polygon already covers it, and seam-joining it would punch its
@@ -141,7 +177,8 @@ def polygon(mask, accounting=True):
         # actually exists (the hierarchy already proved existence).
         conversion["holes"], conversion["hole_pixels"] = _holes(crop)
     if not segments:
-        conversion["removed_pixels"] = int(crop.sum())
+        conversion["mask_pixels"] = int(crop.sum())
+        conversion["removed_pixels"] = conversion["mask_pixels"]
         conversion["lossy"] = True
         return None, conversion
     segments.sort(key=lambda s: cv2.contourArea(s.reshape(-1, 1, 2)),
@@ -178,7 +215,23 @@ def empty_polygon_conversion():
             "added_pixels": 0, "removed_pixels": 0, "lossy_instances": 0}
 
 
-def _accumulate_conversion(block, conversion, written):
+POLYGON_CONVERSION_COUNTERS = (
+    "instances", "skipped_instances", "merged_instances", "parts_joined",
+    "hole_instances", "holes", "hole_pixels_filled",
+    "unrepresentable_components", "unrepresentable_pixels",
+    "added_pixels", "removed_pixels", "lossy_instances")
+
+
+def accumulate_polygon_conversion(block, conversion, written):
+    """Fold one instance's conversion accounting into the block.
+
+    A skipped instance exports nothing, so every mask pixel is
+    removed and none added, whatever the unexported polygon would
+    have rasterised to."""
+    if not written and conversion.get("mask_pixels"):
+        conversion = {**conversion, "added_pixels": 0,
+                      "removed_pixels": conversion["mask_pixels"],
+                      "lossy": True}
     if written:
         block["instances"] += 1
     else:
@@ -200,9 +253,12 @@ def _accumulate_conversion(block, conversion, written):
 
 
 def merge_polygon_conversion(block, other):
-    for key, value in other.items():
-        if isinstance(value, int) and not isinstance(value, bool):
-            block[key] += value
+    """Aggregate one frame's block into the job block.
+
+    Only the explicit counters sum: schema_version, format and
+    lossless describe the block, they are not magnitudes."""
+    for key in POLYGON_CONVERSION_COUNTERS:
+        block[key] += other[key]
     return block
 
 
@@ -226,8 +282,14 @@ def yolo_lines(detections, width, height, segmentation):
     clamp = lambda v: min(1.0, max(0.0, v))
     for d in detections:
         if segmentation:
-            points, stats = polygon(d["mask"])
-            _accumulate_conversion(conversion, stats, points is not None)
+            # The sanitizer already judged (and accounted) the exact
+            # polygon for survivors; reuse it instead of recomputing
+            # a second, potentially divergent conversion.
+            points = d.get("_polygon_points")
+            stats = d.get("_polygon_conversion")
+            if points is None or stats is None:
+                points, stats = polygon(d["mask"])
+            accumulate_polygon_conversion(conversion, stats, points is not None)
             if points is None:
                 continue
             values = [clamp(v / (width if i % 2 == 0 else height)) for i, v in enumerate(points)]

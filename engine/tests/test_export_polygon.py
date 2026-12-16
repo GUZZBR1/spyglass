@@ -259,3 +259,96 @@ def test_validator_crosses_conversion_block(tmp_path):
         tamper(out / name,
                lambda d: d["polygon_conversion"].update(instances=99))
     assert validate_dataset(out)["status"] == "failed"
+
+
+def test_merge_polygon_conversion_never_sums_schema_version():
+    block = export.empty_polygon_conversion()
+    frame = export.empty_polygon_conversion()
+    frame.update(instances=2, added_pixels=10, removed_pixels=3)
+    for _ in range(2000):
+        export.merge_polygon_conversion(block, frame)
+    assert block["schema_version"] == 1
+    assert block["format"] == "yolo-seg" and block["lossless"] is False
+    assert block["instances"] == 4000
+    assert block["added_pixels"] == 20000 and block["removed_pixels"] == 6000
+
+
+def test_validator_rejects_tampered_schema_version(tmp_path):
+    out, report = _build_yolo_seg(tmp_path)
+    assert report["polygon_conversion"]["schema_version"] == 1
+    for name in ("manifest.json", "report.json"):
+        path = out / name
+        data = json.loads(path.read_text())
+        data["polygon_conversion"]["schema_version"] = 2001
+        path.write_text(json.dumps(data))
+    result = validate_dataset(out)
+    assert result["status"] == "failed"
+    assert any(e["code"] == "unsupported_schema_version"
+               for e in result["errors"])
+
+
+def test_unrepresentable_masks_are_accounted_through_full_pipeline(tmp_path):
+    # One image whose only mask is a single pixel, one whose only
+    # mask is a 1px-wide line: the sanitizer drops both as
+    # invalid_polygon before yolo_lines, and their magnitude must
+    # still land in polygon_conversion, exactly once.
+    folder = tmp_path / "in"
+    folder.mkdir()
+    Image.new("RGB", (200, 120), "white").save(folder / "a.png")
+    Image.new("RGB", (200, 120), "white").save(folder / "b.png")
+    pixel = canvas(); pixel[5, 5] = 1
+    line = canvas(); line[10, 20:50] = 1
+    masks = iter([pixel, line])
+
+    def predict(image, concepts):
+        mask = next(masks)
+        ys, xs = np.nonzero(mask)
+        return [{"class_id": 0, "score": 0.9,
+                 "box": [float(xs.min()), float(ys.min()),
+                         float(xs.max() + 1), float(ys.max() + 1)],
+                 "mask": mask}]
+
+    out = tmp_path / "out"
+    report = annotate([folder], ["obj"], out, predict, "yolo-seg")
+    manifest = json.loads((out / "manifest.json").read_text())
+    block = report["polygon_conversion"]
+    assert block == manifest["polygon_conversion"]
+    assert block["schema_version"] == 1
+    assert block["instances"] == 0
+    assert block["skipped_instances"] == 2
+    assert block["unrepresentable_components"] == 2
+    assert block["unrepresentable_pixels"] == 31
+    assert block["removed_pixels"] == 31
+    assert block["added_pixels"] == 0
+    assert block["lossy_instances"] == 2
+    assert report["sanitization"]["dropped_by_reason"] == {"invalid_polygon": 2}
+    assert len(report["images_emptied_by_sanitization"]) == 2
+    assert validate_dataset(out)["status"] == "passed"
+    warnings = [w["code"] for w in report["validation"]["warnings"]]
+    assert "zero_objects_after_sanitization" in warnings
+    assert "zero_objects" not in warnings
+
+
+def test_nearest_pair_adversarial_float32_counterexample():
+    # Review counterexample: (10000, 0) and (10000, 1) against (0, 0)
+    # have squared distances 100000000 and 100000001, which float32
+    # rounds to the same 10000.0 -- a float32 matcher may pick the
+    # worse pair. Sized to force the large-input path.
+    accumulated = np.zeros((5000, 2), np.int64)
+    segment = np.vstack([[[10000, 1], [10000, 0]],
+                         np.tile([20000, 20000], (4000, 1))]).astype(np.int64)
+    i, j = export._nearest_pair(accumulated, segment)
+    assert int(((accumulated[i] - segment[j]) ** 2).sum()) == 100_000_000
+    assert tuple(segment[j]) == (10000, 0)
+
+
+def test_nearest_pair_large_coordinates_large_inputs():
+    rng = np.random.default_rng(20261217)
+    for _ in range(40):
+        accumulated = rng.integers(0, 16384, (rng.integers(200, 900), 2))
+        segment = rng.integers(0, 16384, (rng.integers(200, 700), 2))
+        i, j = export._nearest_pair(accumulated, segment)
+        chosen = int(((accumulated[i] - segment[j]) ** 2).sum())
+        optimal = int(((accumulated[:, None, :] - segment[None]) ** 2)
+                      .sum(-1).min())
+        assert chosen == optimal

@@ -1,12 +1,17 @@
 """Benchmark YOLO-seg polygon conversion, complete and comparable.
 
-Every variant pays the same complete conversion the pipeline pays per
-frame: the sanitizer judging the exported polygon (one polygon()
-call per detection) plus yolo_lines serialisation to label text.
-Variants:
+Instrumented variants pay the same complete conversion the pipeline
+pays per frame: the sanitizer judging the exported polygon plus
+serialisation to label text, plus rasterised added/removed pixel
+accounting. Variants:
 
-- current: largest external contour only (the pre-seam exporter,
-  reimplemented here as the reference arm);
+- legacy_naked: the pre-seam exporter exactly as production ran it
+  -- largest external contour, serialise, count dropped parts, NO
+  magnitude accounting, no sanitizer. This is the honest baseline
+  for the real regression/gain; its added/removed pixels are not
+  measured, because production never measured them.
+- current: largest external contour only, instrumented with the
+  magnitude accounting (fidelity comparison arm);
 - seam: production export.polygon -- all representable parts joined
   with zero-width seams, raw contours, magnitude accounting;
 - seam_approx0.5: seam over approxPolyDP(epsilon=0.5) contours.
@@ -19,8 +24,9 @@ deterministic templates mixing dense fragmented masks (desk-like,
 Median of 3 rounds. CPU only, no GPU spend.
 
 Also micro-benchmarks the nearest-vertex-pair search alternatives
-(chunked NumPy brute force, cv2.BFMatcher as shipped, cv2 FLANN
-approximate with its mismatch count against the exact optimum).
+(chunked NumPy brute force, the shipped exact x-sweep, cv2.BFMatcher
+float32 and cv2 FLANN approximate, each with its mismatch count
+against the exact optimum).
 
 Usage: python benchmarks/yolo_seg_polygon_bench.py [frames]
 Record results in benchmarks/results/ + latest.json.
@@ -122,44 +128,71 @@ def polygon_approx(mask, epsilon=0.5):
     return merged.reshape(-1).tolist(), {}
 
 
-VARIANTS = {"current": polygon_current, "seam": export.polygon,
-            "seam_approx0.5": polygon_approx}
+VARIANTS = {"legacy_naked": polygon_current, "current": polygon_current,
+            "seam": export.polygon, "seam_approx0.5": polygon_approx}
+
+
+def _serialise(d, points, label_bytes):
+    values = [min(1.0, max(0.0, v / (W if k % 2 == 0 else H)))
+              for k, v in enumerate(points)]
+    line = " ".join([str(d["class_id"]), *(f"{v:.6f}" for v in values)])
+    return label_bytes + len(line) + 1
 
 
 def run_variant(name, polygon_fn, frames):
     """One complete-conversion pass over FRAMES frames; returns
-    (seconds, label_bytes, added_px, removed_px)."""
+    (seconds, label_bytes, added_px, removed_px). added/removed are
+    None for legacy_naked: production never measured them."""
     label_bytes = added = removed = 0
     started = time.monotonic()
     for i in range(FRAMES):
-        detections = frames[i % len(frames)]
+        # Shallow copies: the sanitizer caches the judged polygon on
+        # the detection dict, and templates repeat across rounds.
+        detections = [dict(d) for d in frames[i % len(frames)]]
+        if name == "legacy_naked":
+            # Pre-seam production path, verbatim: largest contour,
+            # serialise, lossy count. No sanitizer, no accounting.
+            lossy = 0
+            for d in detections:
+                contours, _ = cv2.findContours(
+                    d["mask"].astype(np.uint8), cv2.RETR_EXTERNAL,
+                    cv2.CHAIN_APPROX_SIMPLE)
+                contours = [c for c in contours if len(c) >= 3]
+                if not contours:
+                    lossy += 1
+                    continue
+                largest = max(contours, key=cv2.contourArea)
+                lossy += len(contours) - 1 > 0
+                points = largest.reshape(-1).tolist()
+                label_bytes = _serialise(d, points, label_bytes)
+            continue
         sanitizer = Sanitizer(CLASSES)
-        judge = (lambda mask: export.polygon(mask, accounting=False)) \
-            if name == "seam" else polygon_fn
         kept, dropped = sanitizer.sanitize(
             detections, f"images/{i:06d}.jpg", W, H, "yolo-seg",
-            polygon_fn=judge)
+            polygon_fn=polygon_fn)
         assert dropped == 0 and len(kept) == OBJECTS
-        # Serialise exactly as yolo_lines does, through the variant.
         for d in kept:
-            points, conversion = polygon_fn(d["mask"])
-            values = [min(1.0, max(0.0, v / (W if k % 2 == 0 else H)))
-                      for k, v in enumerate(points)]
-            line = " ".join([str(d["class_id"]),
-                             *(f"{v:.6f}" for v in values)])
-            label_bytes += len(line) + 1
             if name == "seam":
+                # Production path: reuse the polygon and accounting
+                # the sanitizer judged, exactly as yolo_lines does.
+                points = d["_polygon_points"]
+                conversion = d["_polygon_conversion"]
+                label_bytes = _serialise(d, points, label_bytes)
                 added += conversion["added_pixels"]
                 removed += conversion["removed_pixels"]
-            else:
-                ys, xs = np.nonzero(d["mask"])
-                crop = d["mask"][ys.min():ys.max() + 1, xs.min():xs.max() + 1]
-                raster = np.zeros(crop.shape, np.uint8)
-                shifted = np.array(points, np.int32).reshape(-1, 2) \
-                    - np.array([xs.min(), ys.min()])
-                cv2.fillPoly(raster, [shifted.reshape(-1, 1, 2)], 1)
-                added += int((raster & ~crop).sum())
-                removed += int((crop & ~raster).sum())
+                continue
+            points, _conversion = polygon_fn(d["mask"])
+            label_bytes = _serialise(d, points, label_bytes)
+            ys, xs = np.nonzero(d["mask"])
+            crop = d["mask"][ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+            raster = np.zeros(crop.shape, np.uint8)
+            shifted = np.array(points, np.int32).reshape(-1, 2) \
+                - np.array([xs.min(), ys.min()])
+            cv2.fillPoly(raster, [shifted.reshape(-1, 1, 2)], 1)
+            added += int((raster & ~crop).sum())
+            removed += int((crop & ~raster).sum())
+    if name == "legacy_naked":
+        return time.monotonic() - started, label_bytes, None, None
     return time.monotonic() - started, label_bytes, added, removed
 
 
@@ -193,13 +226,22 @@ def nearest_pair_alternatives():
         i = int(indices[j, 0])
         return i, j, int(((accumulated[i] - segment[j]) ** 2).sum())
 
+    def bfmatcher(accumulated, segment):
+        matcher = cv2.BFMatcher(cv2.NORM_L2)
+        matches = matcher.knnMatch(segment.astype(np.float32),
+                                   accumulated.astype(np.float32), k=1)
+        best = min((m[0] for m in matches if m), key=lambda m: m.distance)
+        i, j = int(best.trainIdx), int(best.queryIdx)
+        return i, j, int(((accumulated[i] - segment[j]) ** 2).sum())
+
     def shipped(accumulated, segment):
         i, j = export._nearest_pair(accumulated, segment)
         return i, j, int(((accumulated[i] - segment[j]) ** 2).sum())
 
     out = {}
     for name, fn in (("brute_chunked", brute),
-                     ("bfmatcher_shipped", shipped),
+                     ("sweep_exact_shipped", shipped),
+                     ("bfmatcher_float32", bfmatcher),
                      ("flann_approx", flann)):
         runs, mismatches = [], 0
         for accumulated, segment in cases:

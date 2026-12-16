@@ -281,7 +281,13 @@ def _preview(output, records, concepts, fmt='coco', count=6, labels=None):
         visible = []
         for d in detections:
             if fmt == "yolo-seg":
-                points, _conversion = _export.polygon(d["mask"], accounting=False)
+                # The serialised polygon itself, cached by the
+                # sanitizer; recompute only for records built
+                # outside the pipeline.
+                points = d.get("_polygon_points")
+                if points is None:
+                    points, _conversion = _export.polygon(
+                        d["mask"], accounting=False)
                 if points is None:
                     continue
                 visible.append((d, points))
@@ -525,9 +531,17 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
             sanitize_started = time.monotonic()
             detections, dropped_here = sanitizer.sanitize(
                 detections, f"images/{name}.jpg", width, height, fmt,
-                polygon_fn=(lambda mask: export.polygon(mask, accounting=False))
-                if fmt == "yolo-seg" else None)
+                # Full accounting here, once: survivors carry the
+                # judged polygon+accounting into yolo_lines, and
+                # invalid_polygon drops carry theirs into the block
+                # below, so no magnitude is computed twice or lost.
+                polygon_fn=export.polygon if fmt == "yolo-seg" else None)
             sanitize_seconds += time.monotonic() - sanitize_started
+            if polygon_conversion is not None:
+                for conversion in sanitizer.polygon_drops:
+                    export.accumulate_polygon_conversion(
+                        polygon_conversion, conversion, written=False)
+                sanitizer.polygon_drops.clear()
             image.save(output / "images" / f"{name}.jpg", quality=95)
             if fmt != "coco":
                 # From here on only what has a label line: manifest, report and preview must agree with it.
