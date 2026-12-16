@@ -83,6 +83,8 @@ export function createField(layout: Layout, random: () => number) {
   let unsettled = false;
   let wait = 0;
   let stalled = 0;
+  /** Pieces that landed in the current tick; they are never burst in that same frame. */
+  const landedThisTick = new Set<number>();
   let focus = 0;
   let focusClock = 0;
   let nextId = 1;
@@ -145,13 +147,18 @@ export function createField(layout: Layout, random: () => number) {
   };
 
   /**
-   * Unbroken horizontal runs long enough to count. The length asked for is the width actually
-   * open in that row, not the gutter's nominal width: the ragged edge narrows most gutter rows,
-   * and asking for the full width made those rows impossible to clear. A run in a segment that
-   * reaches the field's edge clears when it fills the segment (capped at RUN); a run hemmed in
-   * by the chart on both sides, over a dip in the roof, still asks for RUN.
+   * Unbroken horizontal runs long enough to count. A segment at least RUN wide clears on a run
+   * of RUN. A narrower segment — a gutter the ragged edge has pinched to two or three columns,
+   * say — clears only when the run fills the width actually open in that row (asking for the
+   * gutter's nominal width made those rows impossible to clear) and the pile around it is real:
+   * at least three rows' worth of cells in the segment's columns nearby. Full alone is not
+   * enough, because one piece can fill a two- or three-wide row by itself, and it used to burst
+   * in the very frame it landed, before it ever read as part of the margin. A run made only of
+   * the pieces that just landed (`fresh`) never clears in that frame either — a second landing
+   * in the same tick must not take the first piece with it — it stays, and a later landing or
+   * settle clears it once the occupancy around it is there.
    */
-  const runs = () => {
+  const runs = (fresh: ReadonlySet<number> = new Set()) => {
     const found: number[] = [];
     for (let y = 0; y < rows; y++) {
       for (let x = 0; x < cols; x++) {
@@ -162,8 +169,16 @@ export function createField(layout: Layout, random: () => number) {
         while (lo > 0 && !chart(lo - 1, y)) lo--;
         let hi = end;
         while (hi < cols && !chart(hi, y)) hi++;
-        const need = lo === 0 || hi === cols ? Math.min(RUN, hi - lo) : RUN;
-        if (end - x >= need) for (let i = x; i < end; i++) found.push(y * cols + i);
+        const width = hi - lo;
+        let clears = end - x >= RUN;
+        if (!clears && width < RUN && x === lo && end === hi) {
+          let nearby = 0;
+          for (let cy = Math.max(0, y - 4); cy <= Math.min(rows - 1, y + 4); cy++)
+            for (let cx = lo; cx < hi; cx++) if (owner[cy * cols + cx]) nearby++;
+          const solitary = fresh.size > 0 && [...Array(width).keys()].every((i) => fresh.has(owner[y * cols + lo + i]));
+          clears = !solitary && nearby >= 3 * width;
+        }
+        if (clears) for (let i = x; i < end; i++) found.push(y * cols + i);
         x = end;
       }
     }
@@ -175,7 +190,7 @@ export function createField(layout: Layout, random: () => number) {
    * breaks up regardless of the cell count: the roof can fill to the spawn ceiling before the
    * count reaches maxCells, and then nothing can land to trigger this — the field froze for good.
    */
-  const overgrowth = (force = false) => {
+  const overgrowth = (force = false, fresh: ReadonlySet<number> = new Set()) => {
     let spot = owner.findIndex((id, index) => id !== 0 && Math.floor(index / cols) < top - layers);
     if (spot < 0) {
       if (!force && count() <= layout.maxCells) return [];
@@ -185,7 +200,11 @@ export function createField(layout: Layout, random: () => number) {
     }
     const sx = spot % cols;
     const sy = Math.floor(spot / cols);
-    return [...owner.keys()].filter((index) => Math.abs((index % cols) - sx) <= 3 && Math.abs(Math.floor(index / cols) - sy) <= 2);
+    // Pieces that landed this frame are spared: the pile around them breaks, and they settle
+    // into the gap instead of vanishing in the frame they landed.
+    return [...owner.keys()].filter(
+      (index) => !fresh.has(owner[index]) && Math.abs((index % cols) - sx) <= 3 && Math.abs(Math.floor(index / cols) - sy) <= 2,
+    );
   };
 
   /** Moves every unsupported fragment down one row. A fragment is what is left of one piece, still joined. */
@@ -286,8 +305,9 @@ export function createField(layout: Layout, random: () => number) {
     for (const [x, y] of cells) owner[y * cols + x] = piece.id;
     tones.set(piece.id, piece.tone);
     stats.landed++;
-    const full = runs();
-    return burst(full.length ? full : overgrowth());
+    landedThisTick.add(piece.id);
+    const full = runs(landedThisTick);
+    return burst(full.length ? full : overgrowth(false, landedThisTick));
   };
 
   const drop = (piece: Falling, dt: number) => {
@@ -325,6 +345,7 @@ export function createField(layout: Layout, random: () => number) {
 
   /** Advances the game. Returns the cells that started to burst. */
   const tick = (dt: number): Burst[] => {
+    landedThisTick.clear();
     const bursts: Burst[] = [];
     focusClock -= dt;
     if (focusClock <= 0) {
@@ -372,6 +393,49 @@ export function createField(layout: Layout, random: () => number) {
     return bursts;
   };
 
+  /**
+   * Carries a previous field's pile into this layout, reshaped around the chart, so a
+   * resize reshapes the margin instead of wiping it and rebuilding from nothing. Cells that
+   * land inside the new chart or off the field are dropped, cells already bursting are left
+   * behind, and falling pieces come along only where they still fit. Returns how many landed
+   * cells were carried; the pile then settles into whatever support the new layout gives it.
+   */
+  const adopt = (previous: {
+    layout: Layout;
+    owner: Int32Array;
+    falling: Falling[];
+    stats: typeof stats;
+    fade: (index: number) => number;
+    toneOf: (id: number) => number;
+  }) => {
+    // Each part of the pile keeps its place relative to the chart: the roof pile moves with
+    // the roof, the gutter piles with the floor and the far edge, so a resize across a
+    // breakpoint reshapes the margin instead of dropping its lower half. Same layout is itself.
+    const mapX = (x: number) => x + (x >= previous.layout.right - 1 ? cols - previous.layout.cols : left - previous.layout.left);
+    const mapY = (y: number) => y + (y < previous.layout.top ? top - previous.layout.top : bottom - previous.layout.bottom);
+    let carried = 0;
+    previous.owner.forEach((id, index) => {
+      if (!id || previous.fade(index) < 1) return;
+      const x = mapX(index % previous.layout.cols);
+      const y = mapY(Math.floor(index / previous.layout.cols));
+      if (x < 0 || x >= cols || y < 0 || y >= rows || chart(x, y) || owner[y * cols + x]) return;
+      owner[y * cols + x] = id;
+      tones.set(id, previous.toneOf(id));
+      carried++;
+    });
+    for (const piece of previous.falling) {
+      const moved = { ...piece, x: mapX(piece.x), y: mapY(piece.y) };
+      if (fits(moved.shape, moved.turns, moved.x, moved.y) && clear(moved.shape, moved.turns, moved.x, moved.y, moved.id)) falling.push(moved);
+    }
+    nextId = Math.max(nextId, ...tones.keys(), ...falling.map((piece) => piece.id)) + 1;
+    Object.assign(stats, previous.stats);
+    if (carried) {
+      unsettled = true;
+      settleClock = SETTLE_S;
+    }
+    return carried;
+  };
+
   return {
     layout,
     tick,
@@ -380,6 +444,7 @@ export function createField(layout: Layout, random: () => number) {
     falling,
     cellsOf,
     chart,
+    adopt,
     toneOf: (id: number) => tones.get(id) ?? 0,
     /** 1 while a cell is whole, falling to 0 as it bursts; 1 for every cell that is not bursting. */
     fade: (index: number) => (clearing.some((c) => c.index === index) ? Math.max(0, clearClock / CLEAR_S) : 1),

@@ -123,6 +123,7 @@ export function BlockField() {
       const { layout, x, y, cell: size } = measure(canvas);
       const next = `${Object.values(layout).join()} ${size} ${x} ${y} ${devicePixelRatio}`;
       if (next === key) return;
+      const previous = key ? field : undefined;
       key = next;
       cell = size;
       const width = layout.cols * cell;
@@ -132,9 +133,13 @@ export function BlockField() {
       canvas.height = height * devicePixelRatio;
       ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
       particles = [];
+      // A resize reshapes the pile around the chart instead of wiping it: the previous
+      // field's landed cells are carried into the new layout. Only a first build with
+      // motion off is warmed up, so the still composition is not empty; with motion the
+      // pile is built on screen, from nothing.
       field = createField(layout, seeded(11));
-      // With motion the pile is built on screen, from nothing.
-      if (still.matches) for (let t = 0; t < WARM_S; t += 0.05) field.tick(0.05);
+      const carried = previous ? field.adopt(previous) : 0;
+      if (still.matches && !carried) for (let t = 0; t < WARM_S; t += 0.05) field.tick(0.05);
       draw();
       play();
     };

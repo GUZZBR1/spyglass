@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { SHAPES, createField, seeded } from "../src/components/tetris-field.ts";
@@ -67,13 +68,16 @@ test("the ragged edge never closes a gutter", () => {
 });
 
 // Seeds that used to freeze for good (mobile 10: roof sealed below maxCells, so overgrowth
-// never ran) or stall for minutes (mobile 83, narrow 3). Progress must never stop for long,
-// and pieces must reach the corner below the chart's right side, which stayed empty when the
-// ragged edge sealed the gutter.
+// never ran) or stall for minutes (mobile 83 and 139, narrow 3). Progress must never stop for
+// long, and pieces must reach the corner below the chart's right side, which stayed empty when
+// the ragged edge sealed the gutter. Mobile 118 is the mutation check for the forced breakup:
+// with that breakup disabled it stalls for 40 s, so this list fails without the fix it tests.
 for (const [name, layout, seed, seconds] of [
   ["mobile", MOBILE, 10, 1800],
   ["mobile", MOBILE, 83, 600],
   ["mobile", MOBILE, 11, 600],
+  ["mobile", MOBILE, 118, 600],
+  ["mobile", MOBILE, 139, 900],
   ["narrow", NARROW, 3, 900],
   ["narrow", NARROW, 11, 600],
 ]) {
@@ -101,6 +105,87 @@ for (const [name, layout, seed, seconds] of [
     assert.ok(belowRight.size > 0, "nothing ever landed below the chart's right side");
   });
 }
+
+// A two- or three-wide gutter row can be filled by one piece alone. It used to burst in the
+// frame that piece landed, so the margin never built up there. A narrow segment now clears
+// only when it is full and the pile around it is real, and a piece that just landed is never
+// burst in that frame at all — but narrow gutters must still clear, or their rows would be
+// impossible again.
+for (const [name, layout, seed] of [
+  ["desktop", DESKTOP, 9],
+  ["mobile", MOBILE, 1],
+  ["narrow", NARROW, 1],
+]) {
+  test(`${name} seed ${seed}: no piece bursts alone on landing, narrow segments still clear`, () => {
+    const field = createField(layout, seeded(seed));
+    let alone = 0;
+    let narrowBursts = 0;
+    for (let frame = 0; frame < 12000; frame++) {
+      const fallingBefore = new Set(field.falling.map((piece) => piece.id));
+      const landedBefore = field.stats.landed;
+      const bursts = field.tick(0.05);
+      for (const burst of bursts) {
+        let lo = burst.x;
+        while (lo > 0 && !field.chart(lo - 1, burst.y)) lo--;
+        let hi = burst.x + 1;
+        while (hi < layout.cols && !field.chart(hi, burst.y)) hi++;
+        if (hi - lo < 7) narrowBursts++;
+      }
+      if (field.stats.landed === landedBefore) continue;
+      const stillFalling = new Set(field.falling.map((piece) => piece.id));
+      for (const id of fallingBefore) {
+        if (stillFalling.has(id)) continue;
+        const mine = bursts.filter((burst) => field.owner[burst.y * layout.cols + burst.x] === id);
+        // Alone: every bursting row-run of this piece contains only this piece's cells.
+        const solitary = mine.length > 0 && mine.every((burst) => {
+          let x = burst.x;
+          while (x > 0 && field.owner[burst.y * layout.cols + x - 1]) x--;
+          let end = burst.x;
+          while (end < layout.cols && field.owner[burst.y * layout.cols + end]) end++;
+          return [...Array(end - x).keys()].every((i) => field.owner[burst.y * layout.cols + x + i] === id);
+        });
+        if (solitary) alone++;
+      }
+    }
+    assert.equal(alone, 0, "pieces burst alone in the frame they landed");
+    assert.ok(narrowBursts > 0, "no narrow segment ever cleared");
+    assert.ok(field.stats.clears > 10, `clears: ${field.stats.clears}`);
+  });
+}
+
+test("adopt carries the pile into a new layout, so a resize does not wipe it", () => {
+  const before = createField(MOBILE, seeded(11));
+  for (let t = 0; t < 120; t += 0.05) before.tick(0.05);
+  const cells = before.owner.reduce((n, id) => n + (id ? 1 : 0), 0);
+  const bursting = before.owner.reduce((n, id, index) => n + (id && before.fade(index) < 1 ? 1 : 0), 0);
+  assert.ok(cells > 50, `cells before resize: ${cells}`);
+
+  // Same layout: everything that is not already bursting is carried, exactly.
+  const same = createField(MOBILE, seeded(11));
+  assert.equal(same.adopt(before), cells - bursting);
+
+  // A different layout (a resize across a breakpoint) keeps most of the pile, off the chart,
+  // with its tones and history, and play continues from there instead of from nothing.
+  const after = createField(DESKTOP, seeded(11));
+  const carried = after.adopt(before);
+  assert.ok(carried >= cells / 2, `carried ${carried} of ${cells} cells`);
+  after.owner.forEach((id, index) => {
+    if (!id) return;
+    assert.ok(!after.chart(index % DESKTOP.cols, Math.floor(index / DESKTOP.cols)), "a carried cell inside the chart");
+    assert.equal(after.toneOf(id), before.toneOf(id));
+  });
+  assert.equal(after.stats.landed, before.stats.landed);
+  for (let t = 0; t < 30; t += 0.05) after.tick(0.05);
+  assert.ok(after.owner.some((id) => id), "pile gone after resize");
+  assert.ok(after.stats.landed > before.stats.landed, "no piece landed after resize");
+});
+
+test("the component carries the previous pile on resize instead of rebuilding empty", () => {
+  const source = readFileSync(new URL("../src/components/block-field.tsx", import.meta.url), "utf8");
+  assert.match(source, /field\.adopt\(previous\)/);
+  // Warm-up is only for a first, still composition — never a substitute for the carried pile.
+  assert.match(source, /still\.matches && !carried/);
+});
 
 test("chart rejects out-of-bounds coordinates", () => {
   const field = createField(DESKTOP, seeded(11));
