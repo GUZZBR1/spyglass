@@ -16,7 +16,7 @@ const root = path.join(import.meta.dirname, "..");
 const read = (relative) => readFileSync(path.join(root, relative), "utf8");
 
 test("main instructions install from npm, never pipe-to-shell", () => {
-  for (const file of ["public/docs/installation.md", "public/auth.md", "public/docs/agents.md", "public/llms.txt"])
+  for (const file of ["public/docs/installation.md", "public/auth.md", "public/docs/agents.md", "public/llms.txt", "src/components/install-tabs.tsx"])
     assert.doesNotMatch(read(file), /curl[^\n]*\|\s*(sh|bash)|irm[^\n]*\|\s*iex/, `${file} has pipe-to-shell`);
   assert.match(read("public/docs/installation.md"), /npm install -g @spyglass-ai\/cli/);
   assert.match(read("public/auth.md"), /npm install -g @spyglass-ai\/cli/);
@@ -47,7 +47,12 @@ test("join.md documentation voice never speaks as the invitee", () => {
   const doc = api.slice(api.indexOf("const JOIN_DOC"), api.indexOf("const JOIN_MARKDOWN"));
   assert.match(doc, /This page describes how a Spyglass private beta invite is connected/);
   assert.match(doc, /Reading it does not redeem the invite or spend anything/);
-  assert.match(doc, /US\$20 balance/);
+  assert.match(doc, /starting balance, US\$20 by default; a specific invite may carry a different amount/);
+  assert.match(doc, /Permission to send file metadata/);
+  assert.match(doc, /permission to upload the named files/);
+  assert.match(api, /ask my permission to send the file metadata/);
+  assert.match(api, /ask my permission to upload the named files/);
+  assert.doesNotMatch(api, /location\.href/);
   assert.match(doc, /Workspace inspection and dataset proposals belong to a dataset task the account holder requests later/);
   assert.doesNotMatch(doc, /I was invited|I'd like you to|set it up for me|my workspace|until I ask|inspect it locally|immediately/);
   // The descriptive text is what the hidden layer and /join.md serve.

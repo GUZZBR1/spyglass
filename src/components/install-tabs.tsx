@@ -4,12 +4,11 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { CopyButton } from "@/components/copy-button";
 import { Typed } from "@/components/typed";
 
-const SITE = "https://spyglass-roan.vercel.app";
 
 const TABS = [
-  { id: "macos", label: "macOS", prompt: "$", command: `curl -fsSL ${SITE}/install | sh` },
-  { id: "linux", label: "Linux", prompt: "$", command: `curl -fsSL ${SITE}/install | sh` },
-  { id: "windows", label: "Windows", prompt: ">", command: `irm ${SITE}/install.ps1 | iex` },
+  { id: "macos", label: "macOS", prompt: "$", command: "npm install -g @spyglass-ai/cli" },
+  { id: "linux", label: "Linux", prompt: "$", command: "npm install -g @spyglass-ai/cli" },
+  { id: "windows", label: "Windows", prompt: ">", command: "npm install -g @spyglass-ai/cli" },
 ] as const;
 
 type TabId = (typeof TABS)[number]["id"];

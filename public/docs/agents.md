@@ -18,8 +18,7 @@ spyglass documentation is written so that a coding agent can read it without a b
 | [/.well-known/ai-catalog.json](https://spyglass-roan.vercel.app/.well-known/ai-catalog.json) | The same discovery manifest in the AI Catalog format. |
 | [/robots.txt](https://spyglass-roan.vercel.app/robots.txt) | Crawler rules, with pointers to the sitemap and the ARD manifest. |
 | [/sitemap.xml](https://spyglass-roan.vercel.app/sitemap.xml) | The public URLs: the home page, every docs page, and the agent files. |
-| [/install](https://spyglass-roan.vercel.app/install) | The macOS/Linux installer script for the CLI. |
-| [/install.ps1](https://spyglass-roan.vercel.app/install.ps1) | The Windows PowerShell installer script for the CLI. |
+| — | Install the CLI from the official npm package: `npm install -g @spyglass-ai/cli`. |
 | `/docs/<page>.md` | One page as Markdown. For example, `/docs/cli-reference.md`. |
 
 Any docs page also answers a request with `Accept: text/markdown`, for example:
@@ -37,7 +36,7 @@ Every docs page has a **Copy for your agent** button. It copies the whole page a
 Use one of these in Claude Code, Codex or another agent:
 
 ```text
-I'd like to use Spyglass. The agent skill is at https://spyglass-roan.vercel.app/skill.md — please set up the official CLI (@spyglass-ai/cli on npm) and connect my invite. Ask me before you upload any file or spend balance.
+I'd like to use Spyglass. The agent skill is at https://spyglass-roan.vercel.app/skill.md — please set up the official CLI (@spyglass-ai/cli on npm) and connect my invite: <paste your invite link here>. Ask me before you upload any file or spend balance.
 ```
 
 ```text

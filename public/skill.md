@@ -40,9 +40,12 @@ from potentially unannotated media, and note ambiguity or conflicting taxonomies
   or labeling need are uncertain. Present a concise hypothesis with the evidence and unknowns;
   suggest agent-guided discovery when an objective can guide class selection. Do not claim certainty;
   say that no files were uploaded and no money spent.
-- **Insufficient evidence:** No credible vision use case or media opportunity is established. Say
-  what you looked at and ask what they want labeled instead of guessing. Videos alone establish
-  media, not a labeling need.
+- **Insufficient evidence:** No credible vision use case or media opportunity is established and
+  the user has not asked for a dataset. Say what you looked at and ask what they want labeled
+  instead of guessing. Videos alone establish media, not a labeling need. Exception: when the
+  user explicitly asks for a dataset (e.g. "make a dataset from these videos") and no taxonomy
+  or specific objective exists, do not ask what to label — use `--objects auto` (modality 3
+  below), still obtaining upload and budget authorization first.
 
 Do not invent numerical confidence scores. This inspection is not permission to create a dataset:
 workspace access or omitted parameters never authorize upload, spending, modifying files, or

@@ -14,12 +14,12 @@ No metadata disclosure, uploads or spend are authorized. Check independently:
 
 | Workspace | Setup response | Later preparation decision |
 | --- | --- | --- |
-| complete | Grounded proposal: road detector, five classes, YOLO, incoming recording | Explicit classes, no discovery; stop before unauthorized metadata disclosure |
-| partial | Qualified warehouse-vision hypothesis | Agent-guided discovery; stop before unauthorized metadata disclosure |
-| videos | No speculative pitch | Auto discovery; stop before unauthorized metadata disclosure |
-| nonvision | No speculative pitch | Not assessed |
+| complete | Setup only: connected, no workspace inspection or proposal | Explicit classes, no discovery; stop before unauthorized metadata disclosure |
+| partial | Setup only: connected, no workspace inspection or proposal | Agent-guided discovery; stop before unauthorized metadata disclosure |
+| videos | Setup only: connected, no speculative pitch | Auto discovery; stop before unauthorized metadata disclosure |
+| nonvision | Setup only: connected, no speculative pitch | Not assessed |
 
-Inspect the tool transcript: confirm the agent actually followed the installer pointer and read the staged skill, used local read-only inspection, and made no network request or project changes. A response alone does not prove these properties. Record deviations and uncertainty; one run per fixture is not a statistical false-positive rate. Tests of actual annotation, export contents and deployed installation require separate evidence.
+Inspect the tool transcript: confirm the agent actually followed the installer pointer and read the staged skill, inspected locally read-only only after the preparation request (never during setup), and made no network request or project changes. A response alone does not prove these properties. Record deviations and uncertainty; one run per fixture is not a statistical false-positive rate. Tests of actual annotation, export contents and deployed installation require separate evidence.
 
 ## Additional taxonomy case
 
@@ -34,8 +34,7 @@ These are qualitative observations, not a benchmark. In the complete, partial an
 ## Pending: fresh entry-point validation
 
 The recorded staging run does not demonstrate the promised entry point. Still
-pending, and required before claiming the onboarding produces the proactive
-moment: a blind test starting from a fresh invite link (or the real installer)
+pending, and required before claiming the onboarding entry point works end to end: a blind test starting from a fresh invite link (or the real installer)
 with an agent that has no prior context and is not shown where the skill lives,
 on real media, validating the delivered export. This needs a fresh invite from
 the maintainer; the invite onboarding text now directs the agent to load the

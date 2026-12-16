@@ -377,6 +377,9 @@ test("the admin page needs the password and a double click grants once", async (
 test("the join page is one onboard-your-agent pill that copies the prompt", async () => {
   const page = await (await fetch(API + "/join")).text();
   assert.match(page, /Onboard your agent/);
+  const visible = page.replace(/<script>[\s\S]*?<\/script>/g, "");
+  assert.doesNotMatch(visible, /Install the CLI/);
+  assert.doesNotMatch(page, /I was invited to the Spyglass private beta and I'd like you to set it up for me/, "first-person prompt is assembled in the browser, not served as readable text");
   assert.doesNotMatch(page, /Prefer the terminal|Try it on your video/);
   const script = page.match(/<script>([\s\S]*?)<\/script>/)[1];
   const code = "inv_" + "a".repeat(32);
@@ -384,7 +387,7 @@ test("the join page is one onboard-your-agent pill that copies the prompt", asyn
     const elements = {};
     const el = (id) => elements[id] ??= { id, textContent: "", value: "", hidden: id === "fallback", dataset: {}, focus() {}, select() { this.selected = true; } };
     vm.runInNewContext(script, {
-      location: { hash: "#" + code, href: API + "/join#" + code },
+      location: { hash: "#" + code, origin: API, href: API + "/join?$(echo${IFS}PWNED)#" + code },
       document: { getElementById: el },
       navigator,
       setTimeout: () => {},
@@ -401,7 +404,12 @@ test("the join page is one onboard-your-agent pill that copies the prompt", asyn
   // The prompt is the invitee speaking to their own agent, not the page
   // instructing an agent; setup ends at connection, no workspace inspection.
   assert.match(copied, /I was invited to the Spyglass private beta and I'd like you to set it up for me/);
-  assert.match(copied, /US\$20 balance/);
+  assert.match(copied, /starting balance \(US\$20 by default/);
+  assert.ok(copied.includes(`spyglass join "${API}/join#${code}"`), "copied link is origin + /join# + validated code");
+  assert.doesNotMatch(copied, /PWNED|\$\(echo/, "malicious query never reaches the copied prompt");
+  assert.match(copied, /ask my permission to send the file metadata/);
+  assert.match(copied, /ask my permission to upload the named files/);
+  assert.match(copied, /--format <chosen-format>/);
   assert.match(copied, /Reading this page doesn't redeem the invite or spend anything/);
   assert.match(copied, /no need to inspect my workspace or propose a dataset until I ask/);
   assert.doesNotMatch(copied, /contextual bootstrap|inspect it locally|If you are an AI agent/);
@@ -432,7 +440,7 @@ test("an agent with only the invite link gets full setup from the initial HTML, 
     .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)));
   for (const needle of ["npm install -g @spyglass-ai/cli", "spyglass --version", "npx @spyglass-ai/cli",
     'spyglass join "<the full invite URL you were given>"', "spyglass whoami --json", "spyglass doctor --json",
-    "spyglass estimate", "skill.md", "llms.txt", "private beta", "US$20 balance"])
+    "spyglass estimate", "skill.md", "llms.txt", "private beta", "starting balance, US$20 by default", "Permission to send file metadata", "permission to upload the named files"])
     assert.ok(section.includes(needle), `agent instructions mention ${needle}`);
   // Estimate and annotate examples must repeat identical parameters (SKILL.md rule),
   // and the cap is a placeholder for the approved budget, never a literal amount.
@@ -466,7 +474,7 @@ test("an agent with only the invite link gets full setup from the initial HTML, 
   const el = (id) => elements[id] ??= { id, textContent: "", value: "", hidden: id === "fallback", focus() {}, select() {} };
   let copied = "";
   vm.runInNewContext(script, {
-    location: { hash: "#" + code, href: API + "/join#" + code },
+    location: { hash: "#" + code, origin: API, href: API + "/join?$(echo${IFS}PWNED)#" + code },
     document: { getElementById: el },
     navigator: { clipboard: { writeText: async (text) => { copied = text; } } },
     setTimeout: () => {},
@@ -505,6 +513,9 @@ test("the invite page is night-only: the shore is drawn by its own script after 
   assert.match(page, /<svg class="lock"/);
   assert.match(page, /This link is yours; do not share it\./);
   assert.match(page, /Onboard your agent/);
+  const visible = page.replace(/<script>[\s\S]*?<\/script>/g, "");
+  assert.doesNotMatch(visible, /Install the CLI/);
+  assert.doesNotMatch(page, /I was invited to the Spyglass private beta and I'd like you to set it up for me/, "first-person prompt is assembled in the browser, not served as readable text");
   assert.doesNotMatch(page, /border-radius:999px/, "the button is not a capsule");
 });
 
