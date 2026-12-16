@@ -78,6 +78,19 @@ def _installed_version(name):
         return "unknown"
 
 
+def _copy_parallel(files, local_dir, workers=32):
+    from concurrent.futures import ThreadPoolExecutor
+
+    def copy_one(item):
+        rel, path = item
+        target = os.path.join(local_dir, rel)
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        shutil.copy2(path, target)
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        list(pool.map(copy_one, files.items()))
+
+
 def _tree_files(root):
     found = {}
     for dirpath, _dirnames, filenames in os.walk(root):
@@ -129,8 +142,13 @@ def configure(app, gpu, env=None, root=CACHE_ROOT, local_root=LOCAL_ROOT,
         started = time.monotonic()
         seeded = 0
         if os.path.isdir(volume_dir):
-            shutil.copytree(volume_dir, local_dir, dirs_exist_ok=True)
-            seeded = len(_tree_files(local_dir))
+            # Parallel copy: the persisted cache is ~568 small files
+            # and a serial copytree off a v1 Volume measured 111.9 s
+            # in the isolated Modal validation (2026-12-15), eating
+            # the compilation saving it exists to deliver.
+            files = _tree_files(volume_dir)
+            _copy_parallel(files, local_dir)
+            seeded = len(files)
         else:
             os.makedirs(local_dir, exist_ok=True)
         seed_seconds = round(time.monotonic() - started, 3)
