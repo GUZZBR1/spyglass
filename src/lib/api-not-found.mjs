@@ -7,7 +7,7 @@ export const API_NOT_FOUND_BODY = {
   error: {
     code: "not_found",
     message:
-      "No API on this domain. The spyglass API is at https://api.spyglass-ai.workers.dev; see /docs/api-reference and /docs/authentication.",
+      "No API on this domain. The spyglass API is at https://api.spyglass.run; see /docs/api-reference and /docs/authentication.",
   },
 };
 

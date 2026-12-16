@@ -136,7 +136,7 @@ test("/api and /api/* answer a structured JSON 404 pointing at the real API", as
   assert.deepEqual(body, API_NOT_FOUND_BODY);
   assert.equal(body.error.code, "not_found");
   assert.ok(
-    body.error.message.includes("https://api.spyglass-ai.workers.dev"),
+    body.error.message.includes("https://api.spyglass.run"),
     "message must carry the absolute API URL",
   );
   // Both the bare path and the catch-all delegate to the shared response,

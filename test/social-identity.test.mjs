@@ -21,7 +21,7 @@ const read = (relative) => readFileSync(path.join(root, relative), "utf8");
 
 test("layout metadata advertises the generated 1200x630 social card", () => {
   const layout = read("src/app/layout.tsx");
-  assert.ok(layout.includes('metadataBase: new URL("https://spyglass-roan.vercel.app")'));
+  assert.ok(layout.includes('metadataBase: new URL("https://spyglass.run")'));
   // Open Graph: coherent title/description plus the card with dimensions.
   assert.ok(layout.includes('title: "spyglass: let your agent see more"'));
   assert.ok(layout.includes(
@@ -49,10 +49,10 @@ test("JSON-LD logo and image point at assets this repo serves", () => {
   assert.ok(existsSync(path.join(root, "src/app/logo.png/route.tsx")), "logo generator missing");
   assert.ok(existsSync(path.join(root, "src/app/opengraph-image.tsx")), "social card generator missing");
   const page = read("src/app/page.tsx");
-  assert.ok(page.includes('url: "https://spyglass-roan.vercel.app/logo.png"'));
-  assert.ok(page.includes('contentUrl: "https://spyglass-roan.vercel.app/logo.png"'));
+  assert.ok(page.includes('url: "https://spyglass.run/logo.png"'));
+  assert.ok(page.includes('contentUrl: "https://spyglass.run/logo.png"'));
   assert.doesNotMatch(page, /logo[^}]*icon\.svg/, "JSON-LD logo must not point at the 32x32 favicon SVG");
-  assert.ok(page.includes('image: "https://spyglass-roan.vercel.app/opengraph-image"'));
+  assert.ok(page.includes('image: "https://spyglass.run/opengraph-image"'));
   // Verified profiles only; no invented contact or entity details.
   assert.ok(page.includes('"https://github.com/santleme/spyglass"'));
   assert.ok(page.includes('"https://www.npmjs.com/package/@spyglass-ai/cli"'));

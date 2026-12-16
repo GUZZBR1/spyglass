@@ -22,7 +22,7 @@ With `--format coco`, annotations.json (boxes and masks) replaces data.yaml and 
 
 ## Two ways to start
 
-- **With a coding agent.** Click **Copy for your agent** on this page and give it to your agent, or read [Documentation for AI agents](/docs/agents). Or use **View as Markdown** at the top of this page. The agent estimates the cost and asks you before it uploads a file or spends balance. Agents: follow https://spyglass-roan.vercel.app/skill.md, and do not upload or spend before the user approves.
+- **With a coding agent.** Click **Copy for your agent** on this page and give it to your agent, or read [Documentation for AI agents](/docs/agents). Or use **View as Markdown** at the top of this page. The agent estimates the cost and asks you before it uploads a file or spends balance. Agents: follow https://spyglass.run/skill.md, and do not upload or spend before the user approves.
 - **By hand.** Follow the five steps below.
 
 ## 1. Install

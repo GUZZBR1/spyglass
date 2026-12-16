@@ -5,7 +5,7 @@ Run spyglass in a script or in CI, then feed the dataset to your training step.
 ## Set the environment
 
 ```bash
-export SPYGLASS_API="https://api.spyglass-ai.workers.dev"
+export SPYGLASS_API="https://api.spyglass.run"
 export SPYGLASS_TOKEN="<token>"
 ```
 

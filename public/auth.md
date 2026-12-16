@@ -6,7 +6,7 @@ protect the account token, and run a first job without spending more than the
 user approved.
 
 Setup ends once the CLI is installed and signed in. When the user asks for a dataset, read
-[the agent skill](https://spyglass-roan.vercel.app/skill.md): it describes reading the
+[the agent skill](https://spyglass.run/skill.md): it describes reading the
 authorized workspace locally and read-only at that point. Check permission before sending
 project metadata to the API, uploading media, or spending.
 
@@ -17,7 +17,7 @@ no self-service registration, and installing the CLI does not create an
 account.
 
 If the user has not given you an invite link, stop. Point them to the access
-request on the home page, <https://spyglass-roan.vercel.app/>, and do not
+request on the home page, <https://spyglass.run/>, and do not
 promise that access will be granted or when. Access requests may be closed:
 if the home page says requests are closed, there is no other route and no
 waitlist. Do not invent an invite, an account, or another registration route.
@@ -64,7 +64,7 @@ https://<api-host>/join#inv_...
   from it, exchanges the invite for an account token, and saves both. You
   normally do not need to configure the API address yourself.
 - The current production API base is
-  `https://api.spyglass-ai.workers.dev`.
+  `https://api.spyglass.run`.
 - The invite link is a secret. Never share it, repeat it in the conversation,
   write it to a project file, commit it, or put it in a log. Do not send the
   fragment to any other service.
@@ -87,7 +87,7 @@ If the user prefers to type the invite code in a browser, use `login`. Unlike
 know it: set `SPYGLASS_API` or pass `--api <url>`.
 
 ```bash
-export SPYGLASS_API="https://api.spyglass-ai.workers.dev"
+export SPYGLASS_API="https://api.spyglass.run"
 spyglass login
 ```
 
@@ -135,7 +135,7 @@ In CI, supply both values through the CI secret store — no browser and no
 config file are needed:
 
 ```bash
-export SPYGLASS_API="https://api.spyglass-ai.workers.dev"
+export SPYGLASS_API="https://api.spyglass.run"
 export SPYGLASS_TOKEN="<token>"
 spyglass balance
 ```
@@ -193,9 +193,9 @@ it and how to report results.
 
 ## Read next
 
-- Agent skill: <https://spyglass-roan.vercel.app/skill.md>
-- Authentication docs: <https://spyglass-roan.vercel.app/docs/authentication.md>
-- API reference: <https://spyglass-roan.vercel.app/docs/api-reference.md>
-- Pricing: <https://spyglass-roan.vercel.app/docs/pricing.md>
-- Installation: <https://spyglass-roan.vercel.app/docs/installation.md>
-- Configuration: <https://spyglass-roan.vercel.app/docs/configuration.md>
+- Agent skill: <https://spyglass.run/skill.md>
+- Authentication docs: <https://spyglass.run/docs/authentication.md>
+- API reference: <https://spyglass.run/docs/api-reference.md>
+- Pricing: <https://spyglass.run/docs/pricing.md>
+- Installation: <https://spyglass.run/docs/installation.md>
+- Configuration: <https://spyglass.run/docs/configuration.md>

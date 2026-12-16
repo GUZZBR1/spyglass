@@ -23,48 +23,48 @@ const CONTACT = process.env.NEXT_PUBLIC_CONTACT_EMAIL ?? "";
 
 const MAILTO = `mailto:${CONTACT}?subject=${encodeURIComponent("spyglass beta access")}&body=${encodeURIComponent("Name:\nOrganization:\nWhat do you want to annotate?\n")}`;
 
-const AGENT_PROMPT = "Read https://spyglass-roan.vercel.app/skill.md and help me set up spyglass.";
+const AGENT_PROMPT = "Read https://spyglass.run/skill.md and help me set up spyglass.";
 const LD = {
   "@context": "https://schema.org",
   "@graph": [
     {
-      "@type": "Organization", "@id": "https://spyglass-roan.vercel.app/#organization",
-      name: "spyglass", url: "https://spyglass-roan.vercel.app",
+      "@type": "Organization", "@id": "https://spyglass.run/#organization",
+      name: "spyglass", url: "https://spyglass.run",
       logo: {
         "@type": "ImageObject",
-        url: "https://spyglass-roan.vercel.app/logo.png",
-        contentUrl: "https://spyglass-roan.vercel.app/logo.png",
+        url: "https://spyglass.run/logo.png",
+        contentUrl: "https://spyglass.run/logo.png",
         width: 512, height: 512,
       },
       description: "spyglass turns images and videos into annotated computer vision datasets for AI agents. Private beta, invite only.",
       sameAs: ["https://github.com/santleme/spyglass", "https://www.npmjs.com/package/@spyglass-ai/cli"],
     },
     {
-      "@type": "SoftwareApplication", "@id": "https://spyglass-roan.vercel.app/#software",
-      name: "spyglass", url: "https://spyglass-roan.vercel.app",
-      image: "https://spyglass-roan.vercel.app/opengraph-image",
+      "@type": "SoftwareApplication", "@id": "https://spyglass.run/#software",
+      name: "spyglass", url: "https://spyglass.run",
+      image: "https://spyglass.run/opengraph-image",
       applicationCategory: "DeveloperApplication", operatingSystem: "Linux, macOS, Windows",
       description: "Turn any video into a labeled computer vision dataset. spyglass discovers the objects, then labels them. Built for AI agents. Private beta.",
-      publisher: { "@id": "https://spyglass-roan.vercel.app/#organization" },
+      publisher: { "@id": "https://spyglass.run/#organization" },
       offers: [
         {
           "@type": "Offer", name: "Video annotation",
           description: "Private beta, invite only; no public checkout or payments yet. Invited accounts receive free processing balance.",
-          url: "https://spyglass-roan.vercel.app/docs/pricing", price: "0.10", priceCurrency: "USD",
+          url: "https://spyglass.run/docs/pricing", price: "0.10", priceCurrency: "USD",
           availability: "https://schema.org/LimitedAvailability",
           priceSpecification: { "@type": "UnitPriceSpecification", price: "0.10", priceCurrency: "USD", unitText: "per minute of video at 1 FPS" },
         },
         {
           "@type": "Offer", name: "Image annotation",
           description: "Private beta, invite only; no public checkout or payments yet. Invited accounts receive free processing balance.",
-          url: "https://spyglass-roan.vercel.app/docs/pricing", price: "2.00", priceCurrency: "USD",
+          url: "https://spyglass.run/docs/pricing", price: "2.00", priceCurrency: "USD",
           availability: "https://schema.org/LimitedAvailability",
           priceSpecification: { "@type": "UnitPriceSpecification", price: "2.00", priceCurrency: "USD", unitText: "per 1,000 images" },
         },
         {
           "@type": "Offer", name: "Standalone object discovery",
           description: "Private beta, invite only; no public checkout or payments yet. Included with annotate; standalone discovery is $0 when it finds nothing.",
-          url: "https://spyglass-roan.vercel.app/docs/pricing", price: "0.25", priceCurrency: "USD",
+          url: "https://spyglass.run/docs/pricing", price: "0.25", priceCurrency: "USD",
           availability: "https://schema.org/LimitedAvailability",
           priceSpecification: { "@type": "UnitPriceSpecification", price: "0.25", priceCurrency: "USD", unitText: "per standalone discovery execution that finds objects" },
         },
