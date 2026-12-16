@@ -55,5 +55,5 @@
   Write-Host "Installed: $(& $path --version)"
   Write-Host "Next: $command join `"<your invite link>`""
   Write-Host "Or paste your invite link to your coding agent and ask it to set spyglass up."
-  Write-Host "Coding agents: read https://spyglass-roan.vercel.app/skill.md and follow its contextual bootstrap after setup."
+  Write-Host "Coding agents: the agent skill is at https://spyglass-roan.vercel.app/skill.md"
 }

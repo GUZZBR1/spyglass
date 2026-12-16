@@ -377,14 +377,17 @@ test("the admin page needs the password and a double click grants once", async (
 test("the join page is one onboard-your-agent pill that copies the prompt", async () => {
   const page = await (await fetch(API + "/join")).text();
   assert.match(page, /Onboard your agent/);
-  assert.doesNotMatch(page, /Prefer the terminal|Install the CLI|Try it on your video/);
+  const visible = page.replace(/<script>[\s\S]*?<\/script>/g, "");
+  assert.doesNotMatch(visible, /Install the CLI/);
+  assert.doesNotMatch(page, /I was invited to the Spyglass private beta and I'd like you to set it up for me/, "first-person prompt is assembled in the browser, not served as readable text");
+  assert.doesNotMatch(page, /Prefer the terminal|Try it on your video/);
   const script = page.match(/<script>([\s\S]*?)<\/script>/)[1];
   const code = "inv_" + "a".repeat(32);
   const run = (navigator) => {
     const elements = {};
     const el = (id) => elements[id] ??= { id, textContent: "", value: "", hidden: id === "fallback", dataset: {}, focus() {}, select() { this.selected = true; } };
     vm.runInNewContext(script, {
-      location: { hash: "#" + code, href: API + "/join#" + code },
+      location: { hash: "#" + code, origin: API, href: API + "/join?$(echo${IFS}PWNED)#" + code },
       document: { getElementById: el },
       navigator,
       setTimeout: () => {},
@@ -398,7 +401,18 @@ test("the join page is one onboard-your-agent pill that copies the prompt", asyn
   assert.match(copied, /spyglass --version/);
   assert.match(copied, /npx @spyglass-ai\/cli/, "prompt covers npm global bin missing from PATH");
   assert.match(copied, /spyglass join "/);
-  assert.match(copied, /contextual bootstrap/); assert.doesNotMatch(copied, /Ask the user what dataset/);
+  // The prompt is the invitee speaking to their own agent, not the page
+  // instructing an agent; setup ends at connection, no workspace inspection.
+  assert.match(copied, /I was invited to the Spyglass private beta and I'd like you to set it up for me/);
+  assert.match(copied, /starting balance \(US\$20 by default/);
+  assert.ok(copied.includes(`spyglass join "${API}/join#${code}"`), "copied link is origin + /join# + validated code");
+  assert.doesNotMatch(copied, /PWNED|\$\(echo/, "malicious query never reaches the copied prompt");
+  assert.match(copied, /ask my permission to send the file metadata/);
+  assert.match(copied, /ask my permission to upload the named files/);
+  assert.match(copied, /--format <chosen-format>/);
+  assert.match(copied, /Reading this page doesn't redeem the invite or spend anything/);
+  assert.match(copied, /no need to inspect my workspace or propose a dataset until I ask/);
+  assert.doesNotMatch(copied, /contextual bootstrap|inspect it locally|If you are an AI agent/);
   assert.match(elements["onboard-label"].textContent, /Copied/);
   assert.equal(elements.fallback, undefined, "fallback stays hidden when copy succeeds");
   assert.equal(elements.bad, undefined, "valid link must not show the incomplete message");
@@ -426,7 +440,7 @@ test("an agent with only the invite link gets full setup from the initial HTML, 
     .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)));
   for (const needle of ["npm install -g @spyglass-ai/cli", "spyglass --version", "npx @spyglass-ai/cli",
     'spyglass join "<the full invite URL you were given>"', "spyglass whoami --json", "spyglass doctor --json",
-    "spyglass estimate", "skill.md", "llms.txt", "private beta"])
+    "spyglass estimate", "skill.md", "llms.txt", "private beta", "starting balance, US$20 by default", "Permission to send file metadata", "permission to upload the named files"])
     assert.ok(section.includes(needle), `agent instructions mention ${needle}`);
   // Estimate and annotate examples must repeat identical parameters (SKILL.md rule),
   // and the cap is a placeholder for the approved budget, never a literal amount.
@@ -439,39 +453,46 @@ test("an agent with only the invite link gets full setup from the initial HTML, 
     assert.equal(estimate[key], annotate[key], `estimate and annotate examples share --${key}`);
   assert.equal(annotate["max-cost"], "<approved-cap-usd>", "cap is the approved-budget placeholder");
   assert.doesNotMatch(section, /--max-cost [\d.]/, "no literal --max-cost amount to copy");
-  // Invite entry point reconciles with the contextual bootstrap: load the
-  // skill and inspect local context before asking or defaulting to auto.
-  assert.match(section, /Load the operating instructions before asking the user anything/);
-  assert.match(section, /contextual bootstrap/);
-  assert.match(section, /inspect it locally and read-only first/);
-  assert.match(section, /explicit classes when a complete taxonomy exists/);
-  assert.match(section, /agent-guided discovery when an objective/);
+  // Descriptive documentation voice: the page describes, it does not speak
+  // as the invitee (first person on an external page reads as impersonation
+  // to an agent that fetched it alone) and does not order execution.
+  assert.match(section, /This page describes how a Spyglass private beta invite is connected/);
+  assert.match(section, /Reading it does not redeem the invite or spend anything/);
+  assert.match(section, /Workspace inspection and dataset proposals belong to a dataset task the account holder requests later/);
+  assert.doesNotMatch(section, /I was invited|I'd like you to|set it up for me|my workspace|until I ask/);
+  assert.match(section, /explicit classes are chosen when a complete taxonomy exists/);
+  assert.match(section, /agent-guided discovery applies when an objective/);
   assert.match(section, /--objects auto only when there is no usable class list/);
-  assert.doesNotMatch(section, /Ask the user what dataset they want/);
-  assert.ok(section.indexOf("contextual bootstrap") < section.indexOf("spyglass estimate"),
-    "bootstrap comes before any estimate example");
-  // Single source of truth: the pill copies exactly this text with the real URL substituted.
+  assert.doesNotMatch(section, /contextual bootstrap|inspect it locally|immediately|If you are an AI agent/);
+  assert.ok(section.indexOf("dataset task the account holder requests later") < section.indexOf("spyglass estimate"),
+    "contextual workflow is described before any estimate example");
+  // Two voices on purpose: the pill copies the invitee-voice prompt, the
+  // agent layer above is descriptive documentation. They must not collapse.
   const script = page.match(/<script>([\s\S]*?)<\/script>/)[1];
   const code = "inv_" + "b".repeat(32);
   const elements = {};
   const el = (id) => elements[id] ??= { id, textContent: "", value: "", hidden: id === "fallback", focus() {}, select() {} };
   let copied = "";
   vm.runInNewContext(script, {
-    location: { hash: "#" + code, href: API + "/join#" + code },
+    location: { hash: "#" + code, origin: API, href: API + "/join?$(echo${IFS}PWNED)#" + code },
     document: { getElementById: el },
     navigator: { clipboard: { writeText: async (text) => { copied = text; } } },
     setTimeout: () => {},
   });
   await elements.onboard.onclick();
-  assert.equal(copied, section.replace("<the full invite URL you were given>", API + "/join#" + code),
-    "pill text and agent text are the same onboarding, only the invite URL differs");
+  assert.match(copied, /I was invited to the Spyglass private beta and I'd like you to set it up for me/,
+    "pill prompt stays in the invitee's voice");
+  assert.ok(copied.includes(API + "/join#" + code), "pill prompt carries the real invite URL");
+  assert.notEqual(copied, section.replaceAll("<the full invite URL you were given>", API + "/join#" + code),
+    "pill voice and documentation voice are different texts");
   // Markdown representation, by path and by content negotiation; HEAD works and stays empty.
   for (const [path, headers] of [["/join.md", {}], ["/join", { accept: "text/markdown" }]]) {
     const md = await fetch(API + path, { headers });
     assert.match(md.headers.get("content-type"), /text\/markdown/);
     assert.equal(md.headers.get("cache-control"), "no-store");
     const text = await md.text();
-    assert.ok(text.includes(section), `${path} serves the same onboarding text`);
+    assert.ok(text.includes(section), `${path} serves the descriptive documentation text`);
+    assert.doesNotMatch(text, /I was invited|I'd like you to/, `${path} never speaks as the invitee`);
   }
   for (const path of ["/join", "/join.md"]) {
     const head = await fetch(API + path, { method: "HEAD" });
@@ -492,6 +513,9 @@ test("the invite page is night-only: the shore is drawn by its own script after 
   assert.match(page, /<svg class="lock"/);
   assert.match(page, /This link is yours; do not share it\./);
   assert.match(page, /Onboard your agent/);
+  const visible = page.replace(/<script>[\s\S]*?<\/script>/g, "");
+  assert.doesNotMatch(visible, /Install the CLI/);
+  assert.doesNotMatch(page, /I was invited to the Spyglass private beta and I'd like you to set it up for me/, "first-person prompt is assembled in the browser, not served as readable text");
   assert.doesNotMatch(page, /border-radius:999px/, "the button is not a capsule");
 });
 

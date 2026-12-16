@@ -10,19 +10,9 @@ Install the `spyglass` command on Linux, macOS or Windows with Node.js 20 or new
 
 ## Install the CLI
 
-On macOS or Linux:
-
-```bash
-curl -fsSL https://spyglass-roan.vercel.app/install | sh
-```
-
-On Windows, in PowerShell:
-
-```powershell
-irm https://spyglass-roan.vercel.app/install.ps1 | iex
-```
-
-The script checks your Node.js version and installs the CLI with npm. If you prefer npm directly:
+The official package is `@spyglass-ai/cli` on npm — that is the verifiable
+source of the CLI; similarly named packages are not Spyglass. Install it
+globally:
 
 ```bash
 npm install -g @spyglass-ai/cli
@@ -52,7 +42,7 @@ npx @spyglass-ai/cli --version
 
 ## Update
 
-Run the same install command again. It is safe to re-run; npm replaces the installed version.
+Run the install command again. It is safe to re-run; npm replaces the installed version.
 
 
 ## Uninstall
