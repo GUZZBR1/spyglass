@@ -195,23 +195,145 @@ def test_class_imbalance_warns_but_never_blocks(tmp_path):
     assert "class_imbalance" in {w["code"] for w in report["validation"]["warnings"]}
 
 
-def test_pipeline_blocks_degenerate_box_before_delivery(images, tmp_path):
-    # The clamp in the YOLO exporter cannot save a zero-width box; the
-    # validator must stop the job instead of delivering it.
+def test_pipeline_drops_degenerate_box_and_records_it(images, tmp_path):
+    # One invalid annotation must not sink the job: it is dropped before
+    # export, recorded with reason/class/image, and the image it emptied
+    # is flagged potentially incomplete instead of a trusted negative.
     degenerate = lambda image, concepts: [_detection(box=(20.0, 10.0, 20.0, 30.0))]  # noqa: E731
-    with pytest.raises(DatasetValidationError):
-        annotate([images], ["hand"], tmp_path / "out", degenerate, "yolo")
-    on_disk = json.loads((tmp_path / "out" / "report.json").read_text())
-    assert on_disk["validation"]["status"] == "failed"
-    assert "degenerate_box" in codes(on_disk["validation"])
+    report = annotate([images], ["hand"], tmp_path / "out", degenerate, "yolo")
+    assert report["validation"]["status"] == "passed"
+    assert report["objects"] == 0
+    sanitization = report["sanitization"]
+    assert sanitization["dropped_total"] == 2
+    assert sanitization["dropped_by_reason"] == {"degenerate_box": 2}
+    assert sanitization["dropped_by_class"] == {"hand": 2}
+    assert sanitization["drops"][0]["image"] == "images/000000.jpg"
+    assert report["images_emptied_by_sanitization"] == [
+        "images/000000.jpg", "images/000001.jpg"]
+    warning_codes = {w["code"] for w in report["validation"]["warnings"]}
+    assert "zero_objects_after_sanitization" in warning_codes
+    assert "zero_objects" not in warning_codes
+    manifest = json.loads((tmp_path / "out" / "manifest.json").read_text())
+    assert all(e["potentially_incomplete"] for e in manifest["images"])
+    assert manifest["sanitization"] == sanitization
 
 
-def test_pipeline_blocks_out_of_range_class_id(images, tmp_path):
-    bad = lambda image, concepts: [_detection(class_id=5)]  # noqa: E731
-    with pytest.raises(DatasetValidationError):
-        annotate([images], ["hand"], tmp_path / "out", bad, "coco")
-    on_disk = json.loads((tmp_path / "out" / "report.json").read_text())
-    assert "invalid_class_id" in codes(on_disk["validation"])
+def test_pipeline_drops_out_of_range_class_id(images, tmp_path):
+    bad = lambda image, concepts: [_detection(class_id=5), _detection()]  # noqa: E731
+    report = annotate([images], ["hand"], tmp_path / "out", bad, "coco")
+    assert report["validation"]["status"] == "passed"
+    assert report["objects"] == 2  # the valid detection on each image survives
+    assert report["sanitization"]["dropped_by_reason"] == {"invalid_class_id": 2}
+    assert report["sanitization"]["drops"][0]["class"] is None
+    assert report["images_emptied_by_sanitization"] == []
+
+
+def test_all_detections_invalid_is_not_a_trusted_negative(images, tmp_path):
+    empty_mask = np.zeros((80, 100), bool)
+    predict = lambda image, concepts: [  # noqa: E731
+        {**_detection(), "mask": empty_mask},
+        {**_detection(), "score": 1.7},
+        {**_detection(), "score": float("nan")},
+    ]
+    report = annotate([images], ["hand"], tmp_path / "out", predict, "coco")
+    assert report["objects"] == 0
+    assert report["sanitization"]["dropped_by_reason"] == {
+        "empty_mask": 2, "invalid_score": 4}
+    assert len(report["images_emptied_by_sanitization"]) == 2
+    warning_codes = {w["code"] for w in report["validation"]["warnings"]}
+    assert "zero_objects_after_sanitization" in warning_codes
+    assert "potentially_incomplete_images" in warning_codes
+    assert any("potentially incomplete" in line for line in report["limitations"])
+
+
+def test_genuine_negative_is_not_flagged_incomplete(images, tmp_path):
+    report = annotate([images], ["hand"], tmp_path / "out",
+                      lambda image, concepts: [], "coco")
+    assert report["sanitization"]["dropped_total"] == 0
+    assert report["images_emptied_by_sanitization"] == []
+    warning_codes = {w["code"] for w in report["validation"]["warnings"]}
+    assert "zero_objects" in warning_codes
+    assert "potentially_incomplete_images" not in warning_codes
+
+
+def test_sanitization_consistency_across_export_manifest_report_preview(images, tmp_path):
+    calls = {"n": 0}
+
+    def predict(image, concepts):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return [_detection(), _detection(box=(0.0, 0.0, 0.0, 5.0))]
+        return [_detection(box=(0.0, 0.0, 0.0, 5.0))]
+
+    out = tmp_path / "out"
+    report = annotate([images], ["hand"], out, predict, "yolo-seg")
+    assert report["objects"] == 1
+    assert report["images_without_detections"] == ["images/000001.jpg"]
+    assert report["images_emptied_by_sanitization"] == ["images/000001.jpg"]
+    manifest = json.loads((out / "manifest.json").read_text())
+    assert [len(e["objects"]) for e in manifest["images"]] == [1, 0]
+    assert manifest["images"][1]["potentially_incomplete"] is True
+    assert (out / "labels" / "000001.txt").read_text() == ""
+    assert len((out / "labels" / "000000.txt").read_text().splitlines()) == 1
+    assert report["preview"] == "preview.jpg" and (out / "preview.jpg").exists()
+    assert validate_dataset(out)["status"] == "passed"
+
+
+def test_empty_mask_and_invalid_score_block_in_written_artifact(images, tmp_path):
+    # Sanitization drops these before export; if they reach the written
+    # artifact anyway (regression), the strict validator still blocks.
+    out, _ = build(images, tmp_path)
+    rewrite(out / "annotations.json", lambda d: d["annotations"][0].update(score=2.0))
+    assert "invalid_score" in codes(validate_dataset(out))
+
+
+def test_duplicate_annotation_id_blocks(images, tmp_path):
+    out, _ = build(images, tmp_path)
+    rewrite(out / "annotations.json",
+            lambda d: d["annotations"][1].update(id=d["annotations"][0]["id"]))
+    assert "duplicate_annotation_id" in codes(validate_dataset(out))
+
+
+def test_dimension_mismatch_blocks(images, tmp_path):
+    out, _ = build(images, tmp_path)
+    rewrite(out / "annotations.json", lambda d: d["images"][0].update(width=999))
+    assert "dimension_mismatch" in codes(validate_dataset(out))
+
+
+def test_data_yaml_class_mismatch_blocks(images, tmp_path):
+    out, _ = build(images, tmp_path, "yolo")
+    text = (out / "data.yaml").read_text().replace('"hand"', '"glove"')
+    (out / "data.yaml").write_text(text)
+    assert "class_mismatch" in codes(validate_dataset(out))
+
+
+def test_unlisted_image_and_label_block(images, tmp_path):
+    out, _ = build(images, tmp_path, "yolo")
+    Image.new("RGB", (100, 80), "black").save(out / "images" / "999999.jpg")
+    (out / "labels" / "999999.txt").write_text("")
+    found = codes(validate_dataset(out))
+    assert "unlisted_image" in found and "unlisted_label" in found
+
+
+def test_unexpected_root_file_blocks(images, tmp_path):
+    out, _ = build(images, tmp_path)
+    (out / "stray.txt").write_text("x")
+    assert "unexpected_file" in codes(validate_dataset(out))
+
+
+def test_preview_path_escape_blocks(images, tmp_path):
+    out, _ = build(images, tmp_path)
+    rewrite(out / "report.json", lambda d: d.update(preview="../outside.jpg"))
+    assert "unsafe_path" in codes(validate_dataset(out))
+
+
+def test_issue_caps_include_truncation_notes(images, tmp_path):
+    out, _ = build(images, tmp_path, "yolo")
+    label = out / "labels" / "000000.txt"
+    label.write_text("9 0.5 0.5 0.1 0.1\n" * 150)
+    validation = validate_dataset(out)
+    assert len(validation["errors"]) <= 100
+    assert validation["errors"][-1]["code"] == "errors_truncated"
 
 
 def test_rle_run_decoding_matches_pycocotools():

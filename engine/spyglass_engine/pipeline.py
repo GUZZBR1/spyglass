@@ -477,6 +477,10 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
         if fmt != "coco":
             (output / "labels").mkdir(exist_ok=True)
         records, entries, empty, lossy = [], [], [], 0
+        from .sanitize import Sanitizer
+
+        sanitizer = Sanitizer(concepts)
+        sanitize_seconds = 0.0
         total, frames_failed = len(selected), 0
         notify("labeling", 0, total, 0)
         counts = dict.fromkeys(concepts, 0)
@@ -510,26 +514,40 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
                 frames_failed += 1
                 notify("labeling", number + 1, total, frames_failed)
                 continue
-            image.save(output / "images" / f"{name}.jpg", quality=95)
             width, height = image.size
+            # Deterministic sanitization before anything is written: a
+            # structurally invalid annotation is dropped and recorded,
+            # never repaired and never allowed to sink the whole job.
+            # Everything downstream (export, manifest, report, preview)
+            # describes only the survivors. Artifact corruption remains
+            # the strict validator's blocking job at the end.
+            sanitize_started = time.monotonic()
+            detections, dropped_here = sanitizer.sanitize(
+                detections, f"images/{name}.jpg", width, height, fmt,
+                polygon_fn=export.polygon if fmt == "yolo-seg" else None)
+            sanitize_seconds += time.monotonic() - sanitize_started
+            image.save(output / "images" / f"{name}.jpg", quality=95)
             if fmt != "coco":
                 # From here on only what has a label line: manifest, report and preview must agree with it.
                 lines, detections, dropped = export.yolo_lines(detections, width, height, fmt == "yolo-seg")
                 lossy += dropped
                 (output / "labels" / f"{name}.txt").write_text("".join(line + "\n" for line in lines))
             records.append((f"images/{name}.jpg", width, height, detections))
-            entries.append({"image": f"images/{name}.jpg", "source": source, "source_index": source_index,
-                            "timestamp": timestamp, "width": width, "height": height,
-                            "objects": [{"class_id": d["class_id"], "score": d["score"], "box_xyxy": d["box"]}
-                                        for d in detections]})
+            entry = {"image": f"images/{name}.jpg", "source": source, "source_index": source_index,
+                     "timestamp": timestamp, "width": width, "height": height,
+                     "objects": [{"class_id": d["class_id"], "score": d["score"], "box_xyxy": d["box"]}
+                                 for d in detections]}
+            if dropped_here:
+                entry["dropped_detections"] = dropped_here
+                if not detections:
+                    # Emptied by sanitization: potentially incomplete,
+                    # never a trusted negative.
+                    entry["potentially_incomplete"] = True
+            entries.append(entry)
             if not detections:
                 empty.append(f"images/{name}.jpg")
             for d in detections:
-                # An out-of-range class_id must not crash here: it is written
-                # as-is and the structural self-validation below blocks the
-                # delivery with a named error instead of an IndexError.
-                if 0 <= d["class_id"] < len(concepts):
-                    counts[concepts[d["class_id"]]] += 1
+                counts[concepts[d["class_id"]]] += 1
             notify("labeling", number + 1, total, frames_failed)
 
         notify("exporting", total, total, frames_failed)
@@ -569,8 +587,10 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
         "score_threshold": info.get("score_threshold"),
         "consolidation": "single_prompt_per_class",
     }} if any(spec["prompt_source"] == "explicit" for spec in specs) else {})
+    sanitization = sanitizer.report_block(sanitize_seconds)
     export.write_json(output / "manifest.json", {
         "classes": concepts, "format": fmt, "model": info, **strategy_field, **detection,
+        "sanitization": sanitization,
         "split": split_state,
         "settings": {"max_frames": max_frames, "interval": interval, "dedup_threshold": dedup},
         **sampling_field,
@@ -601,6 +621,8 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
         "produced": {"video_frames": produced_video, "images": len(records) - produced_video},
         "images": len(records), "objects": sum(counts.values()), "objects_per_class": counts,
         "images_without_detections": empty,
+        "sanitization": sanitization,
+        "images_emptied_by_sanitization": sanitization["images_emptied_by_sanitization"],
         "classes_without_annotations": [c for c, n in counts.items() if n == 0],
         "failures": failures, "near_duplicates_removed": duplicates,
         "seconds_total": round(time.monotonic() - started, 2), "seconds_inference": round(inference_seconds, 2),
@@ -614,7 +636,12 @@ def annotate(inputs, concepts, output, predict, fmt="coco", max_frames=500, inte
         ] + ([f"Requested interval {sampling['requested_interval_seconds']}s was not honoured: "
               f"effective spacing {sampling['effective_interval_seconds']}s ({sampling['reason']})."]
              if sampling and sampling["interval_honoured"] is False else [])
-        + ([f"{lossy} instances lost parts or were skipped in polygon export."] if lossy else []),
+        + ([f"{lossy} instances lost parts or were skipped in polygon export."] if lossy else [])
+        + ([f"{sanitization['dropped_total']} structurally invalid annotations were dropped "
+            "before export; see sanitization in this report."] if sanitization["dropped_total"] else [])
+        + ([f"{len(sanitization['images_emptied_by_sanitization'])} images lost every detection to "
+            "sanitization and are potentially incomplete, not trusted negatives."]
+           if sanitization["images_emptied_by_sanitization"] else []),
     }
     preview_started = time.monotonic()
     # The preview is visual evidence, not the dataset: a failure here must

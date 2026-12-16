@@ -46,25 +46,34 @@ class DatasetValidationError(RuntimeError):
 
 
 class _Issues:
+    """Errors and warnings, each capped at _MAX_ISSUES entries in total,
+    truncation note included."""
+
     def __init__(self):
         self.errors = []
         self.warnings = []
         self._error_total = 0
+        self._warning_total = 0
 
     def error(self, code, message):
         self._error_total += 1
-        if len(self.errors) < _MAX_ISSUES:
+        if len(self.errors) < _MAX_ISSUES - 1:
             self.errors.append({"code": code, "message": message})
 
     def warning(self, code, message):
-        if len(self.warnings) < _MAX_ISSUES:
+        self._warning_total += 1
+        if len(self.warnings) < _MAX_ISSUES - 1:
             self.warnings.append({"code": code, "message": message})
 
     def finish(self):
         if self._error_total > len(self.errors):
             self.errors.append({"code": "errors_truncated",
                                 "message": f"{self._error_total} structural errors in total; "
-                                           f"only the first {_MAX_ISSUES} are listed"})
+                                           f"only the first {len(self.errors)} are listed"})
+        if self._warning_total > len(self.warnings):
+            self.warnings.append({"code": "warnings_truncated",
+                                  "message": f"{self._warning_total} warnings in total; "
+                                             f"only the first {len(self.warnings)} are listed"})
 
 
 def _is_int(value):
@@ -239,8 +248,23 @@ def _manifest_images(output, manifest, classes, issues, beyond):
                            f"{name} manifest object", issues, beyond)
             else:
                 issues.error("invalid_box", f"{name}: manifest box_xyxy must be four finite numbers")
+        dropped = entry.get("dropped_detections", 0)
+        if not (_is_int(dropped) and dropped >= 0):
+            issues.error("invalid_manifest", f"{name}: dropped_detections {dropped!r} is invalid")
+            dropped = 0
+        potentially_incomplete = entry.get("potentially_incomplete", False)
+        if potentially_incomplete is not True and potentially_incomplete is not False:
+            issues.error("invalid_manifest", f"{name}: potentially_incomplete must be a boolean")
+            potentially_incomplete = False
+        if potentially_incomplete and (objects or not dropped):
+            issues.error("invalid_manifest",
+                         f"{name}: potentially_incomplete requires zero objects and dropped detections")
+        if not objects and dropped and not potentially_incomplete:
+            issues.error("invalid_manifest",
+                         f"{name}: emptied by sanitization but not flagged potentially_incomplete")
         images.append({"name": name, "path": path, "width": width, "height": height,
-                       "objects": len(objects),
+                       "objects": len(objects), "dropped": dropped,
+                       "potentially_incomplete": potentially_incomplete,
                        "per_class": Counter(o["class_id"] for o in objects
                                             if isinstance(o, dict) and _is_int(o.get("class_id"))
                                             and 0 <= o["class_id"] < len(classes))})
@@ -439,11 +463,21 @@ def _check_yolo(output, fmt, classes, images, issues, beyond):
 def _warnings(images, classes, per_class, beyond, issues):
     total = sum(per_class.values())
     empty = [image["name"] for image in images if image["objects"] == 0]
-    if total == 0:
+    emptied = [image["name"] for image in images if image.get("potentially_incomplete")]
+    genuine_empty = [name for name in empty if name not in set(emptied)]
+    if emptied:
+        issues.warning("potentially_incomplete_images",
+                       f"{len(emptied)} images lost every detection to sanitization and are "
+                       "potentially incomplete, not trusted negatives")
+    if total == 0 and emptied:
+        issues.warning("zero_objects_after_sanitization",
+                       "dataset contains no detections because every detection was dropped as "
+                       "structurally invalid; it must not be treated as a trusted negative dataset")
+    elif total == 0:
         issues.warning("zero_objects", "dataset contains no detections; it is delivered as a negative dataset")
-    elif empty:
+    elif genuine_empty:
         issues.warning("images_without_detections",
-                       f"{len(empty)} of {len(images)} images have no detections")
+                       f"{len(genuine_empty)} of {len(images)} images have no detections")
     missing = [classes[i] for i in range(len(classes)) if per_class.get(i, 0) == 0]
     if missing and total:
         issues.warning("classes_without_annotations", f"no annotations for: {', '.join(missing)}")
@@ -542,8 +576,40 @@ def validate_dataset(output):
         if produced["video_frames"] + produced["images"] != len(images):
             issues.error("report_mismatch", "report produced counts do not sum to the delivered images")
     preview = report.get("preview")
-    if preview is not None and not (isinstance(preview, str) and (output / preview).is_file()):
-        issues.error("missing_preview", f"report preview {preview!r} does not exist in the dataset")
+    if preview is not None:
+        preview_path = _safe_relative(output, preview) if isinstance(preview, str) else None
+        if preview_path is None:
+            issues.error("unsafe_path", f"report preview path escapes the dataset: {preview!r}")
+        elif not preview_path.is_file():
+            issues.error("missing_preview", f"report preview {preview!r} does not exist in the dataset")
+    # Nothing unexpected rides along in the delivery.
+    expected_root = {"images", "manifest.json", "report.json", "preview.jpg"}
+    expected_root |= {"annotations.json"} if fmt == "coco" else {"data.yaml", "labels"}
+    for entry_path in sorted(output.iterdir()) if output.is_dir() else []:
+        if entry_path.name not in expected_root:
+            issues.error("unexpected_file",
+                         f"{entry_path.name} is not part of a {fmt} delivery")
+    # Sanitization correspondence: manifest and report must tell the same
+    # drop story, and it must match the per-image flags.
+    sanitization = report.get("sanitization")
+    if manifest.get("sanitization") != sanitization:
+        issues.error("report_mismatch", "manifest and report sanitization blocks differ")
+    if isinstance(sanitization, dict):
+        dropped_total = sum(image.get("dropped", 0) for image in images)
+        if sanitization.get("dropped_total") != dropped_total:
+            issues.error("report_mismatch",
+                         f"sanitization dropped_total {sanitization.get('dropped_total')!r} "
+                         f"!= per-image drops {dropped_total}")
+        emptied = [image["name"] for image in images if image.get("potentially_incomplete")]
+        if sanitization.get("images_emptied_by_sanitization") != emptied:
+            issues.error("report_mismatch",
+                         "sanitization images_emptied_by_sanitization does not match the manifest flags")
+        if report.get("images_emptied_by_sanitization") != emptied:
+            issues.error("report_mismatch",
+                         "report images_emptied_by_sanitization does not match the manifest flags")
+        by_reason = sanitization.get("dropped_by_reason")
+        if isinstance(by_reason, dict) and sum(by_reason.values()) != dropped_total:
+            issues.error("report_mismatch", "sanitization dropped_by_reason does not sum to dropped_total")
     if manifest.get("split") != report.get("split"):
         issues.error("report_mismatch", "manifest and report split states differ")
 

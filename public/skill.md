@@ -301,7 +301,11 @@ self-validation before delivery (`validation.status: "passed"` in `report.json`:
 references, coordinates, masks/polygons and counts checked on disk; a structural failure
 fails the job uncharged instead of delivering). That proves the artifact is well-formed, not
 that the labels are semantically right (`validation.semantic_quality: "not_validated"`), and
-`validation.warnings` (empty images, imbalance, duplicates) never block delivery. If `sampling.interval_honoured` is `false`, the frame
+`validation.warnings` (empty images, imbalance, duplicates) never block delivery. Structurally
+invalid annotations are dropped before export and recorded in `sanitization` (reason, class,
+image); images in `images_emptied_by_sanitization` lost every detection that way and are
+potentially incomplete — never present them, or a `zero_objects_after_sanitization` dataset, as
+trusted negatives. If `sampling.interval_honoured` is `false`, the frame
 budget could not cover the requested `--interval`: tell the user the requested and effective
 spacing (`sampling.requested_interval_seconds` vs `sampling.effective_interval_seconds`) and
 the reason, instead of presenting the dataset as sampled at the interval they asked for. For

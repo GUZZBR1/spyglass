@@ -938,23 +938,58 @@
    "source": "results/2026-12-15-class-prompt-holdout.json",
    "workload": "36 held-out CC0/CC-BY images (12 robotics, 12 electronics/PCB, 12 industrial), none from the elaboration corpus; same concepts and identical inference budget, class name vs agent-formulated visual-description prompt; spatial references on 6 images, GT revised after seeing predictions (+38 references over 98 initial, pre/post preserved in the report)"
   },
-  "dataset_self_validation": {
-   "code": "feat/dataset-self-validation on main a3c8768; deterministic CPU-only validator, no GPU",
+  "dataset_sanitization_and_self_validation": {
+   "code": "feat/dataset-self-validation (PR #116) + sanitization; engine/spyglass_engine/sanitize.py + validate.py, deterministic CPU-only, no GPU",
    "environment": {
     "cpu": "Julia VM, 4 shared vCPU, Python 3.12",
     "provider": "local VM (no Modal/GPU spend)"
    },
    "measured": "2026-12-15",
    "metrics": {
-    "coco_median_seconds": 2.753,
-    "coco_ms_per_frame": 1.377,
-    "yolo_median_seconds": 1.171,
-    "yolo_ms_per_frame": 0.586,
-    "yolo_seg_median_seconds": 1.425,
-    "yolo_seg_ms_per_frame": 0.712
+    "coco_combined_median_seconds": 2.935,
+    "coco_sanitize_median_seconds": 0.233,
+    "coco_sanitize_runs_seconds": [
+     0.236,
+     0.233,
+     0.231
+    ],
+    "coco_validate_median_seconds": 2.702,
+    "coco_validate_runs_seconds": [
+     2.709,
+     2.672,
+     2.702
+    ],
+    "yolo_combined_median_seconds": 1.345,
+    "yolo_sanitize_median_seconds": 0.241,
+    "yolo_sanitize_runs_seconds": [
+     0.231,
+     0.241,
+     0.284
+    ],
+    "yolo_seg_combined_median_seconds": 2.013,
+    "yolo_seg_sanitize_median_seconds": 0.648,
+    "yolo_seg_sanitize_runs_seconds": [
+     0.71,
+     0.648,
+     0.647
+    ],
+    "yolo_seg_validate_median_seconds": 1.365,
+    "yolo_seg_validate_runs_seconds": [
+     1.365,
+     1.4,
+     1.358
+    ],
+    "yolo_validate_median_seconds": 1.105,
+    "yolo_validate_runs_seconds": [
+     1.143,
+     1.105,
+     1.094
+    ]
    },
-   "source": "results/2026-12-15-dataset-self-validation.json",
-   "workload": "synthetic 2,000 frames, 1280x720 JPEG copies of one gradient+noise frame (~410 MB per dataset), 5 objects per frame (10,000 objects), 3 classes; median of 3 runs, page-cache warm, identical bytes = worst case for duplicate hashing"
+   "notes": "Median of 3 runs per format, page-cache warm (as in the runner). Sanitization over 5 full-frame-mask detections/frame (yolo-seg contour check on the box crop); validation reads the written dataset. Identical image bytes are the worst case for the duplicate-file hash check. Supersedes the validate-only numbers in 2026-12-15-dataset-self-validation.json. Linear extrapolation to the 5,000-frame cap is an estimate, not a measurement: ~7.3 s COCO combined on this VM. Reproduce: python benchmarks/dataset_validation_bench.py 2000",
+   "operation": "dataset_sanitization_and_self_validation",
+   "source": "results/2026-12-15-dataset-sanitization-validation.json",
+   "workload": "synthetic 2,000 frames, 1280x720 JPEG copies of one gradient+noise frame (~410 MB per dataset), 5 objects/frame"
   }
  },
  "updated": "2026-12-15"
